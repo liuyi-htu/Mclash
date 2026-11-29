@@ -5,9 +5,9 @@ import org.junit.Test
 import org.yaml.snakeyaml.Yaml
 
 class RootRuntimeConfigTest {
-    @Test fun defaultTunStackIsMips() {
+    @Test fun defaultTunStackIsMixed() {
         val runtime = Yaml().load<Map<String, Any>>(RootRuntimeConfig.build("proxies: []\n", false, tun = true))
-        assertEquals("mips", (runtime["tun"] as Map<*, *>)["stack"])
+        assertEquals("mixed", (runtime["tun"] as Map<*, *>)["stack"])
     }
 
     @Test fun ipv6EnablesDualStackDnsAndLoopbackOnlyTransparentListener() {

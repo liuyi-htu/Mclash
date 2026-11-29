@@ -131,7 +131,7 @@ class RootProxySettings {
       {required this.bypassLan,
       this.ipv6 = false,
       this.proxyMode = 'tun',
-      this.tunStack = 'mips'});
+      this.tunStack = 'mixed'});
 
   factory RootProxySettings.fromMap(Map<Object?, Object?> map) {
     return RootProxySettings(
@@ -140,7 +140,7 @@ class RootProxySettings {
       proxyMode: map['proxyMode'] == 'tproxy' ? 'tproxy' : 'tun',
       tunStack: tunStacks.contains(map['tunStack'])
           ? map['tunStack'] as String
-          : 'mips',
+          : 'mixed',
     );
   }
 
