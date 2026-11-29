@@ -75,7 +75,7 @@ internal class AppPreferences(context: Context) {
         }
 
     var rootTunStack: String
-        get() = preferences.getString("root_tun_stack", "mips")?.takeIf { it in RootRuntimeConfig.TUN_STACKS } ?: "mips"
+        get() = preferences.getString("root_tun_stack", "mixed")?.takeIf { it in RootRuntimeConfig.TUN_STACKS } ?: "mixed"
         set(value) {
             require(value in RootRuntimeConfig.TUN_STACKS) { "TUN 协议栈无效" }
             check(preferences.edit().putString("root_tun_stack", value).commit()) { "无法保存 TUN 协议栈" }
