@@ -123,7 +123,7 @@ proxy-groups:
 
 rules:
 #  - DST-PORT,22,DIRECT
-  - AND,((NETWORK,UDP),(DST-PORT,443)),REJECT
+  - AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT
   - GEOSITE,openai,🌍 国外
   - GEOSITE,youtube,🌍 国外
   - GEOSITE,telegram,🌍 国外
