@@ -1,0 +1,107 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mclash/shared/config_management.dart';
+import 'package:mclash/shared/config_management_page.dart';
+import 'package:mclash/shared/subscription_filter.dart';
+
+const source = '''
+proxies: [{name: JP, type: http, server: example.com, port: 80}]
+proxy-groups:
+  - {name: 🚀 国内, type: select, proxies: [DIRECT, JP]}
+  - {name: 🌍 国外, type: select, proxies: [JP]}
+  - {name: Custom, type: select, proxies: [JP]}
+rules: ['MATCH,🌍 国外']
+''';
+void main() {
+  test('four builtin choices survive filter changes rename and delete', () {
+    for (final policies in <List<String>>[
+      [],
+      ['DIRECT'],
+      ['REJECT'],
+      ['DIRECT', 'REJECT']
+    ]) {
+      var content = updateConfigGroup(
+          source, {'name': 'Custom', 'type': 'select'},
+          oldName: 'Custom',
+          filter: '^JP',
+          includeDirect: policies.contains('DIRECT'),
+          includeReject: policies.contains('REJECT'));
+      expect(configGroups(content).last['proxies'], [...policies, 'JP']);
+      content = editSubscriptionFilter(content, 'Custom', '^JP');
+      expect(configGroups(content).last['proxies'], [...policies, 'JP']);
+      content = updateConfigGroup(
+          content, {'name': 'Renamed', 'type': 'select'},
+          oldName: 'Custom');
+      expect(
+          groupBuiltinPolicies(content, configGroups(content).last), policies);
+      expect(readGroupRejectOptions(content).containsKey('Custom'), false);
+      content = deleteConfigGroup(content, 'Renamed');
+      expect(readGroupRejectOptions(content).containsKey('Renamed'), false);
+    }
+  });
+  test('no nodes matched allows REJECT alone but not an empty group', () {
+    final content = updateConfigGroup(
+        source, {'name': 'Custom', 'type': 'select'},
+        oldName: 'Custom',
+        filter: 'NEVER',
+        includeDirect: false,
+        includeReject: true);
+    expect(configGroups(content).last['proxies'], ['REJECT']);
+    expect(
+        () => updateConfigGroup(source, {'name': 'Custom', 'type': 'select'},
+            oldName: 'Custom',
+            filter: 'NEVER',
+            includeDirect: false,
+            includeReject: false),
+        throwsFormatException);
+  });
+  test('existing member choices and legacy DIRECT flags are retained', () {
+    expect(
+        groupBuiltinPolicies(source, configGroups(source).first), ['DIRECT']);
+    final legacy = writeGroupDirectOptions(source, {'Custom': true});
+    expect(groupBuiltinPolicies(legacy, configGroups(legacy).last), ['DIRECT']);
+    final rejected =
+        source.replaceAll('proxies: [JP]}', 'proxies: [REJECT, JP]}');
+    expect(groupBuiltinPolicies(rejected, configGroups(rejected).last),
+        ['REJECT']);
+  });
+  testWidgets('visual builtin menu persists all choices and reopens correctly',
+      (tester) async {
+    final choices = {
+      '不添加': <String>[],
+      'DIRECT（直连）': ['DIRECT'],
+      'REJECT（拒绝）': ['REJECT'],
+      'DIRECT + REJECT': ['DIRECT', 'REJECT']
+    };
+    for (final entry in choices.entries) {
+      String? saved;
+      await tester.pumpWidget(MaterialApp(
+          home: ConfigManagementPage(
+              key: ValueKey(entry.key),
+              content: source,
+              mode: ConfigManagementMode.groups,
+              onSave: (value) async {
+                saved = value;
+              })));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+      final menu = find.widgetWithText(DropdownButtonFormField<String>, '内置策略');
+      await tester.ensureVisible(menu);
+      await tester.tap(menu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(entry.key).last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      expect(configGroups(saved!).last['proxies'], [...entry.value, 'JP']);
+      await tester.tap(find.text('Custom'));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(DropdownButtonFormField<String>, entry.key),
+          findsOneWidget);
+      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+  });
+}

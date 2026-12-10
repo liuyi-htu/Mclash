@@ -6,6 +6,23 @@ import org.yaml.snakeyaml.Yaml
 import java.io.File
 
 class SubscriptionConfigTest {
+    @Test fun builtinPoliciesSurviveRepeatedSubscriptionRefresh() {
+        val subscription = "proxies: [{name: JP, type: http, server: example.org, port: 80}]"
+        for (builtins in listOf(emptyList(), listOf("DIRECT"), listOf("REJECT"), listOf("DIRECT", "REJECT"))) {
+            val direct = "DIRECT" in builtins
+            val reject = "REJECT" in builtins
+            var previous = "# Mclash 代理组 DIRECT: {\"🌍 国外\":$direct}\n" +
+                "# Mclash 代理组 REJECT: {\"🌍 国外\":$reject}\n" + template
+            repeat(2) {
+                previous = SubscriptionConfig.build(template, subscription, previous)
+                val config = Yaml().load<Map<String, Any>>(previous)
+                val group = (config["proxy-groups"] as List<Map<String, Any>>).first { it["name"] == "🌍 国外" }
+                assertEquals(builtins + "JP", group["proxies"])
+                assertTrue(previous.contains("# Mclash 代理组 REJECT:"))
+            }
+        }
+    }
+
     private val template = File("../../../assets/default-config.yaml").readText()
 
     @Test fun generatedAirportPathsHaveNoOptionalSlashEscapes() {

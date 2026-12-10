@@ -152,7 +152,7 @@ void main() {
     expect(find.byType(CheckboxListTile), findsNothing);
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(configGroups(saved!).last['proxies'], ['DIRECT', '北京', 'JP']);
+    expect(configGroups(saved!).last['proxies'], ['北京', 'JP']);
     expect(readSubscriptionFilters(saved!)['新建'], '');
     expect(find.text('新建'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -221,7 +221,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(readSubscriptionFilters(saved!)['自选'], '^北');
-    expect(loadYaml(saved!)['proxy-groups'][1]['proxies'], ['DIRECT', '北京']);
+    expect(loadYaml(saved!)['proxy-groups'][1]['proxies'], ['北京']);
     expect(find.text('编辑代理组'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -237,15 +237,14 @@ void main() {
             })));
     await tester.tap(find.text('自选'));
     await tester.pumpAndSettle();
-    final direct = find
-        .byWidgetPredicate((widget) => widget is DropdownButtonFormField<bool>);
+    final direct = find.widgetWithText(DropdownButtonFormField<String>, '内置策略');
     expect(
         tester.getTopLeft(direct).dy,
         lessThan(
             tester.getTopLeft(find.widgetWithText(TextField, '正则表达式')).dy));
     await tester.tap(direct);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('off').last);
+    await tester.tap(find.text('不添加').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, '正则表达式'), '^北');
     await tester.tap(find.text('保存'));
@@ -257,7 +256,7 @@ void main() {
         ['JP']);
     await tester.tap(find.text('自选'));
     await tester.pumpAndSettle();
-    expect(find.text('off'), findsOneWidget);
+    expect(find.text('不添加'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
