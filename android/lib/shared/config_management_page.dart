@@ -1,3 +1,4 @@
+import 'group_health_settings.dart';
 import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'add_action_button.dart';
@@ -444,11 +445,7 @@ Future<String?> _groupDialog(
       readSubscriptionFilters(content)[initial?['name']] ?? '';
   final filter = TextEditingController(text: initialFilter);
   final name = TextEditingController(text: initial?['name'] as String? ?? '');
-  final url = TextEditingController(
-      text:
-          initial?['url'] as String? ?? 'https://www.gstatic.com/generate_204');
-  final interval =
-      TextEditingController(text: '${initial?['interval'] ?? 300}');
+  final health = GroupHealthSettings(initial);
   var type = initial?['type'] as String? ?? 'select';
   final types = {
     'select',
@@ -505,21 +502,7 @@ Future<String?> _groupDialog(
                                 ],
                                 onChanged: (value) =>
                                     update(() => type = value!)),
-                            if (type != 'select') ...[
-                              const SizedBox(height: 10),
-                              TextField(
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                  controller: url,
-                                  decoration: managementFieldDecoration(
-                                      context, '测速地址')),
-                              const SizedBox(height: 10),
-                              TextField(
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                  controller: interval,
-                                  keyboardType: TextInputType.number,
-                                  decoration: managementFieldDecoration(
-                                      context, '检测间隔（秒）')),
-                            ],
+                            GroupHealthFields(settings: health, type: type),
                             const SizedBox(height: 10),
                             DropdownButtonFormField<bool>(
                               style: Theme.of(context).textTheme.bodyMedium,
@@ -596,22 +579,13 @@ Future<String?> _groupDialog(
                         child: const Text('取消')),
                     FilledButton(
                         onPressed: () {
-                          final seconds = int.tryParse(interval.text);
+                          final healthError = health.validate(type);
                           if (name.text.trim().isEmpty) {
                             update(() => error = '请填写名称');
                             return;
                           }
-                          if (type != 'select' &&
-                              (seconds == null ||
-                                  seconds <= 0 ||
-                                  !(['http', 'https'].contains(
-                                          Uri.tryParse(url.text.trim())
-                                              ?.scheme) &&
-                                      (Uri.tryParse(url.text.trim())
-                                              ?.host
-                                              .isNotEmpty ??
-                                          false)))) {
-                            update(() => error = '请填写有效的测速地址和检测间隔');
+                          if (healthError != null) {
+                            update(() => error = healthError);
                             return;
                           }
                           final group = <String, dynamic>{
@@ -630,20 +604,7 @@ Future<String?> _groupDialog(
                           ]) {
                             group.remove(key);
                           }
-                          if (type != 'select') {
-                            group['url'] = url.text.trim();
-                            group['interval'] = seconds;
-                          } else {
-                            for (final key in [
-                              'url',
-                              'interval',
-                              'tolerance',
-                              'strategy'
-                            ]) {
-                              group.remove(key);
-                            }
-                          }
-                          if (type != 'load-balance') group.remove('strategy');
+                          health.apply(group, type);
                           try {
                             final next = updateConfigGroup(content, group,
                                 includeDirect: includeDirect,
@@ -664,7 +625,5 @@ Future<String?> _groupDialog(
     await Future<void>.delayed(const Duration(milliseconds: 300));
     filter.dispose();
     name.dispose();
-    url.dispose();
-    interval.dispose();
   }
 }

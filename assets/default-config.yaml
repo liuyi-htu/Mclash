@@ -119,7 +119,7 @@ proxy-groups:
   proxies:
       - DIRECT
   type: select
-  url: http://www.gstatic.com/generate_204
+  url: https://www.gstatic.com/generate_204
 
 rules:
 #  - DST-PORT,22,DIRECT
