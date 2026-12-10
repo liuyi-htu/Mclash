@@ -152,7 +152,10 @@ void _validateGraph(String content) {
 }
 
 String updateConfigGroup(String content, Map<String, dynamic> group,
-    {String? oldName, String? filter, bool? includeDirect}) {
+    {String? oldName,
+    String? filter,
+    bool? includeDirect,
+    bool? includeReject}) {
   final name = (group['name'] as String).trim();
   if (isProtectedConfigGroup(oldName) && name != oldName) {
     throw const FormatException('国内和国外代理组的名称不可修改');
@@ -191,9 +194,17 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
   if (includeDirect != null) {
     members.removeWhere((member) => member == 'DIRECT');
     if (includeDirect) members.insert(0, 'DIRECT');
-    if (members.isEmpty && filter == null) {
-      throw const FormatException('代理组没有节点，请调整正则表达式或选择 DIRECT');
+  }
+  if (includeReject != null) {
+    members.removeWhere((member) => member == 'REJECT');
+    if (includeReject) {
+      members.insert(members.contains('DIRECT') ? 1 : 0, 'REJECT');
     }
+  }
+  if ((includeDirect != null || includeReject != null) &&
+      members.isEmpty &&
+      filter == null) {
+    throw const FormatException('代理组没有节点，请调整正则表达式或添加内置策略');
   }
   final updated = {...group, 'name': name, 'proxies': members};
   if (index < 0) {
@@ -251,6 +262,16 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
   if (directOptions.isNotEmpty) {
     result = writeGroupDirectOptions(result, directOptions);
   }
+  final rejectOptions = readGroupRejectOptions(content);
+  if (oldName != null &&
+      oldName != name &&
+      rejectOptions.containsKey(oldName)) {
+    rejectOptions[name] = rejectOptions.remove(oldName)!;
+  }
+  if (includeReject != null) rejectOptions[name] = includeReject;
+  if (rejectOptions.isNotEmpty) {
+    result = writeGroupRejectOptions(result, rejectOptions);
+  }
   if (filter != null) result = editSubscriptionFilter(result, name, filter);
   _validateGraph(result);
   return result;
@@ -281,10 +302,14 @@ String deleteConfigGroup(String content, String name) {
         groups.where((group) => group['name'] != name).toList());
   final result = writeSubscriptionFilters(
       editor.toString(), readSubscriptionFilters(content)..remove(name));
+  final withReject = content.contains(groupRejectPrefix)
+      ? writeGroupRejectOptions(
+          result, readGroupRejectOptions(content)..remove(name))
+      : result;
   return content.contains(groupDirectPrefix)
       ? writeGroupDirectOptions(
-          result, readGroupDirectOptions(content)..remove(name))
-      : result;
+          withReject, readGroupDirectOptions(content)..remove(name))
+      : withReject;
 }
 
 /// Match visible profile metadata to the same actions used by the config menu.

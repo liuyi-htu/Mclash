@@ -458,7 +458,8 @@ Future<String?> _groupDialog(
       ? savedProxyNodeNames(content)
       : List<String>.from(initial['proxies'] as List? ?? []);
   if (selected.isEmpty) selected.add('DIRECT');
-  var includeDirect = readGroupDirectOptions(content)[initial?['name']] ?? true;
+  final builtins = groupBuiltinPolicies(content, initial);
+  var builtinPolicy = builtins.join('+');
   String? error;
   try {
     return await showDialog<String>(
@@ -504,19 +505,24 @@ Future<String?> _groupDialog(
                                     update(() => type = value!)),
                             GroupHealthFields(settings: health, type: type),
                             const SizedBox(height: 10),
-                            DropdownButtonFormField<bool>(
+                            DropdownButtonFormField<String>(
                               style: Theme.of(context).textTheme.bodyMedium,
-                              value: includeDirect,
+                              value: builtinPolicy,
+                              isExpanded: true,
                               decoration:
-                                  managementFieldDecoration(context, 'DIRECT'),
+                                  managementFieldDecoration(context, '内置策略'),
                               items: const [
+                                DropdownMenuItem(value: '', child: Text('不添加')),
                                 DropdownMenuItem(
-                                    value: true, child: Text('DIRECT')),
+                                    value: 'DIRECT', child: Text('DIRECT（直连）')),
                                 DropdownMenuItem(
-                                    value: false, child: Text('off')),
+                                    value: 'REJECT', child: Text('REJECT（拒绝）')),
+                                DropdownMenuItem(
+                                    value: 'DIRECT+REJECT',
+                                    child: Text('DIRECT + REJECT')),
                               ],
                               onChanged: (value) =>
-                                  update(() => includeDirect = value!),
+                                  update(() => builtinPolicy = value!),
                             ),
                             const SizedBox(height: 10),
                             TextField(
@@ -607,7 +613,10 @@ Future<String?> _groupDialog(
                           health.apply(group, type);
                           try {
                             final next = updateConfigGroup(content, group,
-                                includeDirect: includeDirect,
+                                includeDirect:
+                                    builtinPolicy.split('+').contains('DIRECT'),
+                                includeReject:
+                                    builtinPolicy.split('+').contains('REJECT'),
                                 oldName: initial?['name'] as String?,
                                 filter: initial == null ||
                                         filter.text.trim() != initialFilter

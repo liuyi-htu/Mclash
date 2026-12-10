@@ -5,12 +5,12 @@ class GroupHealthSettings {
   GroupHealthSettings(Map<String, dynamic>? initial)
       : url = initial?['url'] as String? ??
             (initial?['name'] == '🚀 国内' ? domesticUrl : foreignUrl),
-        interval = '${initial?['interval'] ?? 300}',
+        interval =
+            '${initial?['type'] == 'select' && initial?['interval'] == 0 ? 300 : initial?['interval'] ?? 300}',
         timeout = '${initial?['timeout'] ?? 5000}',
         tolerance = '${initial?['tolerance'] ?? 50}',
         lazy = initial?['lazy'] as bool? ?? true,
         strategy = initial?['strategy'] as String? ?? 'consistent-hashing',
-        periodic = (initial?['interval'] as num? ?? 0) > 0,
         statusEdited = initial?.containsKey('expected-status') ?? false {
     expectedStatus =
         initial?['expected-status']?.toString() ?? defaultStatus(url);
@@ -26,8 +26,8 @@ class GroupHealthSettings {
           : '';
   String url, interval, timeout, tolerance, strategy;
   late String expectedStatus;
-  bool lazy, periodic, statusEdited;
-  bool active(String type) => type != 'select' || periodic;
+  bool lazy, statusEdited;
+  bool active(String type) => type != 'select';
   void changeUrl(String value) {
     url = value;
     if (!statusEdited) expectedStatus = defaultStatus(value);
@@ -52,9 +52,7 @@ class GroupHealthSettings {
     }
     if (active(type)) {
       final seconds = int.tryParse(interval);
-      if (seconds == null ||
-          seconds < 0 ||
-          (type == 'select' && seconds == 0)) {
+      if (seconds == null || seconds < 0) {
         return '请填写有效的检测间隔';
       }
       final millis = int.tryParse(timeout);
@@ -72,8 +70,36 @@ class GroupHealthSettings {
 
   void apply(Map<String, dynamic> group, String type) {
     group['url'] = url.trim();
-    group['interval'] = type == 'select' && !periodic ? 0 : int.parse(interval);
-    // Retain hidden manual-group checks; they can be enabled again later.
+    // Only prune parameters managed by this form. Preserve unrelated group options.
+    final allowed = <String>{
+      if (type != 'select') ...{
+        'interval',
+        'timeout',
+        'lazy',
+        'expected-status',
+        'max-failed-times',
+      },
+      if (type == 'url-test') 'tolerance',
+      if (type == 'load-balance') ...{
+        'strategy',
+        if (strategy == 'consistent-hashing' || strategy == 'sticky-sessions')
+          'hash-key',
+      },
+    };
+    for (final key in [
+      'interval',
+      'timeout',
+      'lazy',
+      'expected-status',
+      'max-failed-times',
+      'tolerance',
+      'strategy',
+      'hash-key',
+    ]) {
+      if (!allowed.contains(key)) group.remove(key);
+    }
+    if (type == 'select') return;
+    group['interval'] = int.parse(interval);
     if (active(type)) {
       group['timeout'] = int.parse(timeout);
       group['lazy'] = lazy;
@@ -145,16 +171,6 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
                 s.changeUrl(v);
                 if (!s.statusEdited) statusController.text = s.expectedStatus;
               })),
-      if (type == 'select')
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('定时检测'),
-          value: s.periodic,
-          onChanged: (v) => setState(() {
-            s.periodic = v;
-            if (v && (int.tryParse(s.interval) ?? 0) <= 0) s.interval = '300';
-          }),
-        ),
       if (s.active(type))
         field('检测间隔（秒）', s.interval, (v) => s.interval = v,
             number: true, key: const ValueKey('health-interval')),
@@ -179,29 +195,36 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
             onChanged: (v) => s.strategy = v!,
           ),
         ),
-      if (s.active(type))
-        ExpansionTile(
-          tilePadding: EdgeInsets.zero,
-          title: const Text('高级设置'),
-          children: [
-            field('检测超时（毫秒）', s.timeout, (v) => s.timeout = v, number: true),
-            SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('懒检测'),
-                value: s.lazy,
-                onChanged: (v) => setState(() => s.lazy = v)),
-            Padding(
-                padding: const EdgeInsets.only(top: 10),
-                child: TextField(
-                    controller: statusController,
-                    decoration: const InputDecoration(
-                        labelText: '期望状态码（留空不限）', border: OutlineInputBorder()),
-                    onChanged: (v) {
-                      s.statusEdited = true;
-                      s.expectedStatus = v;
-                    })),
-          ],
+      if (s.active(type)) ...[
+        field('检测超时（毫秒）', s.timeout, (v) => s.timeout = v, number: true),
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: DropdownButtonFormField<bool>(
+            key: const ValueKey('health-lazy'),
+            // Flutter 3.32 CI compatibility.
+            // ignore: deprecated_member_use
+            value: s.lazy,
+            isExpanded: true,
+            decoration: const InputDecoration(
+                labelText: '懒检测', border: OutlineInputBorder()),
+            items: const [
+              DropdownMenuItem(value: true, child: Text('on')),
+              DropdownMenuItem(value: false, child: Text('off')),
+            ],
+            onChanged: (value) => setState(() => s.lazy = value!),
+          ),
         ),
+        Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: TextField(
+                controller: statusController,
+                decoration: const InputDecoration(
+                    labelText: '期望状态码（留空不限）', border: OutlineInputBorder()),
+                onChanged: (v) {
+                  s.statusEdited = true;
+                  s.expectedStatus = v;
+                })),
+      ],
     ]);
   }
 }

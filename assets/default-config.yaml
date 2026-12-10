@@ -116,8 +116,7 @@ proxy-groups:
   proxies:
       - DIRECT
 - name: 🌍 国外
-  proxies:
-      - DIRECT
+  proxies: []
   type: select
   url: https://www.gstatic.com/generate_204
 

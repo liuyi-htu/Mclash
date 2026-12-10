@@ -134,17 +134,20 @@ String buildSubscriptionConfig(String template, String subscription,
   final editor = YamlEditor(configContent);
   if (config.containsKey('proxy-providers')) editor.remove(['proxy-providers']);
   editor.update(['proxies'], nodes);
+  final filters = readSubscriptionFilters(configContent);
   for (var i = 0; i < groups.length; i++) {
     final group = groups[i] as YamlMap;
     if (group.containsKey('use')) editor.remove(['proxy-groups', i, 'use']);
     final selected = (group['proxies'] as List? ?? [])
         .where((name) => names.contains(name) || reserved.contains(name))
         .toList();
-    editor.update(['proxy-groups', i, 'proxies'],
-        selected.isEmpty ? ['DIRECT'] : selected);
+    editor.update(
+        ['proxy-groups', i, 'proxies'],
+        selected.isEmpty && !filters.containsKey(group['name'])
+            ? ['DIRECT']
+            : selected);
   }
-  final filtered = applySubscriptionFilters(
-      editor.toString(), readSubscriptionFilters(configContent));
+  final filtered = applySubscriptionFilters(editor.toString(), filters);
   final host = readSubscriptionHost(previousConfig ?? template);
   final result = host.isEmpty ? filtered : editSubscriptionHost(filtered, host);
   return normalizeYamlPaths(restoreManualNodes(
