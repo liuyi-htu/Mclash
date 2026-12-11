@@ -113,7 +113,7 @@ void main() {
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(updates, 1);
-    expect(find.text('mihomo 内核更新完成'), findsOneWidget);
+    expect(find.text('Mihomo 内核已更新，代理服务已重启'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -131,7 +131,7 @@ void main() {
         .complete({'version': 'v1.19.32', 'installed': true, 'updated': true});
     await tester.pumpAndSettle();
     expect(find.text('v1.19.32'), findsNWidgets(2));
-    expect(find.text('mihomo 内核更新完成'), findsOneWidget);
+    expect(find.text('Mihomo 内核已更新，代理服务已重启'), findsOneWidget);
   });
 
   testWidgets(
@@ -182,7 +182,7 @@ void main() {
     await tester.tap(find.byType(FilledButton));
     await tester.pumpAndSettle();
     expect(updates, 1);
-    expect(find.text('mihomo 内核更新完成'), findsOneWidget);
+    expect(find.text('Mihomo 内核已更新，代理服务已重启'), findsOneWidget);
   });
 
   testWidgets('failed update retains version and allows retry', (tester) async {

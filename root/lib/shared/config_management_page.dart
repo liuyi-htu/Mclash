@@ -512,11 +512,11 @@ Future<String?> _groupDialog(
                               decoration:
                                   managementFieldDecoration(context, '内置策略'),
                               items: const [
-                                DropdownMenuItem(value: '', child: Text('不添加')),
+                                DropdownMenuItem(value: '', child: Text('off')),
                                 DropdownMenuItem(
-                                    value: 'DIRECT', child: Text('DIRECT（直连）')),
+                                    value: 'DIRECT', child: Text('DIRECT')),
                                 DropdownMenuItem(
-                                    value: 'REJECT', child: Text('REJECT（拒绝）')),
+                                    value: 'REJECT', child: Text('REJECT')),
                                 DropdownMenuItem(
                                     value: 'DIRECT+REJECT',
                                     child: Text('DIRECT + REJECT')),

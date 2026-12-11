@@ -1,9 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mclash/core/models.dart';
 import 'package:mclash/shared/add_action_button.dart';
 import 'package:mclash/shared/add_node_page.dart';
-import 'package:mclash/shared/subscription_management_page.dart';
 
 void main() {
   testWidgets('node dialog uses compact type and fits large text and keyboard',
@@ -103,37 +101,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('暂无手动节点'), findsOneWidget);
     expect(find.text('添加节点（0）'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-      'subscription page refreshes after adding through its floating button',
-      (tester) async {
-    ConfigProfile profile(String urls) => ConfigProfile(
-        id: 'test',
-        name: '测试',
-        type: 'subscription',
-        active: false,
-        exists: true,
-        updatedAt: 0,
-        url: urls);
-    await tester.pumpWidget(MaterialApp(
-      home: SubscriptionManagementPage(
-        profile: profile('https://example.org/a'),
-        proxyRunning: false,
-        onEdit: (current, link) async {
-          expect(link, isNull);
-          return profile('${current.url}\nhttps://example.org/b');
-        },
-        onReorder: (current, order) async => profile(order.join('\n')),
-      ),
-    ));
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.byType(ReorderableDragStartListener), findsOneWidget);
-    await tester.tap(find.byTooltip('添加机场'));
-    await tester.pumpAndSettle();
-    expect(find.byType(ReorderableDragStartListener), findsNWidgets(2));
-    expect(find.byType(AddActionButton), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

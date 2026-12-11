@@ -37,7 +37,6 @@ void main() {
         home: Scaffold(
             body: SingleChildScrollView(
                 child: SubscriptionManagementPage(
-          embedded: true,
           profile: current,
           proxyRunning: false,
           onEdit: (profile, link) async => profile,
@@ -84,7 +83,6 @@ void main() {
         home: Scaffold(
             body: SingleChildScrollView(
                 child: SubscriptionManagementPage(
-      embedded: true,
       profile: airports(links.take(2).toList()),
       proxyRunning: false,
       onEdit: (profile, link) async => profile,
@@ -122,7 +120,6 @@ void main() {
             child: Scaffold(
                 body: SingleChildScrollView(
                     child: SubscriptionManagementPage(
-              embedded: true,
               profile: airports(many),
               proxyRunning: true,
               onEdit: (profile, link) async => profile,

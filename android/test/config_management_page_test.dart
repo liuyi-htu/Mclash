@@ -197,7 +197,7 @@ void main() {
             tester.getTopLeft(find.widgetWithText(TextField, '正则表达式')).dy));
     await tester.tap(direct);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('不添加').last);
+    await tester.tap(find.text('off').last);
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, '正则表达式'), '^北');
     await tester.tap(find.text('保存'));
@@ -209,7 +209,7 @@ void main() {
         ['JP']);
     await tester.tap(find.text('自选'));
     await tester.pumpAndSettle();
-    expect(find.text('不添加'), findsOneWidget);
+    expect(find.text('off'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);

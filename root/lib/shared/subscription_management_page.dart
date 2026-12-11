@@ -1,5 +1,3 @@
-import 'management_style.dart';
-import 'add_action_button.dart';
 import 'package:flutter/material.dart';
 import '../core/models.dart';
 import 'subscription_links.dart';
@@ -14,10 +12,8 @@ class SubscriptionManagementPage extends StatefulWidget {
     required this.onReorder,
     this.onUpdate,
     this.onDelete,
-    this.embedded = false,
   });
 
-  final bool embedded;
   final ConfigProfile profile;
   final bool proxyRunning;
   final Future<ConfigProfile?> Function(ConfigProfile profile, String? link)
@@ -52,11 +48,7 @@ class _SubscriptionManagementPageState
     try {
       final profile = await action();
       if (!mounted) return;
-      if (profile == null) {
-        setState(() => _working = false);
-        if (!widget.embedded) Navigator.of(context).pop();
-        return;
-      }
+      if (profile == null) return;
       setState(() => _profile = profile);
     } catch (failure) {
       if (mounted) setState(() => _error = failure.toString());
@@ -82,11 +74,9 @@ class _SubscriptionManagementPageState
     final editable = !_working;
     final colors = Theme.of(context).colorScheme;
     final cards = ReorderableListView(
-      shrinkWrap: widget.embedded,
-      physics: widget.embedded ? const NeverScrollableScrollPhysics() : null,
-      padding: widget.embedded
-          ? EdgeInsets.zero
-          : const EdgeInsets.fromLTRB(16, 12, 16, 168),
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      padding: EdgeInsets.zero,
       buildDefaultDragHandles: false,
       // Keep compatibility with the Flutter 3.32 CI toolchain.
       // ignore: deprecated_member_use
@@ -218,27 +208,9 @@ class _SubscriptionManagementPageState
         : Padding(
             padding: const EdgeInsets.all(16),
             child: Text(_error!, style: TextStyle(color: colors.error)));
-    if (widget.embedded) {
-      return Column(children: [
-        if (error != null) error,
-        cards,
-      ]);
-    }
-    return PopScope(
-        canPop: !_working,
-        child: Scaffold(
-          appBar: AppBar(title: const Text('订阅管理')),
-          floatingActionButtonLocation: managementAddButtonLocation(context),
-          floatingActionButton: AddActionButton(
-              tooltip: '添加机场',
-              onPressed: editable
-                  ? () => _change(() => widget.onEdit(_profile, null))
-                  : null),
-          body: ManagementBody(
-              child: Column(children: [
-            if (error != null) error,
-            Expanded(child: cards)
-          ])),
-        ));
+    return Column(children: [
+      if (error != null) error,
+      cards,
+    ]);
   }
 }

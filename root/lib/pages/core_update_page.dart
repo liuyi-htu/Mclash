@@ -58,7 +58,8 @@ class _CoreUpdateDialogState extends State<CoreUpdateDialog> {
           'currentVersion': info['version'],
           'latestVersion': info['version']
         };
-        _message = info['updated'] == true ? 'mihomo 内核更新完成' : '当前已是最新稳定版';
+        _message =
+            info['updated'] == true ? 'Mihomo 内核已更新，代理服务已重启' : '当前已是最新稳定版';
       });
     } catch (error) {
       if (mounted) setState(() => _message = 'mihomo 内核更新失败：$error');

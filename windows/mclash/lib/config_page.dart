@@ -873,7 +873,7 @@ class _ConfigPageState extends State<ConfigPage> {
     }
   }
 
-  Widget _subscriptionPanel(ConfigProfile profile, {bool embedded = false}) {
+  Widget _subscriptionPanel(ConfigProfile profile) {
     ConfigProfile? latestProfile() {
       for (final current in _profiles) {
         if (current.id == profile.id) return current;
@@ -883,7 +883,6 @@ class _ConfigPageState extends State<ConfigPage> {
 
     return _watchAccess((_) => SubscriptionManagementPage(
           key: ValueKey(profile.id),
-          embedded: embedded,
           profile: profile,
           proxyRunning: _locked,
           onEdit: (current, link) async {
@@ -1259,7 +1258,7 @@ class _ConfigPageState extends State<ConfigPage> {
                               profile.isSubscription &&
                               _airportLinks(profile).isNotEmpty) ...[
                             const PulseSectionLabel('机场订阅'),
-                            _subscriptionPanel(profile, embedded: true),
+                            _subscriptionPanel(profile),
                           ],
                       ],
                     ),
