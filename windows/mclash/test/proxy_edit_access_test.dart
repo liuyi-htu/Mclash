@@ -22,15 +22,17 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: ProxyEditAccess.wrap(
             status,
-            (_) => SubscriptionManagementPage(
-                profile: profile,
-                proxyRunning: false,
-                onEdit: (_, unused) async => profile,
-                onReorder: (_, unused) async => profile,
-                onUpdate: (_, unused) async {
-                  updates++;
-                  return profile;
-                }))));
+            (_) => Scaffold(
+                body: SingleChildScrollView(
+                    child: SubscriptionManagementPage(
+                        profile: profile,
+                        proxyRunning: false,
+                        onEdit: (_, unused) async => profile,
+                        onReorder: (_, unused) async => profile,
+                        onUpdate: (_, unused) async {
+                          updates++;
+                          return profile;
+                        }))))));
     await tester.pumpAndSettle();
     final update = find.byIcon(Icons.refresh_rounded);
     expect(
@@ -42,18 +44,14 @@ void main() {
     for (final next in [ProxyStatus.starting, ProxyStatus.failed]) {
       status.value = next;
       await tester.pump();
-      expect(find.text('订阅管理'), findsOneWidget);
+      expect(find.byType(SubscriptionManagementPage), findsOneWidget);
       expect(
           tester
               .widget<IconButton>(
                   find.ancestor(of: update, matching: find.byType(IconButton)))
               .onPressed,
           isNull);
-      expect(
-          tester
-              .widget<AddActionButton>(find.byType(AddActionButton))
-              .onPressed,
-          isNull);
+      expect(find.byType(AddActionButton), findsNothing);
     }
     status.value = ProxyStatus.running;
     await tester.pump();
