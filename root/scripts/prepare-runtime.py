@@ -55,7 +55,6 @@ def main():
     directory = PROJECT / "android/app/src/main/assets/geodata"
     for name in ("geosite.dat", "geoip.dat", "country.mmdb"):
         write_atomic(directory / name, asset(geodata, re.escape(name)))
-    write_atomic(directory / "mihomo-version.txt", (core["tag_name"] + "\n").encode())
     print(f"Root runtime prepared: Mihomo {core['tag_name']}")
 
 

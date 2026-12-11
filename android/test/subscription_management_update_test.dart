@@ -25,7 +25,8 @@ void main() {
     final pending = Completer<ConfigProfile?>();
     var calls = 0;
     await tester.pumpWidget(MaterialApp(
-        home: SubscriptionManagementPage(
+        home: Scaffold(
+            body: SubscriptionManagementPage(
       profile: profile,
       proxyRunning: false,
       onEdit: (current, link) async => current,
@@ -36,7 +37,7 @@ void main() {
         calls++;
         return calls == 1 ? pending.future : current;
       },
-    )));
+    ))));
     await tester.tap(find.byTooltip('更新机场').last);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -66,7 +67,8 @@ void main() {
       (tester) async {
     await tester.pumpWidget(MaterialApp(
         home: Builder(
-            builder: (context) => SubscriptionManagementPage(
+            builder: (context) => Scaffold(
+                    body: SubscriptionManagementPage(
                   profile: profile,
                   proxyRunning: false,
                   onEdit: (current, link) async => current,
@@ -78,7 +80,7 @@ void main() {
                             const AlertDialog(title: Text('已更新')));
                     return current;
                   },
-                ))));
+                )))));
     await tester.tap(find.byTooltip('更新机场').first);
     await tester.pumpAndSettle();
     expect(find.text('已更新'), findsOneWidget);

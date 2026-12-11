@@ -5,6 +5,8 @@ import android.os.Build
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.Proxy
+import java.net.URI
 import java.util.UUID
 
 internal object CoreUpdater {
@@ -38,22 +40,16 @@ internal object CoreUpdater {
         return binary
     }
 
-    fun info(context: Context): Map<String, Any> {
-        val core = binary(context)
-        val installed = core.parentFile?.parentFile == home(context)
-        val version = if (installed) File(core.parentFile, "version").readText().trim()
-            else runCatching { context.assets.open("geodata/mihomo-version.txt").bufferedReader().use { it.readText().trim() } }
-                .getOrElse { CoreArchive.version(RootShell.run("${RootShell.quote(core.absolutePath)} -v")) }
-        return mapOf("version" to version, "installed" to installed)
-    }
-
     @Synchronized
     fun update(context: Context, config: File?, beforeSwitch: () -> Unit): Map<String, Any> {
         requireProxyRunning()
         require(Build.SUPPORTED_ABIS.contains("arm64-v8a")) { "当前内核更新仅支持 ARM64" }
         val release = latestRelease()
         val version = release.getString("tag_name")
-        if (info(context)["version"] == version) return info(context) + ("updated" to false)
+        val current = controllerVersion(MihomoProcess.runningConnection(context))
+        if (current == version) {
+            return mapOf("version" to current, "installed" to selection(context).isFile, "updated" to false)
+        }
         val assets = release.getJSONArray("assets")
         val matches = (0 until assets.length()).map { assets.getJSONObject(it) }
             .filter { it.getString("name") == "mihomo-android-arm64-v8-$version.gz" }
@@ -78,12 +74,11 @@ internal object CoreUpdater {
             check(CoreArchive.version(RootShell.run("${RootShell.quote(candidate.absolutePath)} -v")) == version) { "内核版本与官方 Release 不一致" }
             beforeSwitch()
             if (config != null) MihomoProcess.validateWithBinary(context, config, candidate)
-            File(directory, "version").writeText(version)
             archive.delete()
             pointer.writeText(directory.name)
             check(pointer.renameTo(selection(context))) { "无法切换到新内核" }
             activated = true
-            return info(context) + ("updated" to true)
+            return mapOf("version" to version, "installed" to true, "updated" to true)
         } finally {
             pointer.delete()
             if (!activated) directory.deleteRecursively()
@@ -92,7 +87,7 @@ internal object CoreUpdater {
 
     fun checkUpdate(context: Context): Map<String, Any> {
         requireProxyRunning()
-        val current = info(context)["version"] as String
+        val current = controllerVersion(MihomoProcess.runningConnection(context))
         val latest = try { apiRelease().getString("tag_name") }
             catch (_: Exception) { pageVersion() }
         return mapOf("currentVersion" to current, "latestVersion" to latest,
@@ -129,6 +124,26 @@ internal object CoreUpdater {
 
     private fun requireProxyRunning() {
         check(!ProxyTProxyService.starting && MihomoProcess.probeRunning()) { "请先开启代理再检测或更新内核" }
+    }
+
+    internal fun controllerVersion(settings: CoreConnectionSettings): String {
+        val url = URI("http", null, settings.host, settings.port, "/version", null, null).toURL()
+        val connection = url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        try {
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 2_000
+            connection.readTimeout = 3_000
+            if (settings.secret.isNotEmpty()) {
+                connection.setRequestProperty("Authorization", "Bearer ${settings.secret}")
+            }
+            check(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }
+            val version = JSONObject(readText(connection)).opt("version") as? String
+            return version?.trim()?.takeIf(String::isNotEmpty) ?: error("控制接口未返回内核版本")
+        } catch (error: Exception) {
+            throw java.io.IOException("无法通过 Mihomo 控制接口读取运行内核版本（${error.message}）", error)
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun <T> request(url: String, block: (HttpURLConnection) -> T): T {

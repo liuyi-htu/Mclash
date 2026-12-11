@@ -91,9 +91,9 @@ void main() {
   testWidgets('visual builtin menu persists all choices and reopens correctly',
       (tester) async {
     final choices = {
-      '不添加': <String>[],
-      'DIRECT（直连）': ['DIRECT'],
-      'REJECT（拒绝）': ['REJECT'],
+      'off': <String>[],
+      'DIRECT': ['DIRECT'],
+      'REJECT': ['REJECT'],
       'DIRECT + REJECT': ['DIRECT', 'REJECT']
     };
     for (final entry in choices.entries) {

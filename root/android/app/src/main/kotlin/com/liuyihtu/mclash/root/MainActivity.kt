@@ -170,7 +170,6 @@ class MainActivity : FlutterActivity() {
                 "getSelectedPackages" -> result.success(preferences.selectedPackages.toList())
                 "saveAppFilter" -> saveAppFilter(call, result)
                 "checkCoreUpdate" -> runAsync(result, "root-core-check") { CoreUpdater.checkUpdate(this) }
-                "getCoreInfo" -> runAsync(result, "root-core-info") { CoreUpdater.info(this) }
                 "updateCore" -> updateCore(result)
                 "prepareRoot" -> runAsync(result, "root-authorization") { RootShell.requireRoot(); true }
                 "start" -> startProxy(result)
@@ -224,7 +223,7 @@ class MainActivity : FlutterActivity() {
 
     private fun updateCore(result: MethodChannel.Result) = runAsync(result, "root-core-update") {
         var resume = false
-        var switched = false
+        var switchedVersion: String? = null
         var previous: String? = null
         try {
             RuntimeEdits.edit({
@@ -233,15 +232,16 @@ class MainActivity : FlutterActivity() {
                 previous = CoreUpdater.selectionName(this)
             }) {
                 val info = CoreUpdater.update(this, configStore.configFile.takeIf { configStore.exists() }, ::pauseForCoreUpdate)
-                switched = info["updated"] == true
+                if (info["updated"] == true) switchedVersion = info.getValue("version") as String
                 info
             }
         } finally {
-            if (resume && !ProxyTProxyService.running) {
+            val expectedVersion = switchedVersion
+            if (resume && (expectedVersion != null || !ProxyTProxyService.running)) {
                 try {
-                    resumeAfterCoreUpdate()
+                    resumeAfterCoreUpdate(expectedVersion)
                 } catch (failure: Exception) {
-                    if (!switched) throw failure
+                    if (expectedVersion == null) throw failure
                     RuntimeEdits.edit({}) {
                         pauseForCoreUpdate()
                         CoreUpdater.restoreSelection(this, previous)
@@ -266,7 +266,7 @@ class MainActivity : FlutterActivity() {
         requireProxyStopped()
     }
 
-    private fun resumeAfterCoreUpdate() {
+    private fun resumeAfterCoreUpdate(expectedVersion: String? = null) {
         if (!ProxyTProxyService.starting) {
             ProxyTProxyService.clearLastError()
             ProxyTProxyService.start(this)
@@ -277,6 +277,12 @@ class MainActivity : FlutterActivity() {
             Thread.sleep(100)
         }
         check(ProxyTProxyService.running) { "内核处理完成，但恢复代理超时" }
+        if (expectedVersion != null) {
+            val runningVersion = CoreUpdater.controllerVersion(MihomoProcess.runningConnection(this))
+            check(runningVersion == expectedVersion) {
+                "代理已启动，但运行内核为 $runningVersion，预期为 $expectedVersion"
+            }
+        }
     }
 
     private fun configInfo(): Map<String, Any?> {

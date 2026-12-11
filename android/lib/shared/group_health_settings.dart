@@ -181,6 +181,10 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
         Padding(
           padding: const EdgeInsets.only(top: 10),
           child: DropdownButtonFormField<String>(
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(fontWeight: FontWeight.normal),
             // Flutter 3.32 CI compatibility.
             // ignore: deprecated_member_use
             value: s.strategy,
@@ -201,6 +205,10 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
           padding: const EdgeInsets.only(top: 10),
           child: DropdownButtonFormField<bool>(
             key: const ValueKey('health-lazy'),
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(fontWeight: FontWeight.normal),
             // Flutter 3.32 CI compatibility.
             // ignore: deprecated_member_use
             value: s.lazy,

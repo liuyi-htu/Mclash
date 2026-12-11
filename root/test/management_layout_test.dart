@@ -29,13 +29,20 @@ void main() {
       for (final brightness in Brightness.values) {
         for (final scale in [1.0, 1.4]) {
           for (final page in [
-            SubscriptionManagementPage(
-                profile: profile,
-                proxyRunning: false,
-                onEdit: (current, link) async => current,
-                onReorder: (current, order) async => current,
-                onUpdate: (current, link) async => current,
-                onDelete: (current, link) async => current),
+            Scaffold(
+              body: ManagementBody(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: SubscriptionManagementPage(
+                      profile: profile,
+                      proxyRunning: false,
+                      onEdit: (current, link) async => current,
+                      onReorder: (current, order) async => current,
+                      onUpdate: (current, link) async => current,
+                      onDelete: (current, link) async => current),
+                ),
+              ),
+            ),
             ConfigManagementPage(
                 content: source,
                 mode: ConfigManagementMode.groups,
