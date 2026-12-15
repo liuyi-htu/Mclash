@@ -25,8 +25,8 @@ Future<String> resolveNodeDomains(String content,
       if (remaining <= Duration.zero) return;
       final host = domains[next++];
       try {
-        final addresses = await lookup(host)
-            .timeout(remaining < const Duration(seconds: 5)
+        final addresses = await lookup(host).timeout(
+            remaining < const Duration(seconds: 5)
                 ? remaining
                 : const Duration(seconds: 5));
         if (addresses.isEmpty) continue;

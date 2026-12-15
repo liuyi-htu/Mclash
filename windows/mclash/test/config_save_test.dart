@@ -192,8 +192,8 @@ void main() {
       final runtime = loadYaml(await config.readAsString());
       expect(runtime[key], 17900);
       expect(runtime['mixed-port'], key == 'mixed-port' ? 17900 : isNull);
-      expect((await service.getRunningCoreConnectionSettings()).mixedPort,
-          17900);
+      expect(
+          (await service.getRunningCoreConnectionSettings()).mixedPort, 17900);
     }
   });
 }

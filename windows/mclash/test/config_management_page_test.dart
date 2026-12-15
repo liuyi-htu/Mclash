@@ -288,7 +288,8 @@ void main() {
       (tester) async {
     final content = source
         .replaceFirst('name: 北京, type: http', 'name: 北京, type: http, port: 80')
-        .replaceFirst('name: JP, type: http', 'name: JP, type: http, port: 443');
+        .replaceFirst(
+            'name: JP, type: http', 'name: JP, type: http, port: 443');
     String? saved;
     await tester.pumpWidget(MaterialApp(
         home: ConfigManagementPage(

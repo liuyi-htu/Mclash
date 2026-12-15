@@ -731,10 +731,10 @@ Future<String?> _groupDialog(
                                               .split('+')
                                               .contains('REJECT'),
                                           oldName: initial?['name'] as String?,
-                                          ipFilter:
-                                              selectedIpFilter == initialIpFilter
-                                                  ? null
-                                                  : selectedIpFilter,
+                                          ipFilter: selectedIpFilter ==
+                                                  initialIpFilter
+                                              ? null
+                                              : selectedIpFilter,
                                           filter: initial == null ||
                                                   filter.text.trim() !=
                                                       initialFilter
