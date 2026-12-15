@@ -212,7 +212,11 @@ internal class ConfigStore(private val context: Context) {
         require(profiles[index].type == TYPE_SUBSCRIPTION) { "本地配置不能修改为订阅" }
 
         val resolveDomains = subscriptionResolveDomains ?: profiles[index].subscriptionResolveDomains
-        val download = downloadSubscription(rawUrl, profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8), resolveDomains = resolveDomains)
+        val download = downloadSubscription(
+            rawUrl, profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
+            resolveDomains = resolveDomains,
+            previousLinks = profiles[index].url?.takeIf(String::isNotBlank)?.let(SubscriptionConfig::links).orEmpty(),
+        )
         val bytes = download.bytes
         val updated = profiles[index].copy(
             name = name,
@@ -274,7 +278,7 @@ internal class ConfigStore(private val context: Context) {
         } else emptyMap()
         val download = downloadSubscription(
             next.joinToString("\n"), profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
-            newUrl, cachedSources, profile.subscriptionInfos, downloadAll = false, resolveDomains = resolutions,
+            newUrl, cachedSources, profile.subscriptionInfos, downloadAll = false, resolveDomains = resolutions, previousLinks = links,
         )
         val updated = profile.copy(url = next.joinToString("\n"), updatedAt = System.currentTimeMillis(),
             subscriptionNames = names, subscriptionResolveDomains = resolutions, subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos)
@@ -298,6 +302,7 @@ internal class ConfigStore(private val context: Context) {
             profile.url ?: error("订阅链接不存在"),
             profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
             url, cachedSources, profile.subscriptionInfos, resolveDomains = profile.subscriptionResolveDomains,
+            previousLinks = SubscriptionConfig.links(profile.url ?: error("订阅链接不存在")),
         )
         val updated = profile.copy(updatedAt = System.currentTimeMillis(), subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos)
         profiles[index] = updated
@@ -351,7 +356,7 @@ internal class ConfigStore(private val context: Context) {
         val parsed = URL(urls.single())
         require(parsed.protocol == "http" || parsed.protocol == "https") { "订阅链接只支持 HTTP 或 HTTPS" }
         val startedAt = System.nanoTime()
-        val connection = parsed.openConnection() as HttpURLConnection
+        val connection = subscriptionRoute()?.open(parsed) ?: parsed.openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = true
         connection.connectTimeout = 15_000
         connection.readTimeout = 30_000
@@ -433,16 +438,17 @@ internal class ConfigStore(private val context: Context) {
 
     private data class SubscriptionDownload(val bytes: ByteArray, val userInfo: String?, val sources: Map<String, String> = emptyMap(), val userInfos: Map<String, String> = emptyMap())
 
-    private fun downloadSubscription(rawUrl: String, previousConfig: String? = null, selectedUrl: String? = null, cachedSources: Map<String, String> = emptyMap(), cachedUserInfos: Map<String, String> = emptyMap(), downloadAll: Boolean = true, resolveDomains: Map<String, Boolean> = emptyMap()): SubscriptionDownload {
+    private fun downloadSubscription(rawUrl: String, previousConfig: String? = null, selectedUrl: String? = null, cachedSources: Map<String, String> = emptyMap(), cachedUserInfos: Map<String, String> = emptyMap(), downloadAll: Boolean = true, resolveDomains: Map<String, Boolean> = emptyMap(), previousLinks: List<String> = emptyList()): SubscriptionDownload {
         val urls = SubscriptionConfig.links(rawUrl)
         require(selectedUrl == null || selectedUrl in urls) { "订阅链接不存在" }
+        val route by lazy(::subscriptionRoute)
         var totalBytes = 0L
         val sources = urls.mapIndexed { index, url ->
             val source = if ((!downloadAll && selectedUrl == null) || (selectedUrl != null && url != selectedUrl)) {
                 val cached = cachedSources[url] ?: error("缺少机场节点缓存，请先更新该机场")
                 SubscriptionDownload(cached.toByteArray(Charsets.UTF_8), cachedUserInfos[url])
             } else try {
-                downloadSubscriptionSource(url)
+                downloadSubscriptionSource(url, route)
             } catch (error: Exception) {
                 if (urls.size == 1) throw error
                 error("第 ${index + 1} 个订阅下载失败：${error.message ?: "连接失败"}；原配置已保留")
@@ -455,23 +461,31 @@ internal class ConfigStore(private val context: Context) {
         }
         val merged = SubscriptionConfig.mergeSources(sources.mapIndexed { index, source ->
             val content = source.bytes.toString(Charsets.UTF_8)
-            if (resolveDomains[urls[index]] == true) NodeDomainResolver.resolve(content) else content
+            val dnsRoute = if (resolveDomains[urls[index]] == true) {
+                runCatching { route ?: SubscriptionNetwork.systemRoute }.getOrNull()
+            } else null
+            if (dnsRoute == null) content else NodeDomainResolver.resolve(content, dnsRoute::lookup)
         })
         return SubscriptionDownload(
-            buildSubscriptionConfig(merged.toByteArray(Charsets.UTF_8), previousConfig),
+            buildSubscriptionConfig(merged.toByteArray(Charsets.UTF_8), previousConfig, previousLinks, urls),
             sources.singleOrNull()?.userInfo,
             urls.zip(sources.map { it.bytes.toString(Charsets.UTF_8) }).toMap(),
             urls.zip(sources).mapNotNull { (url, source) -> source.userInfo?.let { url to it } }.toMap(),
         )
     }
 
-    private fun downloadSubscriptionSource(rawUrl: String): SubscriptionDownload {
+    private fun subscriptionRoute(): SubscriptionNetwork.Route? =
+        if (ProxyTProxyService.running || MihomoProcess.probeRunning()) {
+            SubscriptionNetwork.fromRuntime(File(mihomoDirectory, "runtime.yaml"))
+        } else null
+
+    private fun downloadSubscriptionSource(rawUrl: String, route: SubscriptionNetwork.Route?): SubscriptionDownload {
         val parsed = URL(rawUrl)
         require(parsed.protocol == "http" || parsed.protocol == "https") {
             "订阅链接只支持 http:// 或 https://"
         }
 
-        val connection = parsed.openConnection() as HttpURLConnection
+        val connection = route?.open(parsed) ?: parsed.openConnection() as HttpURLConnection
         connection.instanceFollowRedirects = true
         connection.connectTimeout = 15_000
         connection.readTimeout = 30_000
@@ -540,12 +554,15 @@ internal class ConfigStore(private val context: Context) {
         }
     }
 
-    private fun buildSubscriptionConfig(bytes: ByteArray, previousConfig: String? = null): ByteArray {
+    private fun buildSubscriptionConfig(
+        bytes: ByteArray, previousConfig: String? = null,
+        previousLinks: List<String> = emptyList(), links: List<String> = emptyList(),
+    ): ByteArray {
         validateYaml(bytes, "订阅")
         val template = context.assets.open(DEFAULT_CONFIG_ASSET).use {
             it.readBytes().toString(Charsets.UTF_8)
         }
-        val generated = SubscriptionConfig.build(template, bytes.toString(Charsets.UTF_8), previousConfig)
+        val generated = SubscriptionConfig.build(template, bytes.toString(Charsets.UTF_8), previousConfig, previousLinks, links)
             .toByteArray(Charsets.UTF_8)
         validateYaml(generated, "生成的订阅配置")
         return generated

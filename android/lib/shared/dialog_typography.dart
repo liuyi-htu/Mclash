@@ -3,23 +3,37 @@ import 'package:flutter/material.dart';
 /// Shared type sizes for modal titles, controls, body text and hints.
 /// System text scaling and platform font families remain inherited.
 class DialogTypography extends StatelessWidget {
-  const DialogTypography({super.key, required this.child});
+  const DialogTypography({
+    super.key,
+    required this.child,
+    this.regularWeight = false,
+  });
   final Widget child;
+  final bool regularWeight;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    TextStyle? body(TextStyle? style) =>
-        style?.copyWith(fontSize: 14, height: 1.45, letterSpacing: 0);
+    // Dropdowns and text fields use titleMedium, which is semibold in the
+    // page theme. Modal controls should use the same regular weight as body text.
+    TextStyle? body(TextStyle? style) => style?.copyWith(
+        fontSize: 14,
+        height: 1.45,
+        letterSpacing: 0,
+        fontWeight: FontWeight.w400);
     final title = theme.textTheme.titleMedium?.copyWith(
         fontSize: 18,
         height: 1.45,
         letterSpacing: 0,
-        fontWeight: FontWeight.w600,
+        fontWeight: regularWeight ? FontWeight.normal : FontWeight.w600,
         color: colors.onSurface);
-    final hint = theme.textTheme.bodySmall
-        ?.copyWith(fontSize: 12, height: 1.45, letterSpacing: 0);
+    final hint = theme.textTheme.bodySmall?.copyWith(
+      fontSize: 12,
+      height: 1.45,
+      letterSpacing: 0,
+      fontWeight: regularWeight ? FontWeight.normal : null,
+    );
     final control = body(theme.textTheme.labelLarge);
     return Theme(
       data: theme.copyWith(

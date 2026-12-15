@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'proxy_chain.dart';
 import 'proxy_chain_page.dart';
 import 'node_link.dart';
+import 'manual_node_edit.dart';
 import 'add_node_page.dart';
 import 'subscription_host.dart';
 import 'subscription_host_dialog.dart';
@@ -191,7 +192,8 @@ class _ConfigPageState extends State<ConfigPage> {
           context: context,
           builder: (dialogContext) =>
               _watchAccess((dialogContext) => DialogTypography(
-                      child: AlertDialog(
+                  regularWeight: true,
+                  child: AlertDialog(
                     title: const Text('删除配置'),
                     content: Text('确定删除“${profile.name}”吗？'),
                     actions: [
@@ -238,6 +240,7 @@ class _ConfigPageState extends State<ConfigPage> {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => DialogTypography(
+          regularWeight: true,
           child: _watchAccess((sheetContext) => SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -274,7 +277,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                   profile.name,
                                   style: const TextStyle(
                                     fontSize: 18,
-                                    fontWeight: FontWeight.w600,
+                                    fontWeight: FontWeight.normal,
                                   ),
                                 ),
                                 const SizedBox(height: 4),
@@ -302,7 +305,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                 '当前使用',
                                 style: TextStyle(
                                   color: colors.onPrimaryContainer,
-                                  fontWeight: FontWeight.w700,
+                                  fontWeight: FontWeight.normal,
                                   fontSize: 12,
                                 ),
                               ),
@@ -313,7 +316,7 @@ class _ConfigPageState extends State<ConfigPage> {
                         const SizedBox(height: 18),
                         const Text(
                           '订阅链接',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                          style: TextStyle(fontWeight: FontWeight.normal),
                         ),
                         const SizedBox(height: 6),
                         SelectableText(
@@ -349,12 +352,14 @@ class _ConfigPageState extends State<ConfigPage> {
           StatefulBuilder(
             builder: (dialogContext, setDialogState) =>
                 _watchAccess((dialogContext) => DialogTypography(
-                        child: AlertDialog(
+                    regularWeight: true,
+                    child: AlertDialog(
                       title: Text('配置名称',
                           style: Theme.of(dialogContext)
                               .textTheme
                               .titleMedium
-                              ?.copyWith(fontSize: 18)),
+                              ?.copyWith(
+                                  fontSize: 18, fontWeight: FontWeight.normal)),
                       content: TextField(
                         style: Theme.of(dialogContext).textTheme.bodyMedium,
                         enabled: !_locked,
@@ -575,6 +580,25 @@ class _ConfigPageState extends State<ConfigPage> {
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => _watchAccess((_) => AddNodePage(
               nodes: savedManualNodeNames(content),
+              onReadNode: (name) async {
+                final latest = await _service.getConfigContent(profile.id);
+                final host = readSubscriptionHost(latest);
+                final node = name == null ? null : readManualNode(latest, name);
+                return (
+                  node,
+                  host.isNotEmpty || node == null || !usesSubscriptionHost(node)
+                      ? host
+                      : transportHost(node) ?? ''
+                );
+              },
+              onSaveNode: (node, original) async {
+                final latest = await _service.getConfigContent(profile.id);
+                if (!_ensureEditable()) throw StateError('配置正在加载，请稍后再试');
+                final updated =
+                    saveManualNode(latest, node, original: original);
+                await _saveContent(id: profile.id, content: updated);
+                return savedManualNodeNames(updated);
+              },
               onReorder: (order) async {
                 final latest = await _service.getConfigContent(profile.id);
                 final updated = reorderManualNodes(latest, order);
@@ -709,7 +733,8 @@ class _ConfigPageState extends State<ConfigPage> {
             context: context,
             builder: (dialogContext) =>
                 _watchAccess((dialogContext) => DialogTypography(
-                        child: AlertDialog(
+                    regularWeight: true,
+                    child: AlertDialog(
                       title: const Text('删除机场'),
                       content: Text(
                           '确定删除“$name”吗？${links.length == 1 ? '\n这是最后一个机场，会同时删除该配置。' : ''}'),
@@ -744,12 +769,15 @@ class _ConfigPageState extends State<ConfigPage> {
             StatefulBuilder(
               builder: (dialogContext, setDialogState) =>
                   _watchAccess((dialogContext) => DialogTypography(
-                          child: AlertDialog(
+                      regularWeight: true,
+                      child: AlertDialog(
                         title: Text(link == null ? '添加机场' : '编辑机场',
                             style: Theme.of(dialogContext)
                                 .textTheme
                                 .titleMedium
-                                ?.copyWith(fontSize: 18)),
+                                ?.copyWith(
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.normal)),
                         insetPadding: const EdgeInsets.symmetric(
                             horizontal: 16, vertical: 24),
                         titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
@@ -781,7 +809,9 @@ class _ConfigPageState extends State<ConfigPage> {
                                       style: Theme.of(dialogContext)
                                           .textTheme
                                           .bodyMedium
-                                          ?.copyWith(fontSize: 14),
+                                          ?.copyWith(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.normal),
                                       enabled: !_locked,
                                       controller: nameController,
                                       decoration: managementFieldDecoration(
@@ -791,7 +821,9 @@ class _ConfigPageState extends State<ConfigPage> {
                                       style: Theme.of(dialogContext)
                                           .textTheme
                                           .bodyMedium
-                                          ?.copyWith(fontSize: 14),
+                                          ?.copyWith(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.normal),
                                       enabled: !_locked,
                                       controller: urlController,
                                       decoration: managementFieldDecoration(
@@ -816,7 +848,9 @@ class _ConfigPageState extends State<ConfigPage> {
                                   textStyle: Theme.of(dialogContext)
                                       .textTheme
                                       .bodyMedium
-                                      ?.copyWith(fontSize: 14)),
+                                      ?.copyWith(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.normal)),
                               onPressed: _locked
                                   ? null
                                   : () {
@@ -946,6 +980,7 @@ class _ConfigPageState extends State<ConfigPage> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => DialogTypography(
+          regularWeight: true,
           child: _watchAccess((sheetContext) => SafeArea(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -1127,7 +1162,10 @@ class _ConfigPageState extends State<ConfigPage> {
                 child: Row(children: [
                   Expanded(
                       child: Text(profile.name,
-                          style: Theme.of(context).textTheme.titleMedium,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.normal),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis)),
                   if (stacked)
@@ -1241,8 +1279,11 @@ class _ConfigPageState extends State<ConfigPage> {
                                 horizontal: 14, vertical: 24),
                             child: Column(children: [
                               Text('尚未添加配置',
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(
+                                          fontWeight: FontWeight.normal)),
                               const SizedBox(height: 6),
                               Text('点击右下角“＋”添加本地配置或机场配置',
                                   textAlign: TextAlign.center,
@@ -1257,7 +1298,8 @@ class _ConfigPageState extends State<ConfigPage> {
                           if (profile.active &&
                               profile.isSubscription &&
                               _airportLinks(profile).isNotEmpty) ...[
-                            const PulseSectionLabel('机场订阅'),
+                            const PulseSectionLabel('机场订阅',
+                                fontWeight: FontWeight.normal),
                             _subscriptionPanel(profile),
                           ],
                       ],

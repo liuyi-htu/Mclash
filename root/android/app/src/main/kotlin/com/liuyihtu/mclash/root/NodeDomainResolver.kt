@@ -11,7 +11,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 
 /** Convert a working copy only; subscription caches always retain original domains. */
 internal object NodeDomainResolver {
-    fun resolve(content: String, lookup: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): String {
+    fun resolve(content: String, lookup: (String) -> List<InetAddress>): String {
         val yaml = Yaml(SafeConstructor(LoaderOptions().apply { codePointLimit = 8 * 1024 * 1024 }))
         val root = yaml.load<Map<String, Any?>>(content)
         val nodes = (root["proxies"] as? List<*>)?.mapNotNull { node ->

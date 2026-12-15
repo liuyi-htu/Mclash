@@ -97,8 +97,8 @@ void main() {
       expect(configGroups(saved!).last['proxies'], [...entry.value, 'JP']);
       await tester.tap(find.text('Custom'));
       await tester.pumpAndSettle();
-      expect(find.widgetWithText(DropdownButtonFormField<String>, entry.key),
-          findsOneWidget);
+      expect(tester.state<FormFieldState<String>>(menu).value,
+          entry.value.join('+'));
       Navigator.of(tester.element(find.byType(AlertDialog))).pop();
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);

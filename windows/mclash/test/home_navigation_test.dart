@@ -120,6 +120,12 @@ void main() {
     expect(find.text('内核连接设置'), findsNothing);
     await tester.tap(find.text('开发者设置'));
     await tester.pumpAndSettle();
+    final developerSheet = find.byType(SettingsSheetContent);
+    final heading = tester.widget<Text>(
+        find.descendant(of: developerSheet, matching: find.text('开发者设置')));
+    final option = tester.widget<Text>(find.text('内核连接设置'));
+    expect(heading.style?.fontWeight, FontWeight.w600);
+    expect(option.style?.fontWeight, FontWeight.normal);
     await tester.tap(find.text('内核连接设置'));
     await tester.pumpAndSettle();
     final fields = find.byType(TextField);
@@ -336,6 +342,8 @@ void main() {
     expect(
         tester.widget<ProxyPanelPage>(find.byType(ProxyPanelPage)).proxyRunning,
         false);
+    expect(tester.widget<Text>(find.text('请先启动代理')).style?.fontWeight,
+        FontWeight.w600);
     service.running = true;
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();

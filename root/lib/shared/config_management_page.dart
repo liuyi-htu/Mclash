@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'config_management.dart';
 import 'proxy_chain.dart';
 import 'subscription_filter.dart';
+import 'group_ip_filter.dart';
 
 enum ConfigManagementMode { rules, groups }
 
@@ -443,6 +444,10 @@ Future<String?> _groupDialog(
     BuildContext context, String content, Map<String, dynamic>? initial) async {
   final initialFilter =
       readSubscriptionFilters(content)[initial?['name']] ?? '';
+  final initialIpFilter = readGroupIpFilters(content)[initial?['name']] ?? '';
+  final initialPorts = readGroupFilterPorts(initialIpFilter);
+  var ipFilter = initialPorts == null ? initialIpFilter : groupPortFilter;
+  final ports = TextEditingController(text: initialPorts?.join(', '));
   final filter = TextEditingController(text: initialFilter);
   final name = TextEditingController(text: initial?['name'] as String? ?? '');
   final health = GroupHealthSettings(initial);
@@ -524,6 +529,34 @@ Future<String?> _groupDialog(
                               onChanged: (value) =>
                                   update(() => builtinPolicy = value!),
                             ),
+                            const SizedBox(height: 10),
+                            DropdownButtonFormField<String>(
+                              style: Theme.of(context).textTheme.bodyMedium,
+                              value: ipFilter,
+                              isExpanded: true,
+                              decoration:
+                                  managementFieldDecoration(context, 'IP 筛选'),
+                              items: [
+                                for (final option
+                                    in groupIpFilterLabels.entries)
+                                  DropdownMenuItem(
+                                    value: option.key,
+                                    child: Text(option.value,
+                                        overflow: TextOverflow.ellipsis),
+                                  ),
+                              ],
+                              onChanged: (value) =>
+                                  update(() => ipFilter = value!),
+                            ),
+                            if (ipFilter == groupPortFilter) ...[
+                              const SizedBox(height: 10),
+                              TextField(
+                                style: Theme.of(context).textTheme.bodyMedium,
+                                controller: ports,
+                                decoration:
+                                    managementFieldDecoration(context, '1–65535'),
+                              ),
+                            ],
                             const SizedBox(height: 10),
                             TextField(
                                 style: Theme.of(context).textTheme.bodyMedium,
@@ -612,12 +645,27 @@ Future<String?> _groupDialog(
                           }
                           health.apply(group, type);
                           try {
+                            var selectedIpFilter = ipFilter;
+                            if (ipFilter == groupPortFilter) {
+                              final selectedPorts =
+                                  parseGroupFilterPorts(ports.text);
+                              if (selectedPorts == null) {
+                                update(() => error =
+                                    '请输入 1–65535 的端口号，多个端口用逗号分隔');
+                                return;
+                              }
+                              selectedIpFilter =
+                                  '$groupPortFilter:${selectedPorts.join(',')}';
+                            }
                             final next = updateConfigGroup(content, group,
                                 includeDirect:
                                     builtinPolicy.split('+').contains('DIRECT'),
                                 includeReject:
                                     builtinPolicy.split('+').contains('REJECT'),
                                 oldName: initial?['name'] as String?,
+                                ipFilter: selectedIpFilter == initialIpFilter
+                                    ? null
+                                    : selectedIpFilter,
                                 filter: initial == null ||
                                         filter.text.trim() != initialFilter
                                     ? filter.text.trim()
@@ -634,5 +682,6 @@ Future<String?> _groupDialog(
     await Future<void>.delayed(const Duration(milliseconds: 300));
     filter.dispose();
     name.dispose();
+    ports.dispose();
   }
 }

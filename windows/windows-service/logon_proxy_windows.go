@@ -6,21 +6,13 @@ import (
 	"golang.org/x/sys/windows/registry"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"time"
 )
 
 func proxyPortFromConfig(content string) (int, error) {
-	for _, name := range []string{"mixed-port", "port"} {
-		pattern := regexp.MustCompile(`(?m)^` + name + `:\s*["']?(\d+)["']?\s*(?:#.*)?$`)
-		match := pattern.FindStringSubmatch(content)
-		if len(match) == 2 {
-			port, err := strconv.Atoi(match[1])
-			if err == nil && port > 0 && port <= 65535 {
-				return port, nil
-			}
-		}
+	if port := configProxyPort(content, "mixed-port", "port"); port != 0 {
+		return port, nil
 	}
 	return 0, fmt.Errorf("configuration has no valid HTTP proxy port")
 }

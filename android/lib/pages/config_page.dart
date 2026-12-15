@@ -13,6 +13,7 @@ import 'package:flutter/material.dart';
 import '../shared/proxy_chain.dart';
 import '../shared/proxy_chain_page.dart';
 import '../shared/node_link.dart';
+import '../shared/manual_node_edit.dart';
 import '../shared/add_node_page.dart';
 import '../shared/subscription_host.dart';
 import '../shared/subscription_host_dialog.dart';
@@ -107,18 +108,19 @@ class _ConfigPageState extends State<ConfigPage> {
       context: context,
       barrierDismissible: true,
       builder: (dialogContext) => DialogTypography(
+          regularWeight: true,
           child: AlertDialog(
-        title: Text(message),
-        content: Text(
-          '配置已保存，新配置将在下次启动时应用。',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('确定'),
-          ),
-        ],
-      )),
+            title: Text(message),
+            content: Text(
+              '配置已保存，新配置将在下次启动时应用。',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('确定'),
+              ),
+            ],
+          )),
     );
   }
 
@@ -169,20 +171,21 @@ class _ConfigPageState extends State<ConfigPage> {
     final confirmed = await showDialog<bool>(
           context: context,
           builder: (dialogContext) => DialogTypography(
+              regularWeight: true,
               child: AlertDialog(
-            title: const Text('删除配置'),
-            content: Text('确定删除“${profile.name}”吗？'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('取消'),
-              ),
-              DestructiveActionButton(
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('删除'),
-              ),
-            ],
-          )),
+                title: const Text('删除配置'),
+                content: Text('确定删除“${profile.name}”吗？'),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('取消'),
+                  ),
+                  DestructiveActionButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('删除'),
+                  ),
+                ],
+              )),
         ) ??
         false;
     if (!confirmed) return;
@@ -213,97 +216,100 @@ class _ConfigPageState extends State<ConfigPage> {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => DialogTypography(
+          regularWeight: true,
           child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: profile.active
-                          ? colors.primaryContainer
-                          : colors.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    child: Icon(
-                      profile.isSubscription
-                          ? Icons.cloud_outlined
-                          : Icons.description_outlined,
-                      color: profile.active
-                          ? colors.onPrimaryContainer
-                          : colors.onSurfaceVariant,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          profile.name,
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: profile.active
+                              ? colors.primaryContainer
+                              : colors.surfaceContainerHighest,
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        child: Icon(
+                          profile.isSubscription
+                              ? Icons.cloud_outlined
+                              : Icons.description_outlined,
+                          color: profile.active
+                              ? colors.onPrimaryContainer
+                              : colors.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              profile.name,
+                              style: const TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.normal,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              profile.isSubscription ? '机场订阅' : '本地 YAML 配置',
+                              style: TextStyle(color: colors.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (profile.active)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: colors.primaryContainer,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: Text(
+                            '当前使用',
+                            style: TextStyle(
+                              color: colors.onPrimaryContainer,
+                              fontWeight: FontWeight.normal,
+                              fontSize: 12,
+                            ),
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          profile.isSubscription ? '机场订阅' : '本地 YAML 配置',
-                          style: TextStyle(color: colors.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
+                    ],
                   ),
-                  if (profile.active)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colors.primaryContainer,
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Text(
-                        '当前使用',
-                        style: TextStyle(
-                          color: colors.onPrimaryContainer,
-                          fontWeight: FontWeight.w700,
-                          fontSize: 12,
-                        ),
-                      ),
+                  if (profile.isSubscription && profile.url != null) ...[
+                    const SizedBox(height: 18),
+                    const Text(
+                      '订阅链接',
+                      style: TextStyle(fontWeight: FontWeight.normal),
                     ),
+                    const SizedBox(height: 6),
+                    SelectableText(
+                      profile.url!,
+                      style: TextStyle(
+                          color: colors.onSurfaceVariant, height: 1.4),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  Text(
+                    widget.proxyRunning
+                        ? '代理运行中：修改保存后，下次启动代理生效。'
+                        : '点击非当前配置可切换，长按可管理。',
+                    style:
+                        TextStyle(color: colors.onSurfaceVariant, height: 1.4),
+                  ),
                 ],
               ),
-              if (profile.isSubscription && profile.url != null) ...[
-                const SizedBox(height: 18),
-                const Text(
-                  '订阅链接',
-                  style: TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 6),
-                SelectableText(
-                  profile.url!,
-                  style: TextStyle(color: colors.onSurfaceVariant, height: 1.4),
-                ),
-              ],
-              const SizedBox(height: 18),
-              Text(
-                widget.proxyRunning
-                    ? '代理运行中：修改保存后，下次启动代理生效。'
-                    : '点击非当前配置可切换，长按可管理。',
-                style: TextStyle(color: colors.onSurfaceVariant, height: 1.4),
-              ),
-            ],
-          ),
-        ),
-      )),
+            ),
+          )),
     );
   }
 
@@ -317,44 +323,45 @@ class _ConfigPageState extends State<ConfigPage> {
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => DialogTypography(
+            regularWeight: true,
             child: AlertDialog(
-          title: Text('配置名称',
-              style: Theme.of(dialogContext)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontSize: 18)),
-          content: TextField(
-            style: Theme.of(dialogContext).textTheme.bodyMedium,
-            controller: controller,
-            autofocus: true,
-            decoration: managementFieldDecoration(dialogContext, '名称')
-                .copyWith(errorText: validationMessage),
-            textInputAction: TextInputAction.done,
-            onSubmitted: (_) {
-              if (controller.text.trim().isEmpty) {
-                setDialogState(() => validationMessage = '请输入配置名称');
-                return;
-              }
-              Navigator.of(dialogContext).pop(true);
-            },
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (controller.text.trim().isEmpty) {
-                  setDialogState(() => validationMessage = '请输入配置名称');
-                  return;
-                }
-                Navigator.of(dialogContext).pop(true);
-              },
-              child: const Text('保存'),
-            ),
-          ],
-        )),
+              title: Text('配置名称',
+                  style: Theme.of(dialogContext)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontSize: 18, fontWeight: FontWeight.normal)),
+              content: TextField(
+                style: Theme.of(dialogContext).textTheme.bodyMedium,
+                controller: controller,
+                autofocus: true,
+                decoration: managementFieldDecoration(dialogContext, '名称')
+                    .copyWith(errorText: validationMessage),
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) {
+                  if (controller.text.trim().isEmpty) {
+                    setDialogState(() => validationMessage = '请输入配置名称');
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(true);
+                },
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () {
+                    if (controller.text.trim().isEmpty) {
+                      setDialogState(() => validationMessage = '请输入配置名称');
+                      return;
+                    }
+                    Navigator.of(dialogContext).pop(true);
+                  },
+                  child: const Text('保存'),
+                ),
+              ],
+            )),
       ),
     );
     final shouldSave =
@@ -536,6 +543,23 @@ class _ConfigPageState extends State<ConfigPage> {
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => AddNodePage(
           nodes: savedManualNodeNames(content),
+          onReadNode: (name) async {
+            final latest = await _service.getConfigContent(profile.id);
+            final host = readSubscriptionHost(latest);
+            final node = name == null ? null : readManualNode(latest, name);
+            return (
+              node,
+              host.isNotEmpty || node == null || !usesSubscriptionHost(node)
+                  ? host
+                  : transportHost(node) ?? ''
+            );
+          },
+          onSaveNode: (node, original) async {
+            final latest = await _service.getConfigContent(profile.id);
+            final updated = saveManualNode(latest, node, original: original);
+            await _saveContent(id: profile.id, content: updated);
+            return savedManualNodeNames(updated);
+          },
           onReorder: (order) async {
             final latest = await _service.getConfigContent(profile.id);
             final updated = reorderManualNodes(latest, order);
@@ -670,7 +694,8 @@ class _ConfigPageState extends State<ConfigPage> {
     final confirmed = await showDialog<bool>(
             context: context,
             builder: (dialogContext) => DialogTypography(
-                    child: AlertDialog(
+                regularWeight: true,
+                child: AlertDialog(
                   title: const Text('删除机场'),
                   content: Text(
                       '确定删除“$name”吗？${links.length == 1 ? '\n这是最后一个机场，会同时删除该配置。' : ''}'),
@@ -705,107 +730,123 @@ class _ConfigPageState extends State<ConfigPage> {
         context: context,
         builder: (dialogContext) => StatefulBuilder(
               builder: (dialogContext, setDialogState) => DialogTypography(
+                  regularWeight: true,
                   child: AlertDialog(
-                title: Text(link == null ? '添加机场' : '编辑机场',
-                    style: Theme.of(dialogContext)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontSize: 18)),
-                insetPadding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-                titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
-                actionsPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16)),
-                content: SizedBox(
-                    width: 420,
-                    child: SingleChildScrollView(
-                        child:
-                            Column(mainAxisSize: MainAxisSize.min, children: [
-                      SwitchListTile.adaptive(
-                        contentPadding: EdgeInsets.zero,
-                        title: const Text('节点域名转 IP',
-                            style: TextStyle(fontSize: 14)),
-                        subtitle: const Text('更新时解析，失败保留域名',
-                            style: TextStyle(fontSize: 12)),
-                        value: resolveDomains,
-                        onChanged: _loading
-                            ? null
-                            : (value) =>
-                                setDialogState(() => resolveDomains = value),
-                      ),
-                      TextField(
-                          style: Theme.of(dialogContext)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontSize: 14),
-                          controller: nameController,
-                          enabled: !_loading,
-                          decoration:
-                              managementFieldDecoration(dialogContext, '机场名称')),
-                      const SizedBox(height: 12),
-                      TextField(
-                          style: Theme.of(dialogContext)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontSize: 14),
-                          controller: urlController,
-                          enabled: !_loading,
-                          decoration: managementFieldDecoration(
-                                  dialogContext, '订阅链接')
-                              .copyWith(
-                                  hintText: 'https://...',
-                                  hintStyle: const TextStyle(fontSize: 12),
-                                  errorText: error,
-                                  errorStyle: const TextStyle(fontSize: 12)),
-                          keyboardType: TextInputType.url,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          smartDashesType: SmartDashesType.disabled,
-                          smartQuotesType: SmartQuotesType.disabled),
-                    ]))),
-                actions: [
-                  TextButton(
-                      style: TextButton.styleFrom(
-                          textStyle: Theme.of(dialogContext)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontSize: 14)),
-                      onPressed: _loading
-                          ? null
-                          : () => Navigator.of(dialogContext).pop(),
-                      child: const Text('取消')),
-                  FilledButton(
-                      style: FilledButton.styleFrom(
-                          textStyle: Theme.of(dialogContext)
-                              .textTheme
-                              .bodyMedium
-                              ?.copyWith(fontSize: 14)),
-                      onPressed: _loading
-                          ? null
-                          : () {
-                              try {
-                                if (nameController.text.trim().isEmpty) {
-                                  throw const FormatException('请输入机场名称');
-                                }
-                                final entered =
-                                    subscriptionLinks(urlController.text);
-                                if (entered.length != 1) {
-                                  throw const FormatException('每个机场只能有一个订阅链接');
-                                }
-                                if (links.any((other) =>
-                                    other != link && other == entered.single)) {
-                                  throw const FormatException('订阅链接重复');
-                                }
-                                Navigator.of(dialogContext).pop('save');
-                              } on FormatException catch (failure) {
-                                setDialogState(() => error = failure.message);
-                              }
-                            },
-                      child: Text(link == null ? '添加' : '保存并更新')),
-                ],
-              )),
+                    title: Text(link == null ? '添加机场' : '编辑机场',
+                        style: Theme.of(dialogContext)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(
+                                fontSize: 18, fontWeight: FontWeight.normal)),
+                    insetPadding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 24),
+                    titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                    actionsPadding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                    shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16)),
+                    content: SizedBox(
+                        width: 420,
+                        child: SingleChildScrollView(
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                              SwitchListTile.adaptive(
+                                contentPadding: EdgeInsets.zero,
+                                title: const Text('节点域名转 IP',
+                                    style: TextStyle(fontSize: 14)),
+                                subtitle: const Text('更新时解析，失败保留域名',
+                                    style: TextStyle(fontSize: 12)),
+                                value: resolveDomains,
+                                onChanged: _loading
+                                    ? null
+                                    : (value) => setDialogState(
+                                        () => resolveDomains = value),
+                              ),
+                              TextField(
+                                  style: Theme.of(dialogContext)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.normal),
+                                  controller: nameController,
+                                  enabled: !_loading,
+                                  decoration: managementFieldDecoration(
+                                      dialogContext, '机场名称')),
+                              const SizedBox(height: 12),
+                              TextField(
+                                  style: Theme.of(dialogContext)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.normal),
+                                  controller: urlController,
+                                  enabled: !_loading,
+                                  decoration: managementFieldDecoration(
+                                          dialogContext, '订阅链接')
+                                      .copyWith(
+                                          hintText: 'https://...',
+                                          hintStyle:
+                                              const TextStyle(fontSize: 12),
+                                          errorText: error,
+                                          errorStyle:
+                                              const TextStyle(fontSize: 12)),
+                                  keyboardType: TextInputType.url,
+                                  autocorrect: false,
+                                  enableSuggestions: false,
+                                  smartDashesType: SmartDashesType.disabled,
+                                  smartQuotesType: SmartQuotesType.disabled),
+                            ]))),
+                    actions: [
+                      TextButton(
+                          style: TextButton.styleFrom(
+                              textStyle: Theme.of(dialogContext)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.normal)),
+                          onPressed: _loading
+                              ? null
+                              : () => Navigator.of(dialogContext).pop(),
+                          child: const Text('取消')),
+                      FilledButton(
+                          style: FilledButton.styleFrom(
+                              textStyle: Theme.of(dialogContext)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(
+                                      fontSize: 14,
+                                      fontWeight: FontWeight.normal)),
+                          onPressed: _loading
+                              ? null
+                              : () {
+                                  try {
+                                    if (nameController.text.trim().isEmpty) {
+                                      throw const FormatException('请输入机场名称');
+                                    }
+                                    final entered =
+                                        subscriptionLinks(urlController.text);
+                                    if (entered.length != 1) {
+                                      throw const FormatException(
+                                          '每个机场只能有一个订阅链接');
+                                    }
+                                    if (links.any((other) =>
+                                        other != link &&
+                                        other == entered.single)) {
+                                      throw const FormatException('订阅链接重复');
+                                    }
+                                    Navigator.of(dialogContext).pop('save');
+                                  } on FormatException catch (failure) {
+                                    setDialogState(
+                                        () => error = failure.message);
+                                  }
+                                },
+                          child: Text(link == null ? '添加' : '保存并更新')),
+                    ],
+                  )),
             ));
     final action = await Navigator.of(context, rootNavigator: true).push(route);
     await route.completed;
@@ -905,62 +946,64 @@ class _ConfigPageState extends State<ConfigPage> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => DialogTypography(
+          regularWeight: true,
           child: SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (!profile.isSubscription) ...[
-                  ListTile(
-                    leading: const Icon(Icons.description_outlined),
-                    title: Text(profile.name),
-                    subtitle: const Text('本地 YAML 配置'),
-                  ),
-                  const Divider(height: 1),
-                ],
-                for (final action in orderedActions)
-                  if (action != 'host' || profile.isSubscription)
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (!profile.isSubscription) ...[
+                      ListTile(
+                        leading: const Icon(Icons.description_outlined),
+                        title: Text(profile.name),
+                        subtitle: const Text('本地 YAML 配置'),
+                      ),
+                      const Divider(height: 1),
+                    ],
+                    for (final action in orderedActions)
+                      if (action != 'host' || profile.isSubscription)
+                        ManagementMenuTile(
+                          icon: editingActions[action]!.$2,
+                          title: editingActions[action]!.$1,
+                          enabled: !_loading,
+                          onTap: () => Navigator.of(sheetContext).pop(action),
+                        ),
+                    const Divider(height: 1),
                     ManagementMenuTile(
-                      icon: editingActions[action]!.$2,
-                      title: editingActions[action]!.$1,
+                      icon: Icons.drive_file_rename_outline,
+                      title: '修改配置名称',
                       enabled: !_loading,
-                      onTap: () => Navigator.of(sheetContext).pop(action),
+                      onTap: () => Navigator.of(sheetContext).pop('rename'),
                     ),
-                const Divider(height: 1),
-                ManagementMenuTile(
-                  icon: Icons.drive_file_rename_outline,
-                  title: '修改配置名称',
-                  enabled: !_loading,
-                  onTap: () => Navigator.of(sheetContext).pop('rename'),
+                    if (!profile.isSubscription)
+                      ManagementMenuTile(
+                        icon: Icons.code_outlined,
+                        title: '修改配置文件',
+                        enabled: !_loading,
+                        onTap: () =>
+                            Navigator.of(sheetContext).pop('editContent'),
+                      ),
+                    ManagementMenuTile(
+                      icon: Icons.visibility_outlined,
+                      title: '查看当前运行配置',
+                      onTap: () => Navigator.of(sheetContext).pop('runtime'),
+                    ),
+                    ManagementMenuTile(
+                      icon: Icons.delete_outline,
+                      title: '删除',
+                      destructive: true,
+                      enabled: !widget.proxyRunning,
+                      onTap: () => Navigator.of(sheetContext).pop('delete'),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                 ),
-                if (!profile.isSubscription)
-                  ManagementMenuTile(
-                    icon: Icons.code_outlined,
-                    title: '修改配置文件',
-                    enabled: !_loading,
-                    onTap: () => Navigator.of(sheetContext).pop('editContent'),
-                  ),
-                ManagementMenuTile(
-                  icon: Icons.visibility_outlined,
-                  title: '查看当前运行配置',
-                  onTap: () => Navigator.of(sheetContext).pop('runtime'),
-                ),
-                ManagementMenuTile(
-                  icon: Icons.delete_outline,
-                  title: '删除',
-                  destructive: true,
-                  enabled: !widget.proxyRunning,
-                  onTap: () => Navigator.of(sheetContext).pop('delete'),
-                ),
-                const SizedBox(height: 8),
-              ],
+              ),
             ),
-          ),
-        ),
-      )),
+          )),
     );
 
     if (!mounted) return;
@@ -1083,7 +1126,10 @@ class _ConfigPageState extends State<ConfigPage> {
                 child: Row(children: [
                   Expanded(
                       child: Text(profile.name,
-                          style: Theme.of(context).textTheme.titleMedium,
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.normal),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis)),
                   if (stacked)
@@ -1197,8 +1243,11 @@ class _ConfigPageState extends State<ConfigPage> {
                                 horizontal: 14, vertical: 24),
                             child: Column(children: [
                               Text('尚未添加配置',
-                                  style:
-                                      Theme.of(context).textTheme.titleMedium),
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium
+                                      ?.copyWith(
+                                          fontWeight: FontWeight.normal)),
                               const SizedBox(height: 6),
                               Text('点击右下角“＋”添加本地配置或机场配置',
                                   textAlign: TextAlign.center,
@@ -1213,7 +1262,8 @@ class _ConfigPageState extends State<ConfigPage> {
                           if (profile.active &&
                               profile.isSubscription &&
                               _airportLinks(profile).isNotEmpty) ...[
-                            const PulseSectionLabel('机场订阅'),
+                            const PulseSectionLabel('机场订阅',
+                                fontWeight: FontWeight.normal),
                             _subscriptionPanel(profile),
                           ],
                       ],

@@ -2,8 +2,42 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/shared/add_action_button.dart';
 import 'package:mclash/shared/add_node_page.dart';
+import 'package:mclash/shared/dialog_typography.dart';
+import 'package:mclash/shared/management_style.dart';
 
 void main() {
+  testWidgets('shared dialogs and management cards use Root control weights',
+      (tester) async {
+    final theme = ThemeData(useMaterial3: true);
+    await tester.pumpWidget(MaterialApp(
+      theme: theme.copyWith(
+        textTheme: theme.textTheme.copyWith(
+          titleMedium: const TextStyle(fontWeight: FontWeight.w600),
+          labelLarge: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+      ),
+      home: Scaffold(
+        body: Column(children: [
+          const ManagementCard(child: ListTile(title: Text('规则名称'))),
+          DialogTypography(
+            child: Builder(builder: (context) {
+              final theme = Theme.of(context);
+              expect(
+                  theme.textTheme.titleMedium?.fontWeight, FontWeight.normal);
+              expect(theme.textTheme.labelLarge?.fontWeight, FontWeight.normal);
+              expect(theme.dialogTheme.titleTextStyle?.fontWeight,
+                  FontWeight.w600);
+              return const SizedBox();
+            }),
+          ),
+        ]),
+      ),
+    ));
+    expect(
+        DefaultTextStyle.of(tester.element(find.text('规则名称'))).style.fontWeight,
+        FontWeight.normal);
+  });
+
   testWidgets('node dialog uses compact type and fits large text and keyboard',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -55,6 +89,27 @@ void main() {
                   .first)
               .dy,
           closeTo((scenario.$1.height - 100) / 2, 1));
+      final labels = ['手动', '文件', '取消', '保存'];
+      for (final label in labels) {
+        expect(
+            DefaultTextStyle.of(tester.element(find.text(label)))
+                .style
+                .fontWeight,
+            FontWeight.normal);
+      }
+      final centers = [
+        for (final label in labels) tester.getCenter(find.text(label)),
+      ];
+      expect(centers.map((center) => center.dy).toSet(), hasLength(1));
+      for (var index = 1; index < centers.length; index++) {
+        expect(centers[index].dx, greaterThan(centers[index - 1].dx));
+      }
+      expect(
+          tester
+              .widget<TextField>(find.byType(TextField))
+              .decoration
+              ?.helperText,
+          isNull);
       await tester.enterText(find.byType(TextField), 'invalid://node');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();

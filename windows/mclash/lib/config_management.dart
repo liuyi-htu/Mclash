@@ -1,6 +1,7 @@
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 import 'subscription_filter.dart';
+import 'group_ip_filter.dart';
 import 'proxy_chain.dart';
 
 const builtinPolicies = [
@@ -154,6 +155,7 @@ void _validateGraph(String content) {
 String updateConfigGroup(String content, Map<String, dynamic> group,
     {String? oldName,
     String? filter,
+    String? ipFilter,
     bool? includeDirect,
     bool? includeReject}) {
   final name = (group['name'] as String).trim();
@@ -203,7 +205,8 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
   }
   if ((includeDirect != null || includeReject != null) &&
       members.isEmpty &&
-      filter == null) {
+      filter == null &&
+      ipFilter == null) {
     throw const FormatException('代理组没有节点，请调整正则表达式或添加内置策略');
   }
   final updated = {...group, 'name': name, 'proxies': members};
@@ -272,7 +275,19 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
   if (rejectOptions.isNotEmpty) {
     result = writeGroupRejectOptions(result, rejectOptions);
   }
-  if (filter != null) result = editSubscriptionFilter(result, name, filter);
+  final ipFilters = readGroupIpFilters(content);
+  final previousIpFilter = oldName == null ? null : ipFilters.remove(oldName);
+  final nextIpFilter = ipFilter ?? previousIpFilter;
+  if (nextIpFilter != null && isActiveGroupIpFilter(nextIpFilter)) {
+    ipFilters[name] = nextIpFilter;
+  }
+  if (ipFilters.isNotEmpty || content.contains(groupIpFilterPrefix)) {
+    result = writeGroupIpFilters(result, ipFilters);
+  }
+  if (filter != null || ipFilter != null) {
+    result =
+        editSubscriptionFilter(result, name, filter ?? filters[name] ?? '');
+  }
   _validateGraph(result);
   return result;
 }
@@ -301,7 +316,9 @@ String deleteConfigGroup(String content, String name) {
     ..update(['proxy-groups'],
         groups.where((group) => group['name'] != name).toList());
   final result = writeSubscriptionFilters(
-      editor.toString(), readSubscriptionFilters(content)..remove(name));
+      writeGroupIpFilters(
+          editor.toString(), readGroupIpFilters(content)..remove(name)),
+      readSubscriptionFilters(content)..remove(name));
   final withReject = content.contains(groupRejectPrefix)
       ? writeGroupRejectOptions(
           result, readGroupRejectOptions(content)..remove(name))
@@ -332,7 +349,10 @@ String orderRuntimeMetadata(String content, {String? profileContent}) {
     }
     if (line.startsWith('# Mclash 节点链路: ')) return 'prependProxy';
     if (line.startsWith('# Mclash 链路代理组: ')) return 'groups';
-    if (line.startsWith(groupFilterPrefix)) return 'groups';
+    if (line.startsWith(groupIpFilterPrefix) ||
+        line.startsWith(groupFilterPrefix)) {
+      return 'groups';
+    }
     return null;
   }
 

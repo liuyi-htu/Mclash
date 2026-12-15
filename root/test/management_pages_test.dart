@@ -55,6 +55,27 @@ void main() {
                   .first)
               .dy,
           closeTo((scenario.$1.height - 100) / 2, 1));
+      final labels = ['手动', '文件', '取消', '保存'];
+      for (final label in labels) {
+        expect(
+            DefaultTextStyle.of(tester.element(find.text(label)))
+                .style
+                .fontWeight,
+            FontWeight.normal);
+      }
+      final centers = [
+        for (final label in labels) tester.getCenter(find.text(label)),
+      ];
+      expect(centers.map((center) => center.dy).toSet(), hasLength(1));
+      for (var index = 1; index < centers.length; index++) {
+        expect(centers[index].dx, greaterThan(centers[index - 1].dx));
+      }
+      expect(
+          tester
+              .widget<TextField>(find.byType(TextField))
+              .decoration
+              ?.helperText,
+          isNull);
       await tester.enterText(find.byType(TextField), 'invalid://node');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();

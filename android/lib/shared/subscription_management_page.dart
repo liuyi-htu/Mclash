@@ -121,7 +121,7 @@ class _SubscriptionManagementPageState
                                           MediaQuery.sizeOf(context).width < 380
                                               ? 13
                                               : 14,
-                                      fontWeight: FontWeight.w600))),
+                                      fontWeight: FontWeight.normal))),
                         )),
                         SizedBox(
                             width: 36,

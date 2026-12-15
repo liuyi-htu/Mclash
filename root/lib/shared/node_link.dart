@@ -140,30 +140,14 @@ String addNodeLink(String content, String link) {
   final value = link.trim();
   final isLink = RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(value);
   final imported = isLink ? [parseNodeLink(value)] : parseMihomoNodes(value);
-  final node = imported.first;
+  return addManualNodes(content, imported);
+}
+
+String addManualNodes(String content, List<Map<String, dynamic>> imported) {
   final hostOverride = readSubscriptionHost(content);
-  if (isLink &&
-      node['type'] == 'vmess' &&
-      hostOverride.isNotEmpty &&
-      ['http', 'ws'].contains(node['network'])) {
-    final host = hostOverride.trim();
-    if (RegExp(r'[\s/\\?#]').hasMatch(host)) {
-      throw const FormatException('Host 不要包含 URL、路径或空白字符');
-    }
-    final key = node['network'] == 'http' ? 'http-opts' : 'ws-opts';
-    final options = node[key] as Map<String, dynamic>;
-    if (host.isEmpty) {
-      options.remove('headers');
-    } else {
-      options['headers'] = {
-        'Host': node['network'] == 'http'
-            ? host
-                .split(',')
-                .map((s) => s.trim())
-                .where((s) => s.isNotEmpty)
-                .toList()
-            : host
-      };
+  if (hostOverride.isNotEmpty) {
+    for (final node in imported) {
+      setSubscriptionTransportHost(node, hostOverride);
     }
   }
   final config = loadYaml(content) as YamlMap;

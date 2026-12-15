@@ -23,6 +23,71 @@ class SubscriptionConfigTest {
         }
     }
 
+    @Test fun ipFilterClassifiesLiteralAddresses() {
+        assertTrue(GroupIpFilter.matches("example.org", null))
+        assertTrue(GroupIpFilter.matches("8.8.8.8", "ipv4"))
+        assertTrue(GroupIpFilter.matches("::ffff:192.168.1.2", "ipv6"))
+        assertTrue(GroupIpFilter.matches("[fe80::1%eth0]", "ipv6"))
+        assertTrue(GroupIpFilter.matches("100.64.1.2", "xxx.*"))
+        assertFalse(GroupIpFilter.matches("example.org", "ipv4"))
+        assertFalse(GroupIpFilter.matches("99.168.1.2", "xxx.*"))
+        assertFalse(GroupIpFilter.matches("2001:::2", "ipv6"))
+        assertFalse(GroupIpFilter.matches("256.0.0.1", "xxx.*"))
+        assertFalse(GroupIpFilter.matches("010.0.0.1", "xxx.*"))
+    }
+
+    @Test fun ipFilterUsesServerAddressesOnRepeatedRefresh() {
+        val ipComment = """# Mclash 代理组 IP 筛选: {"🌍 国外":"xxx.*"}"""
+        val regexComment = """# Mclash 代理组正则: {"🌍 国外":"^Keep"}"""
+        val subscription = """
+            proxies:
+              - {name: Keep IPv6, type: http, server: "2001:db8::1", port: 80}
+              - {name: Keep IPv4, type: http, server: 192.168.1.2, port: 80}
+              - {name: Keep short IPv4, type: http, server: 99.168.1.2, port: 80}
+              - {name: Keep domain, type: http, server: example.org, port: 80}
+              - {name: Skip IPv4, type: http, server: 192.168.1.3, port: 80}
+        """.trimIndent()
+        val base = template.lineSequence().filterNot { it.startsWith("# Mclash 国外正则: ") }.joinToString("\n")
+        val directOff = """# Mclash 代理组 DIRECT: {"🌍 国外":false}"""
+        var previous = "$ipComment\n$regexComment\n$directOff\n$base"
+        repeat(2) {
+            previous = SubscriptionConfig.build(template, subscription, previous)
+            val config = Yaml().load<Map<String, Any>>(previous)
+            val group = (config["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>()
+                .first { it["name"] == "🌍 国外" }
+            assertEquals(listOf("Keep IPv4"), group["proxies"])
+            assertTrue(previous.contains(ipComment))
+        }
+    }
+
+    @Test fun multiplePortsSurviveSubscriptionRefresh() {
+        val ipComment = """# Mclash 代理组 IP 筛选: {"🌍 国外":"port:80,443"}"""
+        assertTrue(GroupIpFilter.matches("example.org", "port80", 80))
+        assertFalse(GroupIpFilter.matches("example.org", "port80", 443))
+        assertFalse(GroupIpFilter.isActive("port:80,0"))
+        assertFalse(GroupIpFilter.isActive("port:80,65536"))
+        assertFalse(GroupIpFilter.isActive("port:80,"))
+        val regexComment = """# Mclash 代理组正则: {"🌍 国外":"^Keep"}"""
+        val directOff = """# Mclash 代理组 DIRECT: {"🌍 国外":false}"""
+        val base = template.lineSequence().filterNot { it.startsWith("# Mclash 国外正则: ") }.joinToString("\n")
+        val subscription = """
+            proxies:
+              - {name: Keep domain, type: http, server: example.org, port: 80}
+              - {name: Keep IPv6, type: http, server: "::1", port: "443"}
+              - {name: Keep IPv4, type: http, server: 192.0.2.1, port: 8080}
+              - {name: Skip, type: http, server: example.org, port: 80}
+        """.trimIndent()
+        var previous = "$ipComment\n$regexComment\n$directOff\n$base"
+        repeat(2) {
+            previous = SubscriptionConfig.build(template, subscription, previous)
+            val config = Yaml().load<Map<String, Any>>(previous)
+            val group = (config["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>()
+                .first { it["name"] == "🌍 国外" }
+            assertEquals(listOf("Keep domain", "Keep IPv6"), group["proxies"])
+            assertTrue(previous.contains(ipComment))
+        }
+    }
+
     private val template = File("../../../assets/default-config.yaml").readText()
 
     @Test fun generatedAirportPathsHaveNoOptionalSlashEscapes() {
@@ -59,8 +124,8 @@ class SubscriptionConfigTest {
         assertEquals(raw, SubscriptionConfig.mergeSources(listOf(raw)))
         val merged = Yaml().load<Map<String, Any>>(SubscriptionConfig.mergeSources(listOf(source, source)))["proxies"] as List<Map<String, Any>>
         assertNull(merged[0]["dialer-proxy"])
-        assertEquals("1-Entry", merged[1]["dialer-proxy"])
-        assertEquals("2-Entry", merged[3]["dialer-proxy"])
+        assertEquals("¹^Entry", merged[1]["dialer-proxy"])
+        assertEquals("²^Entry", merged[3]["dialer-proxy"])
         val local = "# Mclash HTTP/WS Host: \"override.example\"\n" + template
         val result = Yaml().load<Map<String, Any>>(SubscriptionConfig.build(local, source))
         val nodes = result["proxies"] as List<Map<String, Any>>
@@ -97,14 +162,53 @@ class SubscriptionConfigTest {
         assertThrows(IllegalArgumentException::class.java) { SubscriptionConfig.links("https://example.org/a\nfile:///tmp/a") }
     }
 
+    @Test fun migratesLegacyAirportReferencesAndKeepsTheirAirportAfterReorder() {
+        val linkA = "https://example.org/a"
+        val linkB = "https://example.org/b"
+        val previous = """
+            # Mclash 代理组正则: {"First":"^¹\\^"}
+            # Mclash 手动节点: ["1-Manual"]
+            # Mclash 节点链路: {"1-Same":"2-Same"}
+            proxies:
+              - {name: 1-Manual, type: http, dialer-proxy: 1-Same}
+              - {name: 1-Same, type: http, server: a.example}
+              - {name: 2-Same, type: http, server: b.example}
+            proxy-groups: [{name: Select, type: select, proxies: [1-Same, 2-Same, 1-Manual]}, {name: First, type: select, proxies: []}]
+            rules: ['DOMAIN,test.example,1-Same']
+            sub-rules: {custom: ['MATCH,2-Same']}
+        """.trimIndent()
+        val a = "proxies: [{name: Same, type: http, server: a.example}]"
+        val b = "proxies: [{name: Same, type: http, server: b.example}]"
+        val reordered = SubscriptionConfig.build(template, SubscriptionConfig.mergeSources(listOf(b, a)),
+            previous, listOf(linkA, linkB), listOf(linkB, linkA))
+        val restoredOrder = SubscriptionConfig.build(template, SubscriptionConfig.mergeSources(listOf(a, b)),
+            reordered, listOf(linkB, linkA), listOf(linkA, linkB))
+        for ((yaml, left, right) in listOf(Triple(reordered, "²^Same", "¹^Same"), Triple(restoredOrder, "¹^Same", "²^Same"))) {
+            val config = Yaml().load<Map<String, Any>>(yaml)
+            val proxies = (config["proxies"] as List<*>).filterIsInstance<Map<*, *>>().associateBy { it["name"] }
+            val groups = (config["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>().associateBy { it["name"] }
+            val group = groups.getValue("Select")
+            assertEquals(listOf("¹^Same"), groups.getValue("First")["proxies"])
+            assertEquals(listOf(left, right, "1-Manual"), group["proxies"])
+            assertEquals(listOf("DOMAIN,test.example,$left"), config["rules"])
+            assertEquals(listOf("MATCH,$right"), (config["sub-rules"] as Map<*, *>)["custom"])
+            assertEquals(left, proxies.getValue("1-Manual")["dialer-proxy"])
+            assertEquals(right, proxies.getValue(left)["dialer-proxy"])
+            assertEquals("a.example", proxies.getValue(left)["server"])
+        }
+        val ten = SubscriptionConfig.mergeSources(List(10) { a })
+        val nodes = Yaml().load<Map<String, Any>>(ten)["proxies"] as List<*>
+        assertEquals("¹⁰^Same", (nodes.last() as Map<*, *>)["name"])
+    }
+
     @Test fun mergeSourcesPrefixesNamesAndRetainsNestedOptionsAndDialers() {
         val content = SubscriptionConfig.mergeSources(listOf(
             "proxies: [{name: Same, type: http}, {name: 'Same (订阅 2)', type: http}]",
             "proxies: [{name: Same, type: vmess, ws-opts: {headers: {Host: example.org}}}, {name: Child, type: http, dialer-proxy: Same}]",
         ))
         val nodes = Yaml().load<Map<String, Any>>(content)["proxies"] as List<Map<String, Any>>
-        assertEquals(listOf("1-Same", "1-Same (订阅 2)", "2-Same", "2-Child"), nodes.map { it["name"] })
-        assertEquals("2-Same", nodes.last()["dialer-proxy"])
+        assertEquals(listOf("¹^Same", "¹^Same (订阅 2)", "²^Same", "²^Child"), nodes.map { it["name"] })
+        assertEquals("²^Same", nodes.last()["dialer-proxy"])
         assertEquals(mapOf("headers" to mapOf("Host" to "example.org")), nodes[2]["ws-opts"])
         val result = Yaml().load<Map<String, Any>>(SubscriptionConfig.build(template, content))
         assertEquals(nodes, result["proxies"])
@@ -239,7 +343,7 @@ class SubscriptionConfigTest {
         assertTrue(error.message!!.contains("仍被规则引用"))
     }
 
-    @Test fun refreshDoesNotRewriteManualHostOrDialer() {
+    @Test fun refreshAppliesUnifiedHostAndRetainsManualDialer() {
         val previous = """
             # Mclash 手动节点: ["Manual"]
             # Mclash HTTP/WS Host: "preset.example"
@@ -250,7 +354,8 @@ class SubscriptionConfigTest {
         val yaml = Yaml()
         val result = yaml.load<Map<String, Any>>(SubscriptionConfig.build(template, incoming, previous))
         val nodes = (result["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
-        assertEquals((yaml.load<Map<String, Any>>(previous)["proxies"] as List<*>)[0], nodes.first { it["name"] == "Manual" })
+        val expected = (yaml.load<Map<String, Any>>(previous.replace("custom.example", "preset.example"))["proxies"] as List<*>)[0]
+        assertEquals(expected, nodes.first { it["name"] == "Manual" })
         assertEquals("updated.example", nodes.first { it["name"] == "KR" }["server"])
     }
 

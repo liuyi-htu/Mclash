@@ -13,12 +13,56 @@ String readSubscriptionHost(String content) {
   return '';
 }
 
-/// Updates only VMess HTTP/WS transport headers, preserving server, TLS and routing.
-String editSubscriptionHost(String content, String value) {
-  final host = value.trim();
+bool usesSubscriptionHost(Map node) =>
+    node['type'] == 'vmess' && ['http', 'ws'].contains(node['network']);
+
+String? transportHost(Map node) {
+  final options = node["${node['network']}-opts"];
+  if (options is! Map || options['headers'] is! Map) return null;
+  for (final entry in (options['headers'] as Map).entries) {
+    if (entry.key.toString().toLowerCase() == 'host') {
+      final value = entry.value;
+      return value is List ? value.join(',') : value?.toString();
+    }
+  }
+  return null;
+}
+
+void setSubscriptionTransportHost(Map node, String host, {Map? previous}) {
+  if (!usesSubscriptionHost(node)) return;
+  final key = "${node['network']}-opts";
+  final options = Map.of(node[key] as Map? ?? {});
+  final headers = Map.of(options['headers'] as Map? ?? {});
+  headers.removeWhere((key, _) => key.toString().toLowerCase() == 'host');
+  if (host.isNotEmpty) {
+    _validateHost(host);
+    headers['Host'] = node['network'] == 'http' ? [host] : host;
+  } else if (previous != null && previous['network'] == node['network']) {
+    final oldOptions = previous[key];
+    final oldHeaders = oldOptions is Map ? oldOptions['headers'] : null;
+    if (oldHeaders is Map) {
+      headers.addEntries(oldHeaders.entries
+          .where((entry) => entry.key.toString().toLowerCase() == 'host'));
+    }
+  }
+  if (headers.isEmpty) {
+    options.remove('headers');
+  } else {
+    options['headers'] = headers;
+  }
+  if (options.isNotEmpty || node.containsKey(key)) node[key] = options;
+}
+
+void _validateHost(String host) {
   if (RegExp(r'[\s/\\?#]').hasMatch(host)) {
     throw const FormatException('请输入 Host 域名或 IP，可带端口，不要填写 URL');
   }
+}
+
+/// Updates only VMess HTTP/WS transport headers, preserving server, TLS and routing.
+String editSubscriptionHost(String content, String value) {
+  final host = value.trim();
+  _validateHost(host);
   final config = loadYaml(content) as YamlMap;
   final nodes = config['proxies'];
   if (nodes is! YamlList || nodes.isEmpty) {
@@ -27,17 +71,13 @@ String editSubscriptionHost(String content, String value) {
   final editor = YamlEditor(content);
   for (var i = 0; i < nodes.length; i++) {
     final node = nodes[i];
-    if (node is! YamlMap || node['type'] != 'vmess') continue;
-    final network = node['network'];
-    if (network != 'http' && network != 'ws') continue;
-    final key = network == 'http' ? 'http-opts' : 'ws-opts';
-    final options = Map<dynamic, dynamic>.from(node[key] as Map? ?? {});
-    final headers =
-        Map<dynamic, dynamic>.from(options['headers'] as Map? ?? {});
-    headers.removeWhere((key, _) => key.toString().toLowerCase() == 'host');
-    if (host.isNotEmpty) headers['Host'] = network == 'http' ? [host] : host;
-    options['headers'] = headers;
-    editor.update(['proxies', i, key], options);
+    if (node is! YamlMap || !usesSubscriptionHost(node)) continue;
+    final updated = Map.of(node);
+    setSubscriptionTransportHost(updated, host);
+    final key = "${node['network']}-opts";
+    if (updated.containsKey(key)) {
+      editor.update(['proxies', i, key], updated[key]);
+    }
   }
   final body = editor
       .toString()

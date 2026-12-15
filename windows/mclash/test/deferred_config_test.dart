@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/windows_proxy_platform_service.dart';
 import 'package:mclash/models.dart';
 import 'package:yaml/yaml.dart';
+import 'package:yaml_edit/yaml_edit.dart';
 
 class _Service extends WindowsProxyPlatformService {
   _Service(String dir, ServiceProcessRunner runner)
@@ -49,7 +50,11 @@ void main() {
       final id = saved['activeProfile'] as String;
       await settings.writeAsString(jsonEncode(saved));
       final runtime = File('${dir.path}\\config.yaml');
-      final before = await runtime.readAsString();
+      final editor = YamlEditor(await runtime.readAsString());
+      editor.update(['mixed-port'], 0);
+      editor.update(['port'], server.port);
+      final before = editor.toString();
+      await runtime.writeAsString(before);
       state = 'running';
       final previousConnection =
           await service.getRunningCoreConnectionSettings();

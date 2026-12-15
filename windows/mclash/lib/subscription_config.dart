@@ -2,7 +2,7 @@ import 'yaml_paths.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 import 'subscription_filter.dart';
-import 'config_management.dart' show rulePolicy;
+import 'config_management.dart' show rulePolicy, replaceRulePolicy;
 import 'subscription_host.dart';
 import 'node_link.dart';
 import 'proxy_chain.dart';
@@ -16,6 +16,106 @@ Object? _plainSubscriptionValue(Object? value) {
   }
   if (value is List) return value.map(_plainSubscriptionValue).toList();
   return value;
+}
+
+const _superscriptDigits = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+
+String _airportNodeName(String name, int index, int count) {
+  if (count == 1) return name;
+  final number = (index + 1)
+      .toString()
+      .split('')
+      .map((digit) => _superscriptDigits[int.parse(digit)])
+      .join();
+  return '$number^$name';
+}
+
+(int, String)? _previousAirportNode(String name, int count) {
+  if (count == 1) return (0, name);
+  final caret = name.indexOf('^');
+  if (caret > 0) {
+    final digits =
+        name.substring(0, caret).split('').map(_superscriptDigits.indexOf);
+    if (digits.every((digit) => digit >= 0)) {
+      final number = int.tryParse(digits.join());
+      if (number != null && number >= 1 && number <= count) {
+        return (number - 1, name.substring(caret + 1));
+      }
+    }
+  }
+  final dash = name.indexOf('-');
+  final number = dash > 0 ? int.tryParse(name.substring(0, dash)) : null;
+  return number != null && number >= 1 && number <= count
+      ? (number - 1, name.substring(dash + 1))
+      : null;
+}
+
+String _migrateAirportReferences(String content, List downloaded,
+    List<String> previousLinks, List<String> links) {
+  if (previousLinks.isEmpty || links.isEmpty) return content;
+  final previous = loadYaml(content) as YamlMap;
+  final manual = readManualNodeNames(content).toSet();
+  final nodes = previous['proxies'] as List? ?? [];
+  final incoming = {for (final node in downloaded) node['name']};
+  final indexes = {for (var i = 0; i < links.length; i++) links[i]: i};
+  final renames = <String, String>{};
+  for (final node in nodes) {
+    final name = node['name'] as String;
+    if (manual.contains(name)) continue;
+    final origin = _previousAirportNode(name, previousLinks.length);
+    if (origin == null) continue;
+    final index = indexes[previousLinks[origin.$1]];
+    if (index == null) continue;
+    final target = _airportNodeName(origin.$2, index, links.length);
+    if (target != name &&
+        incoming.contains(target) &&
+        !manual.contains(target)) {
+      renames[name] = target;
+    }
+  }
+  if (renames.isEmpty) return content;
+
+  final editor = YamlEditor(content);
+  void updateReferences(String section, List items) {
+    for (var i = 0; i < items.length; i++) {
+      final item = items[i];
+      for (final field in ['dialer-proxy', if (section == 'proxies') 'name']) {
+        final value = renames[item[field]];
+        if (value != null) editor.update([section, i, field], value);
+      }
+      final members = item['proxies'];
+      if (section == 'proxy-groups' &&
+          members is List &&
+          members.any(renames.containsKey)) {
+        editor.update([section, i, 'proxies'],
+            [for (final member in members) renames[member] ?? member]);
+      }
+    }
+  }
+
+  void updateRules(List<Object> path, Object? rules) {
+    if (rules is! List) return;
+    for (var i = 0; i < rules.length; i++) {
+      final rule = rules[i];
+      if (rule is! String) continue;
+      final policy = rulePolicy(rule);
+      final updated = renames[policy];
+      if (policy != null && updated != null) {
+        editor.update([...path, i], replaceRulePolicy(rule, policy, updated));
+      }
+    }
+  }
+
+  updateReferences('proxies', nodes);
+  updateReferences('proxy-groups', previous['proxy-groups'] as List? ?? []);
+  updateRules(['rules'], previous['rules']);
+  final subRules = previous['sub-rules'];
+  if (subRules is Map) {
+    for (final entry in subRules.entries) {
+      updateRules(['sub-rules', entry.key as String], entry.value);
+    }
+  }
+  return renameProxyChainNodes(editor.toString(), renames);
 }
 
 /// Extracts only nodes, drops source-group dialers, and remaps batch node references.
@@ -59,9 +159,8 @@ String mergeSubscriptionSources(List<String> sources) {
   for (var i = 0; i < batches.length; i++) {
     final renamed = {
       for (final node in batches[i])
-        node['name'] as String: sources.length == 1
-            ? node['name'] as String
-            : '${i + 1}-${node['name']}'
+        node['name'] as String:
+            _airportNodeName(node['name'] as String, i, sources.length)
     };
     for (final node in batches[i]) {
       node['name'] = renamed[node['name']];
@@ -77,13 +176,19 @@ String mergeSubscriptionSources(List<String> sources) {
 
 /// Refreshes nodes while retaining user routing and proxy groups.
 String buildSubscriptionConfig(String template, String subscription,
-    {String? previousConfig}) {
+    {String? previousConfig,
+    List<String> previousLinks = const [],
+    List<String> links = const []}) {
   final source = loadYaml(mergeSubscriptionSources([subscription]));
   final downloaded = source is YamlMap ? source['proxies'] : null;
   if (downloaded is! YamlList || downloaded.isEmpty) {
     throw const FormatException(
       '订阅没有可内置的 proxies 节点，请使用包含节点的 Mihomo 订阅',
     );
+  }
+  if (previousConfig != null) {
+    previousConfig = _migrateAirportReferences(
+        previousConfig, downloaded, previousLinks, links);
   }
   final nodes = mergeManualNodes(downloaded, previousConfig);
   final names = <String>[];
@@ -149,11 +254,12 @@ String buildSubscriptionConfig(String template, String subscription,
   }
   final filtered = applySubscriptionFilters(editor.toString(), filters);
   final host = readSubscriptionHost(previousConfig ?? template);
-  final result = host.isEmpty ? filtered : editSubscriptionHost(filtered, host);
-  return normalizeYamlPaths(restoreManualNodes(
+  final result = restoreManualNodes(
       applySavedProxyChains(
           writeManualNodeNames(
-              result, readManualNodeNames(previousConfig ?? '')),
+              filtered, readManualNodeNames(previousConfig ?? '')),
           previousConfig ?? ''),
-      previousConfig));
+      previousConfig);
+  return normalizeYamlPaths(
+      host.isEmpty ? result : editSubscriptionHost(result, host));
 }

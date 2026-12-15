@@ -253,17 +253,14 @@ class NativeProxyService {
   }
 
   Future<CoreConnectionSettings> getCoreConnectionSettings() async =>
-      CoreConnectionSettings.fromMap(
-          await _channel.invokeMapMethod<Object?, Object?>(
-                  'getCoreConnectionSettings') ??
-              {},
-          defaultPort: 17890);
+      CoreConnectionSettings.fromMap(await _channel
+              .invokeMapMethod<Object?, Object?>('getCoreConnectionSettings') ??
+          {});
   Future<CoreConnectionSettings> getRunningCoreConnectionSettings() async =>
       CoreConnectionSettings.fromMap(
           await _channel.invokeMapMethod<Object?, Object?>(
                   'getRunningCoreConnectionSettings') ??
-              {},
-          defaultPort: 17890);
+              {});
   Future<void> saveCoreConnectionSettings(CoreConnectionSettings settings) {
     settings.validate();
     return _channel.invokeMethod<void>(

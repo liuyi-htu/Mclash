@@ -173,9 +173,27 @@ void main() {
     expect(yaml['custom']['secret'], 'nested');
     expect(yaml['secret'], '');
     expect(yaml['external-controller'], '127.0.0.1:9090');
+    expect(yaml['mixed-port'], 7890);
     expect(yaml['external-ui'], '${dir.path}\\dashboard');
     expect(yaml.containsKey('external-ui-url'), isFalse);
     expect(yaml.containsKey('external-ui-name'), isFalse);
     expect(content, contains('# Keep me'));
+  });
+
+  test('runtime keeps an explicitly configured HTTP or mixed port', () async {
+    final config = File('${dir.path}\\config.yaml');
+    final service = WindowsProxyPlatformService(
+        dataDir: dir.path,
+        serviceProcessRunner: (_, __) async =>
+            ProcessResult(1, 0, '{"state":"stopped"}', ''));
+    for (final key in ['port', 'mixed-port']) {
+      await config.writeAsString('$key: 17900\n');
+      await service.setNetworkMode(NetworkMode.proxy);
+      final runtime = loadYaml(await config.readAsString());
+      expect(runtime[key], 17900);
+      expect(runtime['mixed-port'], key == 'mixed-port' ? 17900 : isNull);
+      expect((await service.getRunningCoreConnectionSettings()).mixedPort,
+          17900);
+    }
   });
 }

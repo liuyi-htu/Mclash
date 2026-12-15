@@ -177,7 +177,7 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       const Text(
                         '使用 Mclash 前，请认真阅读以下声明：',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                        style: TextStyle(fontWeight: FontWeight.w400),
                       ),
                       const SizedBox(height: 14),
                       const _UsageNoticeItem(
@@ -212,7 +212,7 @@ class _HomePageState extends State<HomePage> {
                         controlAffinity: ListTileControlAffinity.leading,
                         title: const Text(
                           '我已阅读、理解并同意遵守以上声明',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                          style: TextStyle(fontWeight: FontWeight.w400),
                         ),
                         onChanged: saving
                             ? null
@@ -521,10 +521,16 @@ class _HomePageState extends State<HomePage> {
     await showSettingsSheet<void>(
         context: context,
         builder: (_) => SettingsSheetContent(
-              title: const Text('开发者设置'),
+              title: Text('开发者设置',
+                  style: Theme.of(context)
+                      .textTheme
+                      .titleMedium
+                      ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600)),
               content: ListTile(
                   leading: const Icon(Icons.settings_ethernet_rounded),
-                  title: const Text('内核连接设置'),
+                  title: Text('内核连接设置',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontSize: 14, fontWeight: FontWeight.w400)),
                   subtitle: const Text('控制接口、密钥与代理端口'),
                   onTap: _showCoreConnectionSettings),
             ));
@@ -1317,7 +1323,7 @@ class _UsageNoticeItem extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w600,
                     color: warning ? colors.error : colors.onSurface,
                   ),
                 ),
