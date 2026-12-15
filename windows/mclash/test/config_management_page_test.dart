@@ -230,7 +230,11 @@ void main() {
     String? saved;
     await tester.pumpWidget(MaterialApp(
         home: ConfigManagementPage(
-            content: source,
+            content: source
+                .replaceFirst('name: 北京, type: http',
+                    'name: 北京, type: http, server: 10.0.0.1')
+                .replaceFirst('name: JP, type: http',
+                    'name: JP, type: http, server: 10.0.0.2'),
             mode: ConfigManagementMode.groups,
             onSave: (value) async {
               saved = value;
@@ -238,10 +242,26 @@ void main() {
     await tester.tap(find.text('自选'));
     await tester.pumpAndSettle();
     final direct = find.widgetWithText(DropdownButtonFormField<String>, '内置策略');
+    final ipFilter =
+        find.widgetWithText(DropdownButtonFormField<String>, 'IP 筛选');
     expect(
-        tester.getTopLeft(direct).dy,
+        tester.getTopLeft(direct).dy, lessThan(tester.getTopLeft(ipFilter).dy));
+    expect(
+        tester.getTopLeft(ipFilter).dy,
         lessThan(
             tester.getTopLeft(find.widgetWithText(TextField, '正则表达式')).dy));
+    expect(tester.state<FormFieldState<String>>(ipFilter).value, '');
+    await tester.tap(ipFilter);
+    await tester.pumpAndSettle();
+    expect(find.text('v4'), findsOneWidget);
+    expect(find.text('v6'), findsOneWidget);
+    expect(find.text('port'), findsOneWidget);
+    expect(find.text('xxx.*'), findsOneWidget);
+    final portOption = tester.getTopLeft(find.text('port')).dy;
+    expect(portOption, greaterThan(tester.getTopLeft(find.text('v6')).dy));
+    expect(portOption, lessThan(tester.getTopLeft(find.text('xxx.*')).dy));
+    await tester.tap(find.text('v4'));
+    await tester.pumpAndSettle();
     await tester.tap(direct);
     await tester.pumpAndSettle();
     await tester.tap(find.text('off').last);
@@ -250,6 +270,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(configGroups(saved!)[1]['proxies'], ['北京']);
+    expect(readGroupIpFilters(saved!), {'自选': 'ipv4'});
     expect(readGroupDirectOptions(saved!)['自选'], false);
     expect(
         configGroups(editSubscriptionFilter(saved!, '自选', '^JP'))[1]['proxies'],
@@ -257,9 +278,45 @@ void main() {
     await tester.tap(find.text('自选'));
     await tester.pumpAndSettle();
     expect(find.text('off'), findsOneWidget);
+    expect(find.text('v4'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Port accepts several values and restores existing port filters',
+      (tester) async {
+    final content = source
+        .replaceFirst('name: 北京, type: http', 'name: 北京, type: http, port: 80')
+        .replaceFirst('name: JP, type: http', 'name: JP, type: http, port: 443');
+    String? saved;
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigManagementPage(
+            content: '# Mclash 代理组 IP 筛选: {"自选":"port80"}\n$content',
+            mode: ConfigManagementMode.groups,
+            onSave: (value) async {
+              saved = value;
+            })));
+    await tester.tap(find.text('自选'));
+    await tester.pumpAndSettle();
+    final field = find.widgetWithText(TextField, '1–65535');
+    expect(tester.widget<TextField>(field).decoration!.hintText, isNull);
+    expect(tester.widget<TextField>(field).controller!.text, '80');
+    await tester.enterText(field, '80, 65536');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(saved, isNull);
+    expect(find.text('请输入 1–65535 的端口号，多个端口用逗号分隔'), findsOneWidget);
+    await tester.enterText(field, '80，443, 80');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(readGroupIpFilters(saved!), {'自选': 'port:80,443'});
+    expect(configGroups(saved!)[1]['proxies'], ['北京', 'JP']);
+    await tester.tap(find.text('自选'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, '80, 443');
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpAndSettle();
   });
 
   testWidgets('invalid regex stays in the edit dialog without saving',

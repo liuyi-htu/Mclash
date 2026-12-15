@@ -1,5 +1,7 @@
+import 'manual_node_dialog.dart';
+import 'manual_node_edit.dart';
+import 'package:flutter/services.dart';
 import 'node_input_file.dart';
-import 'share_link.dart';
 import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'add_action_button.dart';
@@ -12,10 +14,16 @@ class AddNodePage extends StatefulWidget {
     required this.onDelete,
     required this.onSave,
     this.onReorder,
+    this.onReadNode,
+    this.onSaveNode,
     this.onReadFile = pickNodeInputFile,
   });
 
   final Future<String?> Function() onReadFile;
+  final Future<(Map<String, dynamic>?, String)> Function(String? name)?
+      onReadNode;
+  final Future<List<String>> Function(
+      Map<String, dynamic> node, Map<String, dynamic>? original)? onSaveNode;
   final List<String> nodes;
   final Future<List<String>> Function(List<String> order)? onReorder;
   final Future<List<String>> Function(String name) onDelete;
@@ -53,6 +61,61 @@ class _AddNodePageState extends State<AddNodePage> {
     }
   }
 
+  Future<void> _showNodeEditor([String? name]) async {
+    final read = widget.onReadNode;
+    final save = widget.onSaveNode;
+    if (read == null || save == null || _saving) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final (original, host) = await read(name);
+      if (!mounted) return;
+      setState(() => _saving = false);
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => ManualNodeDialog(
+          original: original,
+          host: host,
+          onSave: (node) async {
+            final nodes = await save(node, original);
+            if (mounted) setState(() => _nodes = nodes);
+          },
+        ),
+      );
+    } on FormatException catch (failure) {
+      if (mounted) setState(() => _error = failure.message);
+    } catch (_) {
+      if (mounted) setState(() => _error = '无法读取节点');
+    } finally {
+      if (mounted && _saving) setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _shareNode(String name) async {
+    if (_saving || widget.onReadNode == null) return;
+    setState(() => _error = null);
+    try {
+      final (node, _) = await widget.onReadNode!(name);
+      if (!mounted || node == null) return;
+      final link = manualNodeShareLink(node);
+      if (link == null) {
+        setState(() => _error = '当前节点的参数无法用链接完整表示');
+        return;
+      }
+      await Clipboard.setData(ClipboardData(text: link));
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('节点链接已复制，包含节点连接信息')),
+        );
+      }
+    } catch (_) {
+      if (mounted) setState(() => _error = '无法复制节点链接');
+    }
+  }
+
   Future<void> _add() async {
     _controller.clear();
     String? error;
@@ -72,6 +135,7 @@ class _AddNodePageState extends State<AddNodePage> {
                 fontSize: 18, height: 1.45, fontWeight: FontWeight.w600),
             contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
             scrollable: true,
+            actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
             content: SizedBox(
               width: 400,
               child: TextField(
@@ -86,9 +150,6 @@ class _AddNodePageState extends State<AddNodePage> {
                 decoration: managementFieldDecoration(
                         context, '节点链接或 Mihomo YAML')
                     .copyWith(
-                        helperText:
-                            '支持单个节点、节点列表、完整配置及 YAML 锚点。\n$supportedNodeLinkHint',
-                        helperMaxLines: 3,
                         errorText: error,
                         errorMaxLines: 8,
                         errorStyle: Theme.of(context)
@@ -101,74 +162,97 @@ class _AddNodePageState extends State<AddNodePage> {
               ),
             ),
             actions: [
-              TextButton(
-                onPressed: _saving
-                    ? null
-                    : () async {
-                        setState(() => _saving = true);
-                        update(() => error = null);
-                        try {
-                          final content = await widget.onReadFile();
-                          if (!context.mounted) return;
-                          if (content != null) {
-                            _controller.text = content;
-                          }
-                        } catch (_) {
-                          if (context.mounted) {
-                            update(() => error =
-                                '无法读取节点文件，请选择 UTF-8 编码的 YAML 文件（最多 8 MiB）');
-                          }
-                        } finally {
-                          if (mounted) setState(() => _saving = false);
-                          if (context.mounted) update(() {});
-                        }
-                      },
-                child: const Text('选择文件'),
-              ),
-              TextButton(
+              TextButtonTheme(
+                data: TextButtonThemeData(
                   style: TextButton.styleFrom(
-                      minimumSize: const Size(64, 44),
-                      textStyle: Theme.of(context)
-                          .textTheme
-                          .labelLarge
-                          ?.copyWith(
-                              fontSize: 14,
-                              height: 1.45,
-                              fontWeight: FontWeight.w400)),
-                  onPressed: _saving ? null : () => Navigator.of(context).pop(),
-                  child: const Text('取消')),
-              FilledButton(
-                  style: FilledButton.styleFrom(
-                      minimumSize: const Size(64, 44),
-                      textStyle: Theme.of(context)
-                          .textTheme
-                          .labelLarge
-                          ?.copyWith(
-                              fontSize: 14,
-                              height: 1.45,
-                              fontWeight: FontWeight.w400)),
-                  onPressed: _saving
-                      ? null
-                      : () async {
-                          setState(() => _saving = true);
-                          update(() => error = null);
-                          try {
-                            final nodes =
-                                await widget.onSave(_controller.text.trim());
-                            if (!mounted) return;
-                            setState(() {
-                              _nodes = nodes;
-                              _saving = false;
-                            });
-                            if (context.mounted) Navigator.of(context).pop();
-                          } catch (failure) {
-                            if (mounted) setState(() => _saving = false);
-                            if (context.mounted) {
-                              update(() => error = failure.toString());
-                            }
-                          }
-                        },
-                  child: Text(_saving ? '保存中…' : '保存')),
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: 2),
+                    textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontSize: 14,
+                          height: 1.45,
+                          fontWeight: FontWeight.normal,
+                        ),
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    TextButton(
+                      onPressed: widget.onSaveNode == null ||
+                              widget.onReadNode == null ||
+                              _saving
+                          ? null
+                          : () {
+                              Navigator.of(context).pop();
+                              _showNodeEditor();
+                            },
+                      child: const Text('手动'),
+                    ),
+                    TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () async {
+                              setState(() => _saving = true);
+                              update(() => error = null);
+                              try {
+                                final content = await widget.onReadFile();
+                                if (!context.mounted) return;
+                                if (content != null) {
+                                  _controller.text = content;
+                                }
+                              } catch (_) {
+                                if (context.mounted) {
+                                  update(() => error =
+                                      '无法读取节点文件，请选择 UTF-8 编码的 YAML 文件（最多 8 MiB）');
+                                }
+                              } finally {
+                                if (mounted) setState(() => _saving = false);
+                                if (context.mounted) update(() {});
+                              }
+                            },
+                      child: const Text('文件'),
+                    ),
+                    TextButton(
+                        onPressed:
+                            _saving ? null : () => Navigator.of(context).pop(),
+                        child: const Text('取消')),
+                    FilledButton(
+                        style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            textStyle: Theme.of(context)
+                                .textTheme
+                                .labelLarge
+                                ?.copyWith(
+                                    fontSize: 14,
+                                    height: 1.45,
+                                    fontWeight: FontWeight.normal)),
+                        onPressed: _saving
+                            ? null
+                            : () async {
+                                setState(() => _saving = true);
+                                update(() => error = null);
+                                try {
+                                  final nodes = await widget
+                                      .onSave(_controller.text.trim());
+                                  if (!mounted) return;
+                                  setState(() {
+                                    _nodes = nodes;
+                                    _saving = false;
+                                  });
+                                  if (context.mounted) {
+                                    Navigator.of(context).pop();
+                                  }
+                                } catch (failure) {
+                                  if (mounted) setState(() => _saving = false);
+                                  if (context.mounted) {
+                                    update(() => error = failure.toString());
+                                  }
+                                }
+                              },
+                        child: const Text('保存')),
+                  ].map((button) => Expanded(child: button)).toList(),
+                ),
+              ),
             ],
           )),
         ),
@@ -214,6 +298,30 @@ class _AddNodePageState extends State<AddNodePage> {
                         title: Text(_nodes[i]),
                         trailing:
                             Row(mainAxisSize: MainAxisSize.min, children: [
+                          if (widget.onReadNode != null)
+                            PopupMenuButton<String>(
+                              tooltip: '节点操作',
+                              enabled: !_saving,
+                              onSelected: (action) {
+                                if (action == 'edit') {
+                                  _showNodeEditor(_nodes[i]);
+                                } else {
+                                  _shareNode(_nodes[i]);
+                                }
+                              },
+                              itemBuilder: (context) => [
+                                if (widget.onSaveNode != null)
+                                  PopupMenuItem(
+                                    value: 'edit',
+                                    enabled: true,
+                                    child: const Text('编辑'),
+                                  ),
+                                const PopupMenuItem(
+                                  value: 'share',
+                                  child: Text('复制节点链接'),
+                                ),
+                              ],
+                            ),
                           ManagementDeleteButton(
                             tooltip: '删除手动节点',
                             onPressed: _saving

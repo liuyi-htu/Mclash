@@ -2,6 +2,16 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/core/core_connection_settings.dart';
 
 void main() {
+  test('shared defaults and explicitly saved ports', () {
+    final defaults = CoreConnectionSettings.fromMap({});
+    expect(defaults.controller, '127.0.0.1:9090');
+    expect(defaults.mixedPort, 7890);
+    final custom = CoreConnectionSettings.fromMap(
+        {'controller': '127.0.0.1:9191', 'mixedPort': 17890});
+    expect(custom.controller, '127.0.0.1:9191');
+    expect(custom.mixedPort, 17890);
+  });
+
   test('wildcard listeners connect through loopback and preserve IPv6', () {
     final ipv4 =
         CoreConnectionSettings(controller: '0.0.0.0:9191', mixedPort: 7891);

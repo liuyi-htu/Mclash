@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -42,16 +41,18 @@ type githubRelease struct {
 
 var versionPattern = regexp.MustCompile(`(?i)\bv?(\d+)\.(\d+)\.(\d+)\b`)
 
-var updateHTTPClient = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
-	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) {
-		return dialer.DialContext(ctx, "tcp4", address)
+func coreUpdateHTTPClient(paths appPaths) (*http.Client, error) {
+	status := queryServiceStatus(paths)
+	var config []byte
+	if status.State == "running" {
+		var err error
+		config, err = os.ReadFile(paths.Config)
+		if err != nil {
+			return nil, fmt.Errorf("读取运行配置：%w", err)
+		}
 	}
-	transport.TLSHandshakeTimeout = 60 * time.Second
-	transport.ResponseHeaderTimeout = 60 * time.Second
-	return &http.Client{Transport: transport}
-}()
+	return newCoreUpdateHTTPClient(status.State, string(config))
+}
 
 func appendUpdateLog(paths appPaths, format string, args ...any) {
 	if !debugLoggingEnabled(paths) {
@@ -65,11 +66,20 @@ func appendUpdateLog(paths appPaths, format string, args ...any) {
 }
 
 func checkCoreUpdate(paths appPaths) (coreUpdateInfo, githubRelease, error) {
+	client, err := coreUpdateHTTPClient(paths)
+	if err != nil {
+		return coreUpdateInfo{}, githubRelease{}, err
+	}
+	defer client.CloseIdleConnections()
+	return checkCoreRelease(paths, client)
+}
+
+func checkCoreRelease(paths appPaths, client *http.Client) (coreUpdateInfo, githubRelease, error) {
 	current, err := readMihomoVersion(paths.MihomoExe)
 	if err != nil {
 		return coreUpdateInfo{}, githubRelease{}, err
 	}
-	release, err := fetchLatestMihomoRelease()
+	release, err := fetchLatestMihomoRelease(client)
 	if err != nil {
 		return coreUpdateInfo{}, githubRelease{}, err
 	}
@@ -109,7 +119,12 @@ func updateCore(paths appPaths) error {
 	}
 	defer releaseLock()
 
-	info, release, err := checkCoreUpdate(paths)
+	client, err := coreUpdateHTTPClient(paths)
+	if err != nil {
+		return err
+	}
+	defer client.CloseIdleConnections()
+	info, release, err := checkCoreRelease(paths, client)
 	if err != nil {
 		return err
 	}
@@ -137,7 +152,7 @@ func updateCore(paths appPaths) error {
 	if !strings.HasPrefix(strings.ToLower(digest), "sha256:") {
 		return fmt.Errorf("official release asset has no SHA-256 digest")
 	}
-	archive, err := downloadCoreArchive(downloadURL)
+	archive, err := downloadCoreArchive(client, downloadURL)
 	if err != nil {
 		return err
 	}
@@ -264,29 +279,7 @@ func readCoreVersion(path string, argument string) (string, error) {
 	return normalizeVersion(string(output))
 }
 
-func fetchGitHubRelease(api, name string) (githubRelease, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
-	if err != nil {
-		return githubRelease{}, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Mclash-Windows")
-	response, err := updateHTTPClient.Do(req)
-	if err != nil {
-		return githubRelease{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return githubRelease{}, fmt.Errorf("query %s release: HTTP %d", name, response.StatusCode)
-	}
-	var release githubRelease
-	err = json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&release)
-	return release, err
-}
-
-func fetchLatestMihomoRelease() (githubRelease, error) {
+func fetchLatestMihomoRelease(client *http.Client) (githubRelease, error) {
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -297,7 +290,7 @@ func fetchLatestMihomoRelease() (githubRelease, error) {
 		}
 		req.Header.Set("Accept", "application/vnd.github+json")
 		req.Header.Set("User-Agent", "Mclash-Windows")
-		response, err := updateHTTPClient.Do(req)
+		response, err := client.Do(req)
 		if err == nil && response.StatusCode == http.StatusOK {
 			var release githubRelease
 			decodeErr := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&release)
@@ -322,7 +315,7 @@ func fetchLatestMihomoRelease() (githubRelease, error) {
 	return githubRelease{}, fmt.Errorf("query official mihomo release: %w", lastErr)
 }
 
-func downloadCoreArchive(url string) ([]byte, error) {
+func downloadCoreArchive(client *http.Client, url string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -330,7 +323,7 @@ func downloadCoreArchive(url string) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Mclash-Windows")
-	response, err := updateHTTPClient.Do(req)
+	response, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("download mihomo update: %w", err)
 	}

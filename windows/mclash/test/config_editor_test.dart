@@ -85,6 +85,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('搜索配置'));
     await tester.pumpAndSettle();
+    final search =
+        tester.widget<TextField>(find.widgetWithText(TextField, '搜索配置'));
+    expect(search.style?.fontWeight, FontWeight.normal);
     await tester.enterText(find.widgetWithText(TextField, '搜索配置'), 'NEEDLE');
     await tester.pumpAndSettle();
     expect(controller.selection.textInside(controller.text), 'needle');

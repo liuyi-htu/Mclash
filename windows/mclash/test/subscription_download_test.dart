@@ -134,7 +134,7 @@ void main() {
           (loadYaml(content)['proxies'] as List)
               .map((node) => node['name'] as String)
               .toList();
-      expect(names(await profile.readAsString()), ['1-香港', '2-香港']);
+      expect(names(await profile.readAsString()), ['¹^香港', '²^香港']);
       final cached = jsonDecode(await cache.readAsString()) as Map;
       for (final content in cached.values) {
         final source = loadYaml(content as String) as Map;
@@ -161,9 +161,9 @@ void main() {
           jsonDecode(await settings.readAsString())['profileSubscriptionNames']
               [id],
           {first: '第一机场', second: '第二机场'});
-      expect(names(await profile.readAsString()), ['1-香港', '2-日本']);
+      expect(names(await profile.readAsString()), ['¹^香港', '²^日本']);
       final runtime = File('${dir.path}\\config.yaml');
-      expect(names(await runtime.readAsString()), ['1-香港', '2-日本']);
+      expect(names(await runtime.readAsString()), ['¹^香港', '²^日本']);
       final before = await profile.readAsString();
       final beforeCache = await cache.readAsString();
       final beforeSettings = await settings.readAsString();
@@ -184,7 +184,7 @@ void main() {
       await service.editSubscriptionAirport(id, order: [second, first]);
       expect(counts,
           beforeOrderRequests); // Reordering uses the existing node cache.
-      expect(names(await profile.readAsString()), ['1-日本', '2-香港']);
+      expect(names(await profile.readAsString()), ['¹^日本', '²^香港']);
       await service.editSubscriptionAirport(id,
           oldUrl: first, name: '第一机场更名', url: first);
       expect(counts['/b'], beforeOrderRequests['/b']);
@@ -224,7 +224,7 @@ void main() {
           {second: secondUsage});
       await service.editSubscriptionAirport(id, name: '重新添加', url: first);
       expect(counts['/b'], beforeDeletion['/b']);
-      expect(names(await profile.readAsString()), ['1-日本', '2-香港']);
+      expect(names(await profile.readAsString()), ['¹^日本', '²^香港']);
       expect(
           jsonDecode(await settings.readAsString())['profileSubscriptionNames']
               [id],

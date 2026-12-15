@@ -336,7 +336,7 @@ class _HomePageState extends State<HomePage>
                     children: [
                       const Text(
                         '使用 Mclash 前，请认真阅读以下声明：',
-                        style: TextStyle(fontWeight: FontWeight.w700),
+                        style: TextStyle(fontWeight: FontWeight.w400),
                       ),
                       const SizedBox(height: 14),
                       const _UsageNoticeItem(
@@ -371,7 +371,7 @@ class _HomePageState extends State<HomePage>
                         controlAffinity: ListTileControlAffinity.leading,
                         title: const Text(
                           '我已阅读、理解并同意遵守以上声明',
-                          style: TextStyle(fontWeight: FontWeight.w700),
+                          style: TextStyle(fontWeight: FontWeight.w400),
                         ),
                         onChanged: saving
                             ? null
@@ -655,7 +655,7 @@ class _HomePageState extends State<HomePage>
           style: Theme.of(context)
               .textTheme
               .bodyMedium
-              ?.copyWith(fontSize: 14, fontWeight: FontWeight.w600)),
+              ?.copyWith(fontSize: 14, fontWeight: FontWeight.w400)),
       subtitle: subtitle == null
           ? null
           : Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
@@ -1401,7 +1401,7 @@ class _UsageNoticeItem extends StatelessWidget {
                 Text(
                   title,
                   style: TextStyle(
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w600,
                     color: warning ? colors.error : colors.onSurface,
                   ),
                 ),

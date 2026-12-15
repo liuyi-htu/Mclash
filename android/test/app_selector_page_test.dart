@@ -71,6 +71,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('系统应用'), findsNothing);
           expect(find.text('org.example.browser'), findsOneWidget);
+          final appName = tester
+              .widget<CheckboxListTile>(find.byType(CheckboxListTile))
+              .title as Text;
+          expect(appName.style?.fontWeight, FontWeight.normal);
           expect(tester.takeException(), isNull);
           await tester.tap(find.byType(CheckboxListTile));
           await tester.pumpAndSettle();

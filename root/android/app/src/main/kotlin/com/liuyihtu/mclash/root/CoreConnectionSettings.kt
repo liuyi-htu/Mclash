@@ -9,7 +9,7 @@ import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.constructor.SafeConstructor
 
 internal data class CoreConnectionSettings(
-    val controller: String = "127.0.0.1:9090",
+    val controller: String = DEFAULT_CONTROLLER,
     val secret: String = "",
     val mixedPort: Int = RootRuntimeConfig.MIXED_PORT,
 ) {
@@ -34,14 +34,15 @@ internal data class CoreConnectionSettings(
     fun toMap(): Map<String, Any> = mapOf("controller" to controller, "secret" to secret, "mixedPort" to mixedPort)
     fun toJson(): String = JSONObject(toMap()).toString()
     companion object {
+        private const val DEFAULT_CONTROLLER = "127.0.0.1:${RootRuntimeConfig.CONTROLLER_PORT}"
         fun fromJson(text: String): CoreConnectionSettings = JSONObject(text).let {
-            CoreConnectionSettings(it.optString("controller", "127.0.0.1:9090"), it.optString("secret", ""), it.optInt("mixedPort", RootRuntimeConfig.MIXED_PORT))
+            CoreConnectionSettings(it.optString("controller", DEFAULT_CONTROLLER), it.optString("secret", ""), it.optInt("mixedPort", RootRuntimeConfig.MIXED_PORT))
         }
         fun fromRuntime(file: File): CoreConnectionSettings {
             if (!file.isFile) return CoreConnectionSettings()
             val yaml = Yaml(SafeConstructor(LoaderOptions().apply { codePointLimit = 8 * 1024 * 1024 }))
             val config = yaml.load<Any>(file.readText()) as Map<*, *>
-            return CoreConnectionSettings(config["external-controller"]?.toString() ?: "127.0.0.1:9090", config["secret"]?.toString() ?: "", (config["mixed-port"] as? Number)?.toInt() ?: RootRuntimeConfig.MIXED_PORT)
+            return CoreConnectionSettings(config["external-controller"]?.toString() ?: DEFAULT_CONTROLLER, config["secret"]?.toString() ?: "", (config["mixed-port"] as? Number)?.toInt() ?: RootRuntimeConfig.MIXED_PORT)
         }
     }
 }

@@ -7,7 +7,7 @@ import org.yaml.snakeyaml.constructor.SafeConstructor
 
 /** Only the generated runtime copy is changed; imported profiles stay editable. */
 internal object RootRuntimeConfig {
-    const val MIXED_PORT = 17890
+    const val MIXED_PORT = 7890
     const val TPROXY_PORT = 17894
     const val DNS_PORT = 11053
     const val IPV6_DNS_TPROXY_PORT = 17895

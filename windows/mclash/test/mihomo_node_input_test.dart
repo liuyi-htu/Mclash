@@ -96,7 +96,8 @@ proxies:
         ['Existing (2)', 'DIRECT (2)', 'Existing (2) (2)']);
   });
 
-  test('YAML credentials and transports are not rewritten by subscription Host',
+  test(
+      'YAML VMess HTTP and WS follow unified Host without changing credentials',
       () {
     const text = '''
 name: Custom
@@ -104,9 +105,12 @@ name: Custom
 ''';
     expect(() => parseMihomoNodes(text), throwsFormatException);
     final updated = addNodeLink('# Mclash HTTP/WS Host: "override.test"\n$base',
-        '{name: WS, type: vmess, network: ws, ws-opts: {headers: {Host: original.test}}, password: secret}');
-    expect(loadYaml(updated)['proxies'][0]['ws-opts']['headers']['Host'],
-        'original.test');
+        '{name: WS, type: vmess, network: ws, ws-opts: {headers: {Host: original.test, X-Test: keep}, path: /example}, password: secret}');
+    final node = loadYaml(updated)['proxies'][0];
+    expect(node['ws-opts']['headers'],
+        {'Host': 'override.test', 'X-Test': 'keep'});
+    expect(node['ws-opts']['path'], '/example');
+    expect(node['password'], 'secret');
   });
 
   test('invalid batches fail without exposing source or accepting partial data',
@@ -148,7 +152,7 @@ name: Custom
     )));
     await tester.tap(find.byTooltip('添加节点'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('选择文件'));
+    await tester.tap(find.text('文件'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
         snippet);
@@ -171,7 +175,7 @@ name: Custom
     await tester.tap(find.byTooltip('添加节点'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'name: A\ntype: direct');
-    await tester.tap(find.text('选择文件'));
+    await tester.tap(find.text('文件'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'name: A\ntype: direct');

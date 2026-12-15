@@ -499,12 +499,17 @@ class SettingsCard extends StatelessWidget {
 }
 
 class PulseSectionLabel extends StatelessWidget {
-  const PulseSectionLabel(this.label, {super.key});
+  const PulseSectionLabel(this.label, {super.key, this.fontWeight});
   final String label;
+  final FontWeight? fontWeight;
   @override
   Widget build(BuildContext context) => Padding(
       padding: const EdgeInsets.fromLTRB(3, 14, 3, 7),
-      child: Text(label, style: Theme.of(context).textTheme.bodySmall));
+      child: Text(label,
+          style: Theme.of(context)
+              .textTheme
+              .bodySmall
+              ?.copyWith(fontWeight: fontWeight)));
 }
 
 class PulseSettingsGroup extends StatelessWidget {

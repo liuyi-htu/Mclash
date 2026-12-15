@@ -41,6 +41,12 @@ void main() {
       await tester.pumpWidget(
           MaterialApp(home: ConfigPage(proxyRunning: false, service: service)));
       await tester.pumpAndSettle();
+      if (count == 2) {
+        for (final label in ['配置2', '机场订阅', '机场2']) {
+          final text = tester.widget<Text>(find.text(label));
+          expect(text.style?.fontWeight, FontWeight.normal, reason: label);
+        }
+      }
       Future<void> checkMenu(bool enabled) async {
         await tester.tap(find.byTooltip('添加配置'));
         await tester.pumpAndSettle();
@@ -66,6 +72,14 @@ void main() {
       expect(find.text('添加机场'), findsOneWidget);
       expect(find.text('订阅管理'), findsNothing);
       expect(find.widgetWithText(TextField, '机场名称'), findsOneWidget);
+      expect(tester.widget<Text>(find.text('添加机场')).style?.fontWeight,
+          FontWeight.normal);
+      expect(
+          tester
+              .widget<TextField>(find.widgetWithText(TextField, '机场名称'))
+              .style
+              ?.fontWeight,
+          FontWeight.normal);
       expect(find.widgetWithText(TextField, '订阅链接'), findsOneWidget);
       expect(find.widgetWithText(TextField, '配置名称'), findsNothing);
       await tester.tapAt(const Offset(5, 5));

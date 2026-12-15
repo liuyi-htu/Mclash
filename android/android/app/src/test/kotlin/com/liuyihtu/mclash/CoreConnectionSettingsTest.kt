@@ -6,6 +6,12 @@ import org.junit.Test
 import org.yaml.snakeyaml.Yaml
 
 class CoreConnectionSettingsTest {
+    @Test fun sharedDefaultPorts() {
+        val settings = CoreConnectionSettings()
+        assertEquals("127.0.0.1:9090", settings.controller)
+        assertEquals(7890, settings.mixedPort)
+    }
+
     @Test fun customRuntimePreservesSourceAndInternalDnsPort() {
         val directory = java.nio.file.Files.createTempDirectory("vpn-core-settings").toFile()
         val source = File(directory, "source.yaml").apply { writeText("proxies: []\n") }

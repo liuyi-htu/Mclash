@@ -6,6 +6,12 @@ import org.junit.Test
 import org.yaml.snakeyaml.Yaml
 
 class CoreConnectionSettingsTest {
+    @Test fun sharedDefaultPorts() {
+        val settings = CoreConnectionSettings()
+        assertEquals("127.0.0.1:9090", settings.controller)
+        assertEquals(7890, settings.mixedPort)
+    }
+
     @Test fun injectsCustomControllerSecretAndMixedPort() {
         val settings = CoreConnectionSettings("0.0.0.0:9191", "test:#' key", 7891)
         val text = RootRuntimeConfig.build("proxies: []\n", false, connection = settings)

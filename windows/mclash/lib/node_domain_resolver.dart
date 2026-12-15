@@ -4,7 +4,7 @@ import 'package:yaml_edit/yaml_edit.dart';
 
 /// Resolve a working copy; callers keep the original subscription in the cache.
 Future<String> resolveNodeDomains(String content,
-    {Future<List<InternetAddress>> Function(String)? lookup}) async {
+    {required Future<List<InternetAddress>> Function(String) lookup}) async {
   final root = loadYaml(content);
   if (root is! Map || root['proxies'] is! List) return content;
   final nodes = root['proxies'] as List;
@@ -25,7 +25,7 @@ Future<String> resolveNodeDomains(String content,
       if (remaining <= Duration.zero) return;
       final host = domains[next++];
       try {
-        final addresses = await (lookup ?? InternetAddress.lookup)(host)
+        final addresses = await lookup(host)
             .timeout(remaining < const Duration(seconds: 5)
                 ? remaining
                 : const Duration(seconds: 5));

@@ -243,6 +243,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage> {
         Expanded(
             child: TextField(
           controller: _searchController,
+          style: const TextStyle(fontWeight: FontWeight.w400),
           onChanged: (_) => _findMatch(reset: true),
           onSubmitted: (_) => _findMatch(),
           decoration: InputDecoration(

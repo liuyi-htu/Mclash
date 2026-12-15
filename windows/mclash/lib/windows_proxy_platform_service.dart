@@ -11,6 +11,7 @@ import 'subscription_filter.dart';
 import 'config_management.dart' show orderRuntimeMetadata;
 import 'proxy_chain.dart' show runtimeProxyChainComments;
 import 'subscription_links.dart';
+import 'subscription_network.dart';
 
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
@@ -31,6 +32,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
     String? systemProxyBackupPath,
     RegistryProcessRunner? registryProcessRunner,
     ServiceProcessRunner? serviceProcessRunner,
+    this.subscriptionDohEndpoint,
   })  : _dataDirOverride = dataDir,
         _systemProxyBackupPathOverride = systemProxyBackupPath,
         _registryProcessRunner = registryProcessRunner,
@@ -41,6 +43,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   final Duration statusTimeout;
   final Future<bool> Function()? controllerHealthCheck;
   final Duration subscriptionIdleTimeout;
+  final Uri? subscriptionDohEndpoint;
   final String? _dataDirOverride;
   final String? _systemProxyBackupPathOverride;
   final RegistryProcessRunner? _registryProcessRunner;
@@ -259,25 +262,25 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
         await source.exists() ? loadYaml(await source.readAsString()) : null;
     return CoreConnectionSettings(
         mixedPort: document is Map
-            ? (document['mixed-port'] as num?)?.toInt() ??
-                (document['port'] as num?)?.toInt() ??
-                7890
-            : 7890);
+            ? _httpProxyPort(document) ??
+                CoreConnectionSettings.defaultMixedPort
+            : CoreConnectionSettings.defaultMixedPort);
   }
 
   @override
   Future<CoreConnectionSettings> getRunningCoreConnectionSettings() async {
     final file = File(_configPath);
     if (!await file.exists()) {
-      return const CoreConnectionSettings(mixedPort: 7890);
+      return const CoreConnectionSettings();
     }
     final config = loadYaml(await file.readAsString());
     if (config is! Map) throw const FormatException('运行配置无效');
     return CoreConnectionSettings(
-        controller:
-            config['external-controller']?.toString() ?? '127.0.0.1:9090',
+        controller: config['external-controller']?.toString() ??
+            CoreConnectionSettings.defaultController,
         secret: config['secret']?.toString() ?? '',
-        mixedPort: (config['mixed-port'] as num?)?.toInt() ?? 7890);
+        mixedPort:
+            _httpProxyPort(config) ?? CoreConnectionSettings.defaultMixedPort);
   }
 
   @override
@@ -449,13 +452,21 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
     if (document is! YamlMap) {
       throw const FormatException('mihomo configuration must be a YAML map.');
     }
+    return _httpProxyPort(document) ??
+        (throw StateError('代理模式需要在配置中设置 mixed-port 或 port。'));
+  }
+
+  int? _httpProxyPort(Map document) {
     for (final key in const <String>['mixed-port', 'port']) {
       final value = document[key];
       final port = value is int ? value : int.tryParse(value?.toString() ?? '');
       if (port != null && port >= 1 && port <= 65535) return port;
     }
-    throw StateError('代理模式需要在配置中设置 mixed-port 或 port。');
+    return null;
   }
+
+  bool _hasProxyPortSetting(Map document) =>
+      const ['mixed-port', 'port', 'socks-port'].any(document.containsKey);
 
   Future<void> _notifySystemProxyChanged() async {
     const script = r'''
@@ -851,7 +862,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     try {
       final editor = YamlEditor(secured);
       editor.update(<Object>['external-controller'],
-          connection?.controller ?? '127.0.0.1:9090');
+          connection?.controller ?? CoreConnectionSettings.defaultController);
       editor.update(<Object>['secret'], connection?.secret ?? '');
       if (connection != null) {
         editor.update(<Object>['mixed-port'], connection.mixedPort);
@@ -860,6 +871,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             editor.remove(<Object>[key]);
           }
         }
+      } else if (!_hasProxyPortSetting(document)) {
+        editor.update(
+            <Object>['mixed-port'], CoreConnectionSettings.defaultMixedPort);
       }
       editor.update(<Object>['external-ui'], '$_dataDir\\dashboard');
       for (final key in ['external-ui-url', 'external-ui-name']) {
@@ -926,13 +940,16 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     CoreConnectionSettings? connection,
   }) {
     final runtime = _plainYamlMap(document);
-    runtime['external-controller'] = connection?.controller ?? '127.0.0.1:9090';
+    runtime['external-controller'] =
+        connection?.controller ?? CoreConnectionSettings.defaultController;
     runtime['secret'] = connection?.secret ?? '';
     if (connection != null) {
       runtime['mixed-port'] = connection.mixedPort;
       for (final key in ['port', 'socks-port']) {
         if (runtime[key] == connection.mixedPort) runtime.remove(key);
       }
+    } else if (!_hasProxyPortSetting(runtime)) {
+      runtime['mixed-port'] = CoreConnectionSettings.defaultMixedPort;
     }
     runtime['external-ui'] = '$_dataDir\\dashboard';
     runtime.remove('external-ui-url');
@@ -1017,6 +1034,19 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   Future<bool> _runtimeIsActive() async {
     final state = (await _status())['state'];
     return state != 'stopped' && state != 'not_installed';
+  }
+
+  Future<SubscriptionNetwork> _subscriptionNetwork() async {
+    final state = (await _status())['state'];
+    if (state == 'stopped' || state == 'not_installed') {
+      return const SubscriptionNetwork.system();
+    }
+    if (state != 'running') {
+      throw StateError('代理状态不可用，请稍后重试。');
+    }
+    final config = loadYaml(await File(_configPath).readAsString());
+    if (config is! Map) throw const FormatException('运行配置无效');
+    return SubscriptionNetwork.fromRuntime(config);
   }
 
   Future<void> _requireConfigEditable() async {
@@ -1348,6 +1378,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
   Future<_SubscriptionDownload> _downloadSubscription(String url,
       {String? previousConfig,
+      List<String> previousLinks = const [],
       String? selectedUrl,
       Map<String, String> cachedSources = const {},
       Map<String, String> cachedUserInfos = const {},
@@ -1360,6 +1391,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final sources = <String, String>{};
     final userInfos = <String, String>{};
     final downloads = <_SubscriptionDownload>[];
+    Future<SubscriptionNetwork>? network;
+    Future<SubscriptionNetwork> route() => network ??= _subscriptionNetwork();
     var totalBytes = 0;
     for (var i = 0; i < links.length; i++) {
       final link = links[i];
@@ -1373,7 +1406,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         }
       } else {
         try {
-          final download = await _downloadSubscriptionSource(link);
+          final download =
+              await _downloadSubscriptionSource(link, await route());
           downloads.add(download);
           sources[link] = download.content;
           if (download.subscriptionUserInfo != null) {
@@ -1392,7 +1426,10 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final effectiveSources = <String>[];
     for (final link in links) {
       effectiveSources.add(resolveDomains[link] == true
-          ? await resolveNodeDomains(sources[link]!)
+          ? await resolveNodeDomains(sources[link]!, lookup: (host) async {
+              return (await route())
+                  .lookup(host, endpoint: subscriptionDohEndpoint);
+            })
           : sources[link]!);
     }
     return _SubscriptionDownload(
@@ -1400,6 +1437,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         await rootBundle.loadString('assets/default-config.yaml'),
         mergeSubscriptionSources(effectiveSources),
         previousConfig: previousConfig,
+        previousLinks: previousLinks,
+        links: links,
       ),
       responseTimeMs:
           downloads.fold(0, (sum, download) => sum + download.responseTimeMs),
@@ -1412,10 +1451,10 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     );
   }
 
-  Future<_SubscriptionDownload> _downloadSubscriptionSource(String url) async {
+  Future<_SubscriptionDownload> _downloadSubscriptionSource(
+      String url, SubscriptionNetwork network) async {
     final uri = Uri.parse(url);
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15)
+    final client = network.client(const Duration(seconds: 15))
       ..userAgent = 'clash.meta';
     try {
       return await (() async {
@@ -1630,6 +1669,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
                 const {});
     final download = await _downloadSubscription(cleanUrl,
         resolveDomains: resolutions,
+        previousLinks: subscriptionLinks(
+            _stateMap(state, 'profileUrls')[id]?.toString() ?? cleanUrl),
         previousConfig: await _subscriptionContent(id));
     await _requireConfigEditable();
     final names = _stateMap(state, 'profileNames')..[id] = cleanName;
@@ -1723,6 +1764,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     if (next.isEmpty) throw StateError('删除最后一个机场时请删除配置');
     final download = await _downloadSubscription(
       next.join('\n'),
+      previousLinks: links,
       previousConfig: await _subscriptionContent(id),
       selectedUrl: newUrl,
       cachedSources: await _readSubscriptionCache(id),
@@ -1757,6 +1799,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final storedUrl = _stateMap(state, 'profileUrls')[id]?.toString();
     if (storedUrl == null || storedUrl.isEmpty) throw StateError('订阅链接不存在。');
     final download = await _downloadSubscription(storedUrl,
+        previousLinks: subscriptionLinks(storedUrl),
         resolveDomains: Map<String, bool>.from(
             _stateMap(state, 'profileSubscriptionResolveDomains')[id] as Map? ??
                 const {}),

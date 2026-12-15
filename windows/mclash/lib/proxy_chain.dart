@@ -535,3 +535,46 @@ String runtimeProxyChainComments(String content, {String? profileContent}) {
       .join('\n');
   return '${visible.map((line) => '$line\n').join()}$body';
 }
+
+/// Update exact node references in existing chain metadata.
+String renameProxyChainNode(String content, String oldName, String name) =>
+    renameProxyChainNodes(content, {oldName: name});
+
+String renameProxyChainNodes(String content, Map<String, String> renames) {
+  String rename(String value) => renames[value] ?? value;
+  Map<String, String> renameEdges(Map<String, String> edges) => {
+        for (final entry in edges.entries)
+          rename(entry.key): rename(entry.value),
+      };
+  Map<String, List<String>> renameMembers(Map<String, List<String>> roles) => {
+        for (final entry in roles.entries)
+          entry.key: entry.value.map(rename).toList(),
+      };
+  return content.split('\n').map((line) {
+    for (final prefix in [
+      _chainPrefix,
+      _groupPrefix,
+      _globalPrefix,
+      chainSetsPrefix
+    ]) {
+      if (!line.startsWith(prefix)) continue;
+      final updated = switch (prefix) {
+        _chainPrefix => renameEdges(readProxyChains(content)),
+        _groupPrefix => renameMembers(readProxyChainGroups(content)),
+        _globalPrefix => renameMembers(readGlobalProxyChains(content)),
+        _ => {
+            for (final entry in readProxyChainSets(content).entries)
+              entry.key: renameMembers(entry.value),
+          },
+      };
+      return '$prefix${jsonEncode(updated)}';
+    }
+    final prefix = proxyChainCommentPrefix(line);
+    if (prefix == null) return line;
+    final separator = line.indexOf(': ', prefix.length);
+    if (separator < 0) return line;
+    final edges = Map<String, String>.from(
+        jsonDecode(line.substring(separator + 2)) as Map);
+    return '${line.substring(0, separator + 2)}${jsonEncode(renameEdges(edges))}';
+  }).join('\n');
+}

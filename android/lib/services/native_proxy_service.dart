@@ -11,17 +11,14 @@ class NativeProxyService {
   static const MethodChannel _channel = MethodChannel('mclash/native');
 
   Future<CoreConnectionSettings> getCoreConnectionSettings() async =>
-      CoreConnectionSettings.fromMap(
-          await _channel.invokeMapMethod<Object?, Object?>(
-                  'getCoreConnectionSettings') ??
-              {},
-          defaultPort: 7890);
+      CoreConnectionSettings.fromMap(await _channel
+              .invokeMapMethod<Object?, Object?>('getCoreConnectionSettings') ??
+          {});
   Future<CoreConnectionSettings> getRunningCoreConnectionSettings() async =>
       CoreConnectionSettings.fromMap(
           await _channel.invokeMapMethod<Object?, Object?>(
                   'getRunningCoreConnectionSettings') ??
-              {},
-          defaultPort: 7890);
+              {});
   Future<void> saveCoreConnectionSettings(CoreConnectionSettings settings) {
     settings.validate();
     return _channel.invokeMethod<void>(

@@ -2,17 +2,20 @@ import 'dart:io';
 
 class CoreConnectionSettings {
   const CoreConnectionSettings(
-      {this.controller = '127.0.0.1:9090',
+      {this.controller = defaultController,
       this.secret = '',
-      required this.mixedPort});
+      this.mixedPort = defaultMixedPort});
+  static const defaultController = '127.0.0.1:9090';
+  static const defaultMixedPort = 7890;
+
   final String controller;
   final String secret;
   final int mixedPort;
 
   factory CoreConnectionSettings.fromMap(Map<dynamic, dynamic> map,
-          {int defaultPort = 7890}) =>
+          {int defaultPort = defaultMixedPort}) =>
       CoreConnectionSettings(
-        controller: map['controller'] as String? ?? '127.0.0.1:9090',
+        controller: map['controller'] as String? ?? defaultController,
         secret: map['secret'] as String? ?? '',
         mixedPort: (map['mixedPort'] as num?)?.toInt() ?? defaultPort,
       );

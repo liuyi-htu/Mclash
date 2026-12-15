@@ -28,8 +28,8 @@ rule-providers: {remote: {type: http}}
     final merged =
         loadYaml(mergeSubscriptionSources([source, source]))['proxies'];
     expect(merged[0]['dialer-proxy'], isNull);
-    expect(merged[1]['dialer-proxy'], '1-Entry');
-    expect(merged[3]['dialer-proxy'], '2-Entry');
+    expect(merged[1]['dialer-proxy'], '¹^Entry');
+    expect(merged[3]['dialer-proxy'], '²^Entry');
     final template =
         File('../../assets/default-config.yaml').readAsStringSync();
     final result = loadYaml(buildSubscriptionConfig(
@@ -49,10 +49,60 @@ rule-providers: {remote: {type: http}}
     ]);
     final nodes = loadYaml(merged)['proxies'];
     expect(nodes.map((node) => node['name']).toList(),
-        ['1-Same', '1-Same (订阅 2)', '2-Same', '2-Child']);
-    expect(nodes.last['dialer-proxy'], '2-Same');
+        ['¹^Same', '¹^Same (订阅 2)', '²^Same', '²^Child']);
+    expect(nodes.last['dialer-proxy'], '²^Same');
     expect(nodes[2]['ws-opts']['headers']['Host'], 'example.org');
   });
+  test('airport prefix migration and reorder keep existing references', () {
+    const linkA = 'https://example.org/a';
+    const linkB = 'https://example.org/b';
+    const previous = r'''
+# Mclash 代理组正则: {"First":"^¹\\^"}
+# Mclash 手动节点: ["1-Manual"]
+# Mclash 节点链路: {"1-Same":"2-Same"}
+proxies:
+  - {name: 1-Manual, type: http, dialer-proxy: 1-Same}
+  - {name: 1-Same, type: http, server: a.example}
+  - {name: 2-Same, type: http, server: b.example}
+proxy-groups: [{name: Select, type: select, proxies: [1-Same, 2-Same, 1-Manual]}, {name: First, type: select, proxies: []}]
+rules: ['DOMAIN,test.example,1-Same']
+sub-rules: {custom: ['MATCH,2-Same']}
+''';
+    const a = 'proxies: [{name: Same, type: http, server: a.example}]';
+    const b = 'proxies: [{name: Same, type: http, server: b.example}]';
+    final template =
+        File('../../assets/default-config.yaml').readAsStringSync();
+    final reordered = buildSubscriptionConfig(
+        template, mergeSubscriptionSources([b, a]),
+        previousConfig: previous,
+        previousLinks: [linkA, linkB],
+        links: [linkB, linkA]);
+    final restored = buildSubscriptionConfig(
+        template, mergeSubscriptionSources([a, b]),
+        previousConfig: reordered,
+        previousLinks: [linkB, linkA],
+        links: [linkA, linkB]);
+    for (final (yaml, left, right) in [
+      (reordered, '²^Same', '¹^Same'),
+      (restored, '¹^Same', '²^Same')
+    ]) {
+      final config = loadYaml(yaml);
+      final nodes = {for (final node in config['proxies']) node['name']: node};
+      final groups = {
+        for (final group in config['proxy-groups']) group['name']: group
+      };
+      expect(groups['First']['proxies'], ['¹^Same']);
+      expect(groups['Select']['proxies'], [left, right, '1-Manual']);
+      expect(config['rules'], ['DOMAIN,test.example,$left']);
+      expect(config['sub-rules']['custom'], ['MATCH,$right']);
+      expect(nodes['1-Manual']['dialer-proxy'], left);
+      expect(nodes[left]['dialer-proxy'], right);
+      expect(nodes[left]['server'], 'a.example');
+    }
+    final ten = loadYaml(mergeSubscriptionSources(List.filled(10, a)));
+    expect(ten['proxies'].last['name'], '¹⁰^Same');
+  });
+
   test('merge rejects empty or malformed sources', () {
     for (final invalid in [
       'proxies: []',
@@ -146,8 +196,7 @@ rules: ['MATCH,Enabled']
         throwsA(isA<FormatException>()
             .having((error) => error.message, 'message', contains('仍被规则引用'))));
   });
-  test('refresh preserves all manual fields despite Host and chain overrides',
-      () {
+  test('refresh applies unified Host and retains other manual fields', () {
     const previous =
         '# Mclash 手动节点: ["Manual"]\n# Mclash HTTP/WS Host: "preset.example"\n# Mclash 节点链路: {"Manual":"KR New"}\nproxies: [{name: Manual, type: vmess, server: manual.example, port: 443, uuid: test, network: ws, dialer-proxy: KR, ws-opts: {headers: {Host: custom.example}}, udp: true}, {name: KR, type: http, server: old.example, port: 80}]\nproxy-groups: [{name: 🚀 国内, type: select, proxies: [DIRECT]}, {name: 🌍 国外, type: select, proxies: [KR]}]';
     const incoming =
@@ -156,7 +205,10 @@ rules: ['MATCH,Enabled']
         buildSubscriptionConfig(template, incoming, previousConfig: previous));
     final manual =
         config['proxies'].firstWhere((node) => node['name'] == 'Manual');
-    expect(manual, loadYaml(previous)['proxies'][0]);
+    expect(
+        manual,
+        loadYaml(previous.replaceFirst('custom.example', 'preset.example'))[
+            'proxies'][0]);
     expect(
         config['proxies'].firstWhere((node) => node['name'] == 'KR')['server'],
         'updated.example');

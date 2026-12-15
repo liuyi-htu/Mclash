@@ -6,6 +6,8 @@ import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 
 internal object SubscriptionConfig {
+    private const val ipPrefix = "# Mclash 代理组 IP 筛选: "
+
     // Runtime comments describe effective settings; editor-only chain roles stay in the profile.
     fun runtimeMetadata(source: String): String {
         val generic = "# Mclash 代理组正则: "
@@ -72,7 +74,8 @@ internal object SubscriptionConfig {
             line.startsWith(frontPrefix) -> "proxies" to 2
             line.startsWith(backPrefix) -> "proxies" to 3
             line.startsWith("# Mclash 链路代理组: ") -> "proxy-groups" to 0
-            line.startsWith(generic) -> "proxy-groups" to 1
+            line.startsWith(ipPrefix) -> "proxy-groups" to 1
+            line.startsWith(generic) -> "proxy-groups" to 2
             else -> null
         }
         val metadata = normalized.lineSequence().filter { it.startsWith("# Mclash ") }.toList()
@@ -93,6 +96,55 @@ internal object SubscriptionConfig {
             }
         }
         return urls
+    }
+
+    private const val superscriptDigits = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+
+    private fun airportNodeName(name: String, index: Int, count: Int): String =
+        if (count == 1) name else (index + 1).toString()
+            .map { superscriptDigits[it.digitToInt()] }.joinToString("") + "^" + name
+
+    private fun previousAirportNode(name: String, count: Int): Pair<Int, String>? {
+        if (count == 1) return 0 to name
+        val caret = name.indexOf('^')
+        if (caret > 0) {
+            val digits = name.substring(0, caret).map { superscriptDigits.indexOf(it) }
+            if (digits.all { it >= 0 }) {
+                val number = digits.joinToString("").toIntOrNull()
+                if (number != null && number in 1..count) return number - 1 to name.substring(caret + 1)
+            }
+        }
+        val dash = name.indexOf('-')
+        val oldNumber = if (dash > 0) name.substring(0, dash).toIntOrNull() else null
+        return if (oldNumber != null && oldNumber in 1..count) oldNumber - 1 to name.substring(dash + 1) else null
+    }
+
+    private fun subscriptionRenames(
+        previous: List<*>, downloaded: List<*>, manual: Set<String>,
+        previousLinks: List<String>, links: List<String>,
+    ): Map<String, String> {
+        if (previousLinks.isEmpty() || links.isEmpty()) return emptyMap()
+        val downloadedNames = downloaded.filterIsInstance<Map<*, *>>().map { it["name"] }.toSet()
+        val newIndexes = links.withIndex().associate { it.value to it.index }
+        return previous.filterIsInstance<Map<*, *>>().mapNotNull { node ->
+            val name = node["name"] as? String ?: return@mapNotNull null
+            if (name in manual) return@mapNotNull null
+            val (oldIndex, rawName) = previousAirportNode(name, previousLinks.size) ?: return@mapNotNull null
+            val newIndex = newIndexes[previousLinks[oldIndex]] ?: return@mapNotNull null
+            val renamed = airportNodeName(rawName, newIndex, links.size)
+            if (renamed != name && renamed in downloadedNames && renamed !in manual) name to renamed else null
+        }.toMap()
+    }
+
+    private fun renameRuleTarget(rule: String, renames: Map<String, String>): String {
+        val parts = rule.split(',').toMutableList()
+        if (parts.size < 2 || parts.first().trim() == "SUB-RULE") return rule
+        var target = parts.lastIndex
+        while (target > 0 && parts[target].trim() in listOf("no-resolve", "src")) target--
+        val replacement = if (target > 0) renames[parts[target].trim()] else null
+        if (replacement == null) return rule
+        parts[target] = replacement
+        return parts.joinToString(",")
     }
 
     // Extract only nodes before local overrides; prefix names only for multiple sources.
@@ -127,7 +179,7 @@ internal object SubscriptionConfig {
             batch
         }
         val merged = batches.flatMapIndexed { index, batch ->
-            val renamed = batch.associate { (it["name"] as String) to (if (sources.size == 1) it["name"] as String else "${index + 1}-${it["name"]}") }
+            val renamed = batch.associate { (it["name"] as String) to airportNodeName(it["name"] as String, index, sources.size) }
             for (node in batch) {
                 node["name"] = renamed[node["name"]]
                 val upstream = node["dialer-proxy"] as? String
@@ -140,7 +192,10 @@ internal object SubscriptionConfig {
         }).dump(mapOf("proxies" to merged))
     }
 
-    fun build(template: String, subscription: String, previousConfig: String? = null): String {
+    fun build(
+        template: String, subscription: String, previousConfig: String? = null,
+        previousLinks: List<String> = emptyList(), links: List<String> = emptyList(),
+    ): String {
         val loader = Yaml(SafeConstructor(LoaderOptions().apply {
             codePointLimit = 8 * 1024 * 1024
             isAllowDuplicateKeys = false
@@ -153,8 +208,19 @@ internal object SubscriptionConfig {
         val manualComment = previousConfig?.lineSequence()?.firstOrNull { it.startsWith(manualPrefix) }
         val manualNames = manualComment?.let { loader.load<List<String>>(it.removePrefix(manualPrefix)) }.orEmpty()
         val previous = previousConfig?.let { loader.load<Any>(it) } as? Map<*, *>
-        val manual = (previous?.get("proxies") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+        val previousNodes = (previous?.get("proxies") as? List<*>).orEmpty()
+        val renames = subscriptionRenames(previousNodes, downloaded, manualNames.toSet(), previousLinks, links)
+        fun rename(value: Any?): Any? = if (value is String) renames[value] ?: value else value
+        fun renameMembers(roles: Map<String, List<String>>) =
+            roles.mapValues { (_, members) -> members.map { renames[it] ?: it } }
+        val manual = previousNodes.filterIsInstance<Map<*, *>>()
             .filter { it["name"] in manualNames }
+            .map { node ->
+                val upstream = rename(node["dialer-proxy"])
+                if (upstream != node["dialer-proxy"]) node.toMutableMap().apply {
+                    this["dialer-proxy"] = upstream
+                } else node
+            }
         val retainedNames = manual.map { it["name"] }.toSet()
         val nodes = manual + downloaded.filter { (it as? Map<*, *>)?.get("name") !in retainedNames }
         val names = nodes.map { node ->
@@ -164,9 +230,13 @@ internal object SubscriptionConfig {
             name
         }
         require(names.distinct().size == names.size) { "订阅节点名称重复" }
-        val missing = (previous?.get("proxies") as? List<*>).orEmpty().filterIsInstance<Map<*, *>>().map { it["name"] }.toSet() - names.toSet()
-        val subRules = previous?.get("sub-rules") as? Map<*, *>
-        val savedRules = (previous?.get("rules") as? List<*>).orEmpty() + subRules?.values.orEmpty().flatMap { (it as? List<*>).orEmpty() }
+        val missing = previousNodes.filterIsInstance<Map<*, *>>().map { rename(it["name"]) }.toSet() - names.toSet()
+        fun renameRules(rules: List<*>) = rules.map { if (it is String) renameRuleTarget(it, renames) else it }
+        val subRules = (previous?.get("sub-rules") as? Map<*, *>)?.mapValues { (_, rules) ->
+            if (rules is List<*>) renameRules(rules) else rules
+        }
+        val rules = (previous?.get("rules") as? List<*>)?.let(::renameRules)
+        val savedRules = rules.orEmpty() + subRules?.values.orEmpty().flatMap { (it as? List<*>).orEmpty() }
         for (rule in savedRules.filterIsInstance<String>()) {
             val parts = rule.split(',').map { it.trim() }
             if (parts.first() == "SUB-RULE") continue
@@ -175,22 +245,35 @@ internal object SubscriptionConfig {
         }
         val config = loader.load<Map<String, Any?>>(template).toMutableMap()
         previous?.forEach { (key, value) -> config[key as String] = value }
+        if (rules != null) config["rules"] = rules
+        if (subRules != null) config["sub-rules"] = subRules
         val globalPrefix = "# Mclash 全局链路: "
         val globalComment = previousConfig?.lineSequence()?.firstOrNull { it.startsWith(globalPrefix) }
-        val globalRoles = globalComment?.let { loader.load<Map<String, List<String>>>(it.removePrefix(globalPrefix)) }.orEmpty()
+        val globalRoles = globalComment?.let { renameMembers(loader.load<Map<String, List<String>>>(it.removePrefix(globalPrefix))) }.orEmpty()
         val setsPrefix = "# Mclash 链路设置: "
         val setsComment = previousConfig?.lineSequence()?.firstOrNull { it.startsWith(setsPrefix) }
         val roleSets = setsComment?.let { loader.load<Map<String, Map<String, List<String>>>>(it.removePrefix(setsPrefix)) }
-            ?.mapValues { (_, roles) -> roles.mapValues { (_, members) -> members.filter { it in names } } }
+            ?.mapValues { (_, roles) -> renameMembers(roles).mapValues { (_, members) -> members.filter { it in names } } }
         val numberedChains = linkedMapOf<String, Map<String, String>>()
         val chainGroupPrefix = "# Mclash 链路代理组: "
         val chainGroupComment = previousConfig?.lineSequence()?.firstOrNull { it.startsWith(chainGroupPrefix) }
-        val oldChainGroups = chainGroupComment?.let { loader.load<Map<String, List<String>>>(it.removePrefix(chainGroupPrefix)) }.orEmpty()
+        val oldChainGroups = chainGroupComment?.let { renameMembers(loader.load<Map<String, List<String>>>(it.removePrefix(chainGroupPrefix))) }.orEmpty()
         val chainGroups = oldChainGroups.toMutableMap()
         val chainPrefix = "# Mclash 节点链路: "
         val chainComment = previousConfig?.lineSequence()?.firstOrNull { it.startsWith(chainPrefix) }
-        val chainOverrides = chainComment?.let { loader.load<Map<String, String>>(it.removePrefix(chainPrefix)) }.orEmpty().toMutableMap()
-        val baseGroups = (config["proxy-groups"] as List<*>).filter { (it as Map<*, *>)["name"] !in oldChainGroups }
+        val chainOverrides = chainComment?.let { loader.load<Map<String, String>>(it.removePrefix(chainPrefix)).entries.associate { (node, upstream) ->
+            (renames[node] ?: node) to (renames[upstream] ?: upstream)
+        } }.orEmpty().toMutableMap()
+        val baseGroups = (config["proxy-groups"] as List<*>).map { it as Map<*, *> }
+            .filter { it["name"] !in oldChainGroups }
+            .map { group ->
+                group.toMutableMap().apply {
+                    val members = group["proxies"]
+                    if (members is List<*>) this["proxies"] = members.map(::rename)
+                    val upstream = rename(group["dialer-proxy"])
+                    if (upstream != group["dialer-proxy"]) this["dialer-proxy"] = upstream
+                }
+            }
         if (globalRoles.isNotEmpty() || roleSets != null) {
             chainGroups.clear()
             chainOverrides.clear()
@@ -256,7 +339,7 @@ internal object SubscriptionConfig {
                 @Suppress("UNCHECKED_CAST")
                 val node = item as Map<String, Any?>
                 val network = node["network"]
-                if (node["name"] in retainedNames || node["type"] != "vmess" || (network != "http" && network != "ws")) node
+                if (node["type"] != "vmess" || (network != "http" && network != "ws")) node
                 else {
                     val key = if (network == "http") "http-opts" else "ws-opts"
                     @Suppress("UNCHECKED_CAST")
@@ -274,6 +357,9 @@ internal object SubscriptionConfig {
         val prefixes = listOf("# Mclash 国内正则: ", "# Mclash 国外正则: ")
         val filterPrefix = "# Mclash 代理组正则: "
         val filterSource = previousConfig ?: template
+        val ipComment = filterSource.lineSequence().firstOrNull { it.startsWith(ipPrefix) }
+        val ipFilters = ipComment?.let { loader.load<Map<String, String>>(it.removePrefix(ipPrefix)) }
+            .orEmpty().filterValues(GroupIpFilter::isActive)
         val directPrefix = "# Mclash 代理组 DIRECT: "
         val directComment = filterSource.lineSequence().firstOrNull { it.startsWith(directPrefix) }
         val directOptions = directComment?.let { loader.load<Map<String, Boolean>>(it.removePrefix(directPrefix)) }.orEmpty()
@@ -311,9 +397,16 @@ internal object SubscriptionConfig {
                     "DIRECT".takeIf { directOptions[name] ?: members.contains("DIRECT") },
                     "REJECT".takeIf { rejectOptions[name] ?: members.contains("REJECT") },
                 )
-                val selected = builtins + names.filter { pattern.containsMatchIn(it) }
+                val ipFilter = ipFilters[name]
+                val selected = builtins + chainedNodes.mapNotNull { node ->
+                    val nodeName = node["name"] as String
+                    nodeName.takeIf {
+                        pattern.containsMatchIn(it) &&
+                            GroupIpFilter.matches(node["server"], ipFilter, node["port"])
+                    }
+                }
                 for (key in listOf("filter", "use", "include-all-proxies", "include-all", "include-all-providers", "empty-fallback")) group.remove(key)
-                require(selected.isNotEmpty() || (directOptions[name] != false && rejectOptions[name] != false)) { "$name 未匹配到节点，请调整正则表达式或添加内置策略" }
+                require(selected.isNotEmpty() || (ipFilter.isNullOrEmpty() && directOptions[name] != false && rejectOptions[name] != false)) { "$name 未匹配到节点，请调整 IP 筛选或正则表达式，或添加内置策略" }
                 group["proxies"] = selected.ifEmpty { listOf("DIRECT") }
             } else {
                 val selected = (group["proxies"] as? List<*>).orEmpty().filter { it in validMembers }
@@ -345,6 +438,8 @@ internal object SubscriptionConfig {
             (if (roleSets[id]?.containsKey("back") == true) "# Mclash 后置链路 $id: {" else "# Mclash 链式节点 $id: {") + chains.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}\n"
         }
         val header = setMetadata + (globalComment?.let { "$it\n" } ?: "") + filterPrefix + "{" + filters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}" +
+            (if (ipFilters.isEmpty()) "" else "\n$ipPrefix{" +
+                ipFilters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}") +
             (directComment?.let { "\n$it" } ?: "") +
             (rejectComment?.let { "\n$it" } ?: "") +
             (if (host.isNullOrEmpty()) "" else "\n$hostPrefix${quote(host)}") +
