@@ -1,6 +1,8 @@
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
+import 'config_rule.dart';
+
 Map<String, Map<String, dynamic>> configRuleProviders(String content) {
   final config = loadYaml(content);
   final providers = config is Map ? config['rule-providers'] : null;
@@ -32,7 +34,8 @@ RegExp _reference(String name) =>
 
 Iterable<String> _rules(dynamic config) sync* {
   for (final rule in config['rules'] as List? ?? []) {
-    if (rule is String) yield rule;
+    final text = rule is String ? rule : disabledRuleText(rule);
+    if (text != null) yield text;
   }
   for (final rules in (config['sub-rules'] as Map? ?? {}).values) {
     for (final rule in rules as List? ?? []) {
@@ -105,8 +108,13 @@ String updateConfigRuleProvider(
     String rename(String rule) => rule.replaceAllMapped(
         _reference(oldName), (match) => '${match[1]}RULE-SET,$name');
     if (config['rules'] is List) {
-      editor.update(['rules'],
-          [for (final rule in config['rules']) rename(rule as String)]);
+      editor.update(
+          ['rules'],
+          (config['rules'] as List).map((entry) {
+            final rule = ConfigRule.fromYaml(entry);
+            return ConfigRule(rename(rule.text), enabled: rule.enabled)
+                .toYaml();
+          }).toList());
     }
     final subRules = config['sub-rules'];
     if (subRules is Map) {

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
+import 'config_rule.dart';
 import 'manual_node_fields.dart';
 import 'node_link.dart';
 import 'proxy_chain.dart';
@@ -175,10 +176,14 @@ String saveManualNode(String content, Map<String, dynamic> node,
   void renameRules(List<Object> path, Object? rules) {
     if (rules is! List) return;
     for (var i = 0; i < rules.length; i++) {
-      final rule = rules[i];
-      if (rule is! String) continue;
-      final updated = renameRule(rule);
-      if (rule != updated) editor.update([...path, i], updated);
+      final entry = rules[i];
+      final text = entry is String ? entry : disabledRuleText(entry);
+      if (text == null) continue;
+      final updated = renameRule(text);
+      if (text != updated) {
+        editor.update([...path, i],
+            ConfigRule(updated, enabled: entry is String).toYaml());
+      }
     }
   }
 

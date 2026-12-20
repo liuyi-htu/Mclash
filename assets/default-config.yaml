@@ -109,6 +109,7 @@ dns:
 
 proxies: []
 
+mclash-default-groups-version: 2
 proxy-groups:
 - name: 🚀 国内
   type: select
@@ -120,14 +121,44 @@ proxy-groups:
   type: select
   url: https://www.gstatic.com/generate_204
 
+- name: 🧠 AI 服务
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: ✈️ Telegram
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 🎬 YouTube
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+
 rules:
 #  - DST-PORT,22,DIRECT
-  - AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT
-  - GEOSITE,openai,🌍 国外
+  - mclash-disabled: GEOSITE,category-ads-all,REJECT
+  - mclash-disabled: AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT
+  - GEOSITE,category-ai-!cn,🌍 国外
   - GEOSITE,youtube,🌍 国外
   - GEOSITE,telegram,🌍 国外
   - GEOIP,telegram,🌍 国外,no-resolve
   - GEOSITE,google,🌍 国外
+  - mclash-disabled: GEOSITE,github,🌍 国外
+  - mclash-disabled: GEOSITE,microsoft@cn,🚀 国内
+  - mclash-disabled: GEOSITE,apple@cn,🚀 国内
+  - mclash-disabled: GEOSITE,steam@cn,🚀 国内
+  - mclash-disabled: GEOSITE,steam,🌍 国外
+  - mclash-disabled: GEOSITE,tiktok,🌍 国外
+  - mclash-disabled: GEOSITE,netflix,🌍 国外
+  - mclash-disabled: GEOSITE,spotify,🌍 国外
+  - mclash-disabled: GEOSITE,twitter,🌍 国外
+  - mclash-disabled: GEOSITE,facebook,🌍 国外
+  - mclash-disabled: GEOSITE,instagram,🌍 国外
+  - mclash-disabled: GEOSITE,discord,🌍 国外
   - GEOSITE,CN,🚀 国内
+  - GEOSITE,geolocation-!cn,🌍 国外
   - GEOIP,CN,🚀 国内,no-resolve
   - MATCH,🌍 国外

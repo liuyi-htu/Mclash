@@ -51,6 +51,7 @@ class ConfigProfile {
     this.subscriptionNames = const {},
     this.subscriptionResolveDomains = const {},
     this.subscriptionInfos = const {},
+    this.subscriptionWebsites = const {},
   });
 
   factory ConfigProfile.fromMap(Map<Object?, Object?> map) {
@@ -66,6 +67,8 @@ class ConfigProfile {
           map['subscriptionNames'] as Map? ?? const {}),
       subscriptionInfos: Map<String, String>.from(
           map['subscriptionInfos'] as Map? ?? const {}),
+      subscriptionWebsites: Map<String, String>.from(
+          map['subscriptionWebsites'] as Map? ?? const {}),
       active: map['active'] as bool? ?? false,
       exists: map['exists'] as bool? ?? false,
       updatedAt: map['updatedAt'] as int? ?? 0,
@@ -80,6 +83,7 @@ class ConfigProfile {
   final Map<String, String> subscriptionNames;
   final Map<String, bool> subscriptionResolveDomains;
   final Map<String, String> subscriptionInfos;
+  final Map<String, String> subscriptionWebsites;
   final bool active;
   final bool exists;
   final int updatedAt;
@@ -89,6 +93,19 @@ class ConfigProfile {
   String? subscriptionInfoFor(String link) =>
       subscriptionInfos[link] ??
       (!(url ?? '').contains('\n') ? subscriptionUserInfo : null);
+
+  Uri? subscriptionWebsiteFor(String link) {
+    final address = subscriptionWebsites[link]?.trim();
+    final uri = address == null ? null : Uri.tryParse(address);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty ||
+        uri == Uri.tryParse(link)) {
+      return null;
+    }
+    return uri;
+  }
 
   String subscriptionNameFor(String link, int index) {
     final stored = subscriptionNames[link]?.trim();
@@ -131,7 +148,7 @@ class RootProxySettings {
       {required this.bypassLan,
       this.ipv6 = false,
       this.proxyMode = 'tun',
-      this.tunStack = 'mixed'});
+      this.tunStack = defaultTunStack});
 
   factory RootProxySettings.fromMap(Map<Object?, Object?> map) {
     return RootProxySettings(
@@ -140,10 +157,11 @@ class RootProxySettings {
       proxyMode: map['proxyMode'] == 'tproxy' ? 'tproxy' : 'tun',
       tunStack: tunStacks.contains(map['tunStack'])
           ? map['tunStack'] as String
-          : 'mixed',
+          : defaultTunStack,
     );
   }
 
+  static const defaultTunStack = 'mips';
   static const tunStacks = ['mixed', 'system', 'gvisor', 'mips'];
   final String tunStack;
   final String proxyMode;

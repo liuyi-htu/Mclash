@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'top_notice.dart';
 import '../core/models.dart';
 import 'subscription_links.dart';
 import 'subscription_usage.dart';
@@ -62,10 +64,33 @@ class _SubscriptionManagementPageState
     }
   }
 
+  Future<void> _openWebsite(Uri website) async {
+    final opened =
+        await launchUrl(website, mode: LaunchMode.externalApplication)
+            .onError((_, __) => false);
+    if (!opened && mounted) showErrorNotice(context, '无法打开机场官网');
+  }
+
   @override
   void didUpdateWidget(covariant SubscriptionManagementPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.profile != widget.profile) _profile = widget.profile;
+  }
+
+  Widget _websiteButton(String link) {
+    final website = _profile.subscriptionWebsiteFor(link);
+    final target = website ?? Uri.parse(Uri.parse(link).origin);
+    return SizedBox(
+      width: 36,
+      height: 44,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        tooltip: website == null ? '打开订阅域名' : '打开机场官网',
+        color: Theme.of(context).colorScheme.onSurfaceVariant,
+        icon: const Icon(Icons.link_rounded, size: 20),
+        onPressed: _working ? null : () => _openWebsite(target),
+      ),
+    );
   }
 
   @override
@@ -148,6 +173,7 @@ class _SubscriptionManagementPageState
                                       updatingLink: links[i])
                                   : null,
                             )),
+                        _websiteButton(links[i]),
                         SizedBox(
                             width: 36,
                             height: 44,

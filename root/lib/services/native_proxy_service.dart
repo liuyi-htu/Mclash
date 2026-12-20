@@ -167,6 +167,9 @@ class NativeProxyService {
   Future<String> getRuntimeConfigContent() async =>
       await _channel.invokeMethod<String>('getRuntimeConfigContent') ?? '';
 
+  Future<String> getDefaultConfigContent() async =>
+      await _channel.invokeMethod<String>('getDefaultConfigContent') ?? '';
+
   Future<String> getConfigContent(String id) async {
     return await _channel.invokeMethod<String>(
           'getConfigContent',
@@ -175,13 +178,23 @@ class NativeProxyService {
         '';
   }
 
+  Future<List<ConfigProfile>> createConfigContent(String content) =>
+      _saveConfigContent(content);
+
   Future<List<ConfigProfile>> saveConfigContent({
     required String id,
     required String content,
-  }) async {
+  }) =>
+      _saveConfigContent(content, id: id);
+
+  Future<List<ConfigProfile>> _saveConfigContent(String content,
+      {String? id}) async {
     final result = await _channel.invokeListMethod<Object?>(
           'saveConfigContent',
-          <String, Object>{'id': id, 'content': normalizeYamlPaths(content)},
+          <String, Object>{
+            if (id != null) 'id': id,
+            'content': normalizeYamlPaths(content),
+          },
         ) ??
         const [];
     return result
@@ -395,6 +408,18 @@ class NativeProxyService {
 
   Future<bool> getDebugLoggingEnabled() async {
     return await _channel.invokeMethod<bool>('getDebugLoggingEnabled') ?? false;
+  }
+
+  Future<bool> getBootAutoStartEnabled() async {
+    return await _channel.invokeMethod<bool>('getBootAutoStartEnabled') ??
+        false;
+  }
+
+  Future<void> setBootAutoStartEnabled(bool enabled) {
+    return _channel.invokeMethod<void>(
+      'setBootAutoStartEnabled',
+      <String, Object>{'enabled': enabled},
+    );
   }
 
   Future<String> getDelayResults() async {

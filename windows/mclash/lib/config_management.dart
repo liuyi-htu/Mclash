@@ -3,6 +3,7 @@ import 'package:yaml_edit/yaml_edit.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
 import 'proxy_chain.dart';
+import 'config_rule.dart';
 
 const builtinPolicies = [
   'DIRECT',
@@ -14,6 +15,147 @@ const builtinPolicies = [
 
 bool isProtectedConfigGroup(String? name) =>
     name == domesticGroup || name == foreignGroup;
+
+const configGroupDefaultsVersionKey = 'mclash-default-groups-version';
+const _configGroupDefaultsVersion = 2;
+const _groupDisabledKey = 'mclash-disabled';
+
+bool isDisabledDefaultGroup(Map group) =>
+    hasOptionalDefaultGroupName(group['name']) &&
+    group[_groupDisabledKey] == true;
+
+bool isConfigGroupEnabled(Map group) =>
+    isProtectedConfigGroup(group['name'] as String?) ||
+    group[_groupDisabledKey] != true;
+
+/// The version is part of the saved profile so deleted defaults stay deleted.
+String addMissingDefaultConfigGroups(String content) {
+  var groups = configGroups(content);
+  final legacyIndex = groups.indexWhere((group) =>
+      group['name'] == 'AI 服务' &&
+      !isConfigGroupEnabled(group) &&
+      usesOptionalDefaultMembers(group));
+  if (legacyIndex >= 0 &&
+      !configPolicies(content).contains(aiServiceGroup) &&
+      !readProxyChainGroups(content).containsKey('AI 服务') &&
+      !_configReferencesGroup(content, 'AI 服务', includeDisabledRules: true)) {
+    final filters = readSubscriptionFilters(content);
+    filters[aiServiceGroup] = filters.remove('AI 服务') ?? '';
+    final editor = YamlEditor(content)
+      ..update(['proxy-groups', legacyIndex, 'name'], aiServiceGroup);
+    content = writeSubscriptionFilters(editor.toString(), filters);
+    groups = configGroups(content);
+  }
+  final config = loadYaml(content) as YamlMap;
+  final version = config[configGroupDefaultsVersionKey];
+  if (version == 1) {
+    content = _migrateDefaultMediaGroups(content);
+    groups = configGroups(content);
+  }
+  final names = groups.map((group) => group['name']).toSet();
+  final legacyFilters = {
+    for (final group in groups.where(usesOptionalDefaultMembers))
+      group['name'] as String,
+  };
+  if (legacyFilters.isNotEmpty) {
+    content = applySubscriptionFilters(
+        content, readSubscriptionFilters(content),
+        onlyGroups: legacyFilters);
+    groups = configGroups(content);
+  }
+  if (config.containsKey(configGroupDefaultsVersionKey) ||
+      !names.containsAll([domesticGroup, foreignGroup])) {
+    return content;
+  }
+  final policies = configPolicies(content).toSet();
+  for (final name in optionalDefaultGroupNames) {
+    if (!policies.contains(name) &&
+        (name != aiServiceGroup || !policies.contains('AI 服务')) &&
+        !legacyMediaGroupNames.entries
+            .any((entry) => entry.value == name && names.contains(entry.key))) {
+      groups.add({
+        'name': name,
+        'type': 'select',
+        'proxies': savedProxyNodeNames(content),
+        _groupDisabledKey: true,
+      });
+    }
+  }
+  final updated = (YamlEditor(content)
+        ..update(['proxy-groups'], groups)
+        ..update([configGroupDefaultsVersionKey], _configGroupDefaultsVersion))
+      .toString();
+  final filters = readSubscriptionFilters(content);
+  for (final group in groups.skip(names.length)) {
+    filters[group['name'] as String] = '';
+  }
+  return writeSubscriptionFilters(updated, filters);
+}
+
+List<Object?>? runtimeConfigGroups(Object? groups) {
+  if (groups is! List ||
+      !groups.any(
+          (group) => group is Map && group.containsKey(_groupDisabledKey))) {
+    return null;
+  }
+  return [
+    for (final group in groups)
+      if (group is! Map)
+        group
+      else if (isConfigGroupEnabled(group))
+        _plain(group)..remove(_groupDisabledKey),
+  ];
+}
+
+// A versioned migration keeps deliberately edited names and deleted groups intact.
+String _migrateDefaultMediaGroups(String content) {
+  final groups = configGroups(content);
+  final policies = configPolicies(content).toSet();
+  final filters = readSubscriptionFilters(content);
+  final managed = readProxyChainGroups(content);
+  final renames = <String, String>{};
+  final editor = YamlEditor(content);
+  for (final (index, group) in groups.indexed) {
+    final oldName = group['name'] as String;
+    final name = legacyMediaGroupNames[oldName];
+    if (name == null ||
+        policies.contains(name) ||
+        managed.containsKey(oldName) ||
+        !(usesOptionalDefaultMembers(group) ||
+            (filters.containsKey(oldName) &&
+                group['type'] == 'select' &&
+                group.keys.every({'name', 'type', 'proxies', _groupDisabledKey}
+                    .contains))) ||
+        _configReferencesGroup(content, oldName, includeDisabledRules: true)) {
+      continue;
+    }
+    editor.update(['proxy-groups', index, 'name'], name);
+    renames[oldName] = name;
+  }
+  editor.update([configGroupDefaultsVersionKey], _configGroupDefaultsVersion);
+  var result = editor.toString();
+  if (renames.isEmpty) return result;
+
+  Map<String, T> moveOptions<T>(Map<String, T> values) => {
+        for (final entry in values.entries)
+          (renames[entry.key] ?? entry.key): entry.value,
+      };
+
+  result = writeSubscriptionFilters(result, moveOptions(filters));
+  final ipFilters = readGroupIpFilters(content);
+  if (ipFilters.isNotEmpty) {
+    result = writeGroupIpFilters(result, moveOptions(ipFilters));
+  }
+  final direct = readGroupDirectOptions(content);
+  if (direct.isNotEmpty) {
+    result = writeGroupDirectOptions(result, moveOptions(direct));
+  }
+  final reject = readGroupRejectOptions(content);
+  if (reject.isNotEmpty) {
+    result = writeGroupRejectOptions(result, moveOptions(reject));
+  }
+  return result;
+}
 
 const _configActionSections = {
   'addNode': 'proxies',
@@ -43,18 +185,39 @@ List<String> configActionOrder(String content) {
   ];
 }
 
-List<String> configPolicies(String content) {
+List<String> configPolicies(String content, {bool enabledGroupsOnly = false}) {
   final config = loadYaml(content) as YamlMap;
   return [
     ...builtinPolicies,
     for (final group in config['proxy-groups'] as List? ?? [])
-      group['name'] as String,
+      if (!enabledGroupsOnly || isConfigGroupEnabled(group))
+        group['name'] as String,
     for (final node in config['proxies'] as List? ?? []) node['name'] as String
   ];
 }
 
+List<ConfigRule> configRuleEntries(String content) => [
+      for (final rule in (loadYaml(content) as YamlMap)['rules'] as List? ?? [])
+        ConfigRule.fromYaml(rule)
+    ];
+
+/// The first MATCH is the active fallback in older profiles with duplicates.
+/// Present it last and normalize the stored order only when rules are saved.
+List<ConfigRule> managedConfigRules(String content) {
+  final rules = configRuleEntries(content);
+  final matchIndex = rules.indexWhere((rule) => rule.isMatch);
+  if (matchIndex < 0) return rules;
+  final fallback = rules[matchIndex];
+  return [...rules.where((rule) => !rule.isMatch), fallback];
+}
+
 List<String> configRules(String content) =>
-    List<String>.from((loadYaml(content) as YamlMap)['rules'] as List? ?? []);
+    [for (final rule in configRuleEntries(content)) rule.text];
+
+List<String> effectiveConfigRules(String content) => [
+      for (final rule in configRuleEntries(content))
+        if (rule.enabled) rule.text
+    ];
 
 dynamic _plain(dynamic value) {
   if (value is Map) {
@@ -109,21 +272,56 @@ String replaceRulePolicy(String rule, String oldName, String newName) {
   return parts.join(',');
 }
 
-String updateConfigRules(String content, List<String> rules) {
+String updateConfigRules(String content, List<ConfigRule> rules) {
+  final fallbacks = rules.where((rule) => rule.isMatch).toList();
+  if (fallbacks.length > 1) {
+    throw const FormatException('只能添加一条 MATCH 兜底规则');
+  }
+  if (fallbacks.isEmpty &&
+      configRuleEntries(content).any((rule) => rule.isMatch)) {
+    throw const FormatException('MATCH 兜底规则不可删除');
+  }
+  final policies = configPolicies(content, enabledGroupsOnly: true).toSet();
   for (final rule in rules) {
-    final parts = rule.split(',');
+    final parts = rule.text.split(',');
     if (parts.length < 2 || parts.any((part) => part.trim().isEmpty)) {
       throw const FormatException('规则格式无效');
     }
+    final policyIndex = rule.isMatch ? 1 : rulePolicyIndex(parts);
     // SUB-RULE targets a sub-rule section rather than a proxy policy.
-    if (parts.first != 'SUB-RULE' &&
-        !configPolicies(content)
-            .contains(parts[rulePolicyIndex(parts)].trim())) {
+    if (rule.enabled &&
+        parts.first.trim() != 'SUB-RULE' &&
+        !policies.contains(parts[policyIndex].trim())) {
       throw const FormatException('规则目标不存在，请选择有效的节点或代理组');
     }
   }
-  final editor = YamlEditor(content)..update(['rules'], rules);
+  final editor = YamlEditor(content)
+    ..update([
+      'rules'
+    ], [
+      for (final rule in rules)
+        if (!rule.isMatch) rule.toYaml(),
+      for (final rule in fallbacks) rule.toYaml(),
+    ]);
   return editor.toString();
+}
+
+String restoreDefaultConfigRules(String content, String template) {
+  final defaults = configRuleEntries(template);
+  if (!defaults.any((rule) => rule.isMatch)) {
+    throw const FormatException('默认规则缺少 MATCH 兜底规则');
+  }
+  final policies = configPolicies(content).toSet();
+  final missing = {
+    for (final rule in defaults)
+      if (rule.enabled)
+        if (rulePolicy(rule.text) case final String policy)
+          if (!policies.contains(policy)) policy,
+  };
+  if (missing.isNotEmpty) {
+    throw FormatException('当前配置缺少默认规则使用的策略：${missing.join('、')}');
+  }
+  return updateConfigRules(content, defaults);
 }
 
 void _validateGraph(String content) {
@@ -228,8 +426,10 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
     editor.update([
       'rules'
     ], [
-      for (final rule in configRules(content))
-        replaceRulePolicy(rule, oldName, name)
+      for (final rule in configRuleEntries(content))
+        ConfigRule(replaceRulePolicy(rule.text, oldName, name),
+                enabled: rule.enabled)
+            .toYaml()
     ]);
     final subRules = (loadYaml(content) as YamlMap)['sub-rules'] as Map? ?? {};
     for (final entry in subRules.entries) {
@@ -292,6 +492,141 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
   return result;
 }
 
+bool _configReferencesGroup(String content, String name,
+    {required bool includeDisabledRules}) {
+  final config = loadYaml(content) as YamlMap;
+  final subRules = config['sub-rules'] as Map? ?? {};
+  final dns = config['dns'];
+  bool dnsUsesGroup(Object? value) {
+    if (value is List) return value.any(dnsUsesGroup);
+    if (value is Map) return value.values.any(dnsUsesGroup);
+    if (value is! String || !value.contains('#')) return false;
+    return value.split('#').last.split('&').first == name;
+  }
+
+  return configGroups(content).any((group) =>
+          group['name'] != name &&
+          ((group['proxies'] as List? ?? []).contains(name) ||
+              group['dialer-proxy'] == name)) ||
+      (config['proxies'] as List? ?? [])
+          .any((node) => node['dialer-proxy'] == name) ||
+      (config['proxy-providers'] as Map? ?? {})
+          .values
+          .any((provider) => provider is Map && provider['proxy'] == name) ||
+      (config['rule-providers'] as Map? ?? {})
+          .values
+          .any((provider) => provider is Map && provider['proxy'] == name) ||
+      (config['listeners'] as List? ?? [])
+          .any((listener) => listener is Map && listener['proxy'] == name) ||
+      dnsUsesGroup(dns) ||
+      [
+        if (includeDisabledRules)
+          ...configRules(content)
+        else
+          ...effectiveConfigRules(content),
+        for (final rules in subRules.values) ...List<String>.from(rules as List)
+      ].any((rule) => rulePolicy(rule) == name);
+}
+
+String setConfigGroupEnabled(String content, String name, bool enabled) {
+  if (isProtectedConfigGroup(name)) {
+    throw const FormatException('国内和国外代理组始终启用');
+  }
+  if (readProxyChainGroups(content).containsKey(name)) {
+    throw const FormatException('链路代理组由链式节点管理');
+  }
+  final groups = configGroups(content);
+  final group = groups.firstWhere((group) => group['name'] == name);
+  if (isConfigGroupEnabled(group) == enabled) return content;
+  if (!enabled &&
+      _configReferencesGroup(content, name, includeDisabledRules: false)) {
+    throw const FormatException('此组仍被规则、DNS、其他代理组或链路引用，请先修改引用');
+  }
+  if (enabled) {
+    group.remove(_groupDisabledKey);
+  } else {
+    group[_groupDisabledKey] = true;
+  }
+  return (YamlEditor(content)..update(['proxy-groups'], groups)).toString();
+}
+
+String restoreDefaultConfigGroups(String content, String template) {
+  final managed = readProxyChainGroups(content).keys.toSet();
+  final current = configGroups(content);
+  final nodes = savedProxyNodeNames(content).toSet();
+  final defaults = configGroups(template)
+      .where((group) =>
+          !nodes.contains(group['name']) || !isDisabledDefaultGroup(group))
+      .toList();
+  final defaultNames = defaults.map((group) => group['name'] as String).toSet();
+  if (!defaultNames.containsAll([domesticGroup, foreignGroup])) {
+    throw const FormatException('默认配置缺少国内或国外代理组');
+  }
+  final conflicts = defaultNames
+      .where((name) => nodes.contains(name) || managed.contains(name));
+  if (conflicts.isNotEmpty) {
+    throw FormatException('默认代理组名称与现有节点或链路冲突：${conflicts.join('、')}');
+  }
+  if (nodes.isEmpty) {
+    for (final group in defaults) {
+      if ((group['proxies'] as List? ?? []).isEmpty) {
+        group['proxies'] = ['DIRECT'];
+      }
+    }
+  }
+
+  final nextGroups = [
+    ...defaults,
+    ...current.where((group) => managed.contains(group['name'])),
+  ];
+  final byName = {for (final group in nextGroups) group['name']: group};
+  var result = (YamlEditor(content)
+        ..update(['proxy-groups'], nextGroups)
+        ..update([configGroupDefaultsVersionKey], _configGroupDefaultsVersion))
+      .toString();
+
+  for (final group in current) {
+    final name = group['name'] as String;
+    final next = byName[name];
+    if (next == null &&
+        _configReferencesGroup(result, name, includeDisabledRules: true)) {
+      throw FormatException('无法恢复默认代理组：$name 仍被当前配置引用');
+    }
+    if (next != null &&
+        isConfigGroupEnabled(group) &&
+        !isConfigGroupEnabled(next) &&
+        _configReferencesGroup(result, name, includeDisabledRules: false)) {
+      throw FormatException('无法恢复默认代理组：$name 仍被当前配置引用');
+    }
+  }
+
+  final filters = readSubscriptionFilters(template)
+    ..addAll(readSubscriptionFilters(content)
+      ..removeWhere((name, _) => !managed.contains(name)))
+    ..removeWhere((name, _) => !byName.containsKey(name));
+  final ipFilters = readGroupIpFilters(template)
+    ..addAll(readGroupIpFilters(content)
+      ..removeWhere((name, _) => !managed.contains(name)));
+  final direct = readGroupDirectOptions(template)
+    ..addAll(readGroupDirectOptions(content)
+      ..removeWhere((name, _) => !managed.contains(name)));
+  final reject = readGroupRejectOptions(template)
+    ..addAll(readGroupRejectOptions(content)
+      ..removeWhere((name, _) => !managed.contains(name)));
+  result = writeGroupIpFilters(result, ipFilters);
+  if (result.contains(groupDirectPrefix) || direct.isNotEmpty) {
+    result = writeGroupDirectOptions(result, direct);
+  }
+  if (result.contains(groupRejectPrefix) || reject.isNotEmpty) {
+    result = writeGroupRejectOptions(result, reject);
+  }
+  result = nodes.isEmpty
+      ? writeSubscriptionFilters(result, filters)
+      : applySubscriptionFilters(result, filters, onlyGroups: defaultNames);
+  _validateGraph(result);
+  return result;
+}
+
 String deleteConfigGroup(String content, String name) {
   if (isProtectedConfigGroup(name)) {
     throw const FormatException('国内和国外代理组不可删除');
@@ -299,19 +634,10 @@ String deleteConfigGroup(String content, String name) {
   if (readProxyChainGroups(content).containsKey(name)) {
     throw const FormatException('链路代理组由链式节点管理');
   }
-  final config = loadYaml(content) as YamlMap;
+  if (_configReferencesGroup(content, name, includeDisabledRules: true)) {
+    throw const FormatException('此组仍被规则、其他代理组或链路引用，请先修改引用');
+  }
   final groups = configGroups(content);
-  final subRules = config['sub-rules'] as Map? ?? {};
-  final referenced = groups.any((group) =>
-          group['name'] != name &&
-          (group['proxies'] as List? ?? []).contains(name)) ||
-      (config['proxies'] as List? ?? [])
-          .any((node) => node['dialer-proxy'] == name) ||
-      [
-        ...configRules(content),
-        for (final rules in subRules.values) ...List<String>.from(rules as List)
-      ].any((rule) => replaceRulePolicy(rule, name, '__deleted__') != rule);
-  if (referenced) throw const FormatException('此组仍被规则、其他代理组或链路引用，请先修改引用');
   final editor = YamlEditor(content)
     ..update(['proxy-groups'],
         groups.where((group) => group['name'] != name).toList());

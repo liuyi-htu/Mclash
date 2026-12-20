@@ -117,7 +117,10 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
-      expect(configGroups(saved!).last['proxies'], [...entry.value, 'JP']);
+      final group = configGroups(saved!).singleWhere(
+        (group) => group['name'] == 'Custom',
+      );
+      expect(group['proxies'], [...entry.value, 'JP']);
       await tester.tap(find.text('Custom'));
       await tester.pumpAndSettle();
       expect(tester.state<FormFieldState<String>>(menu).value,

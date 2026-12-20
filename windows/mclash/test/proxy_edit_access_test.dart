@@ -70,13 +70,14 @@ void main() {
         home: ProxyEditAccess.wrap(
             status,
             (_) => ConfigManagementPage(
-                content: 'rules:\n  - MATCH,DIRECT\n',
+                content:
+                    'rules:\n  - DOMAIN,example.org,DIRECT\n  - MATCH,DIRECT\n',
                 mode: ConfigManagementMode.rules,
                 onSave: (_) async {
                   saves++;
                 }))));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('MATCH,DIRECT'));
+    await tester.tap(find.text('example.org'));
     await tester.pumpAndSettle();
     expect(
         tester
@@ -88,6 +89,11 @@ void main() {
     expect(
         tester
             .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
+            .onPressed,
+        isNull);
+    expect(
+        tester
+            .widget<TextButton>(find.widgetWithText(TextButton, '删除'))
             .onPressed,
         isNull);
     expect(saves, 0);

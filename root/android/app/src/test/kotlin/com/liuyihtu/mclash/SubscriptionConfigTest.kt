@@ -6,6 +6,101 @@ import org.yaml.snakeyaml.Yaml
 import java.io.File
 
 class SubscriptionConfigTest {
+    @Test fun refreshMatchesOnlyExplicitRegionalGroupsAndRejectsCycles() {
+        val source = "proxies: [{name: 国内节点, type: http}, {name: JP, type: http}]"
+        val initialized = SubscriptionConfig.build(template, source)
+        fun filters(content: String, metadata: String) = metadata + "\n" +
+            content.lineSequence().filterNot { it.startsWith("# Mclash 代理组正则: ") }.joinToString("\n")
+        val configured = filters(initialized, """# Mclash 代理组正则: {"🚀 国内":"国外","🌍 国外":"","🧠 AI 服务":"国内|国外"}""")
+        val updated = SubscriptionConfig.build(template, source.replace("JP", "JP2"), configured)
+        val output = Yaml().load<Map<String, Any?>>(updated)
+        val groups = (output["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>()
+            .associate { it["name"] to it["proxies"] }
+        assertEquals(listOf("DIRECT", "🌍 国外"), groups["🚀 国内"])
+        assertEquals(listOf("国内节点", "JP2"), groups["🌍 国外"])
+        assertEquals(listOf("🚀 国内", "🌍 国外", "国内节点"), groups["🧠 AI 服务"])
+        val cyclic = filters(configured, """# Mclash 代理组正则: {"🚀 国内":"国外","🌍 国外":"国内"}""")
+        assertTrue(runCatching { SubscriptionConfig.build(template, source, cyclic) }.isFailure)
+    }
+
+    @Test fun refreshKeepsOptionalGroupChoicesAndPreservesLegacyMigration() {
+        val yaml = Yaml()
+        val subscription = "proxies: [{name: JP, type: http, server: example.org, port: 80}]"
+        fun read(content: String) = yaml.load<MutableMap<String, Any?>>(content)
+        fun groups(config: Map<String, Any?>) = (config["proxy-groups"] as List<*>)
+            .filterIsInstance<Map<*, *>>().associateBy { it["name"] }
+        val initial = read(SubscriptionConfig.build(template, subscription))
+        assertEquals(true, groups(initial).getValue("🎬 YouTube")["mclash-disabled"])
+        val collision = read(SubscriptionConfig.build(template, subscription.replace("JP", "🎬 YouTube")))
+        assertFalse(groups(collision).containsKey("🎬 YouTube"))
+        assertEquals("🎬 YouTube", ((collision["proxies"] as List<*>).single() as Map<*, *>)["name"])
+        initial["proxy-groups"] = groups(initial).values
+            .filter { it["name"] != "✈️ Telegram" }.map {
+                if (it["name"] == "🎬 YouTube") it - "mclash-disabled" else it
+            }
+        val refreshed = read(SubscriptionConfig.build(template, subscription, yaml.dump(initial)))
+        assertFalse(groups(refreshed).getValue("🎬 YouTube").containsKey("mclash-disabled"))
+        assertFalse(groups(refreshed).containsKey("✈️ Telegram"))
+        assertTrue(refreshed.containsKey(DEFAULT_GROUPS_VERSION_KEY))
+        val legacy = initial.toMutableMap().apply { remove(DEFAULT_GROUPS_VERSION_KEY) }
+        val refreshedLegacy = read(SubscriptionConfig.build(template, subscription, yaml.dump(legacy)))
+        assertFalse(refreshedLegacy.containsKey(DEFAULT_GROUPS_VERSION_KEY))
+    }
+
+    @Test fun attachingAirportRetainsLocalNodesProvidersAndRulesOnRefresh() {
+        val local = """
+            proxies: [{name: Local, type: http, server: local.example, port: 80}]
+            proxy-providers: {Own: {type: file, path: ./own.yaml}}
+            proxy-groups: [{name: Select, type: select, use: [Own], proxies: [Local]}]
+            rules: ['MATCH,Select']
+        """.trimIndent()
+        val source = "proxies: [{name: Remote, type: http, server: remote.example, port: 80}]"
+        val yaml = Yaml()
+        val initial = SubscriptionConfig.build(template, source, local, retainExistingNodes = true)
+        val refreshed = SubscriptionConfig.build(template, source.replace("Remote", "New"), initial)
+
+        for ((content, airportNode) in listOf(initial to "Remote", refreshed to "New")) {
+            val config = yaml.load<Map<String, Any>>(content)
+            val original = yaml.load<Map<String, Any>>(local)
+            assertEquals(original["proxy-providers"], config["proxy-providers"])
+            assertEquals(original["proxy-groups"], config["proxy-groups"])
+            assertEquals(original["rules"], config["rules"])
+            assertEquals(listOf("Local", airportNode), (config["proxies"] as List<*>).map { (it as Map<*, *>)["name"] })
+        }
+    }
+
+    @Test fun refreshRetainsOptionalRuleOrderAndEnabledState() {
+        val subscription = "proxies: [{name: JP, type: http, server: example.org, port: 80}]"
+        val yaml = Yaml()
+        val initial = yaml.load<Map<String, Any>>(SubscriptionConfig.build(template, subscription)).toMutableMap()
+        val rules = (initial["rules"] as List<*>).toMutableList()
+        val ads = "GEOSITE,category-ads-all,REJECT"
+        val github = mapOf("mclash-disabled" to "GEOSITE,github,🌍 国外")
+        assertEquals(mapOf("mclash-disabled" to ads), rules.first())
+        assertTrue(rules.remove(github))
+        rules[0] = ads
+        rules.add(1, github)
+        rules.add(2, "DOMAIN,custom.example,DIRECT")
+        initial["rules"] = rules
+        val refreshed = SubscriptionConfig.build(template, subscription, yaml.dump(initial))
+        assertEquals(rules, yaml.load<Map<String, Any>>(refreshed)["rules"])
+        val runtime = yaml.load<Map<String, Any>>(RootRuntimeConfig.build(refreshed, false))
+        assertEquals(rules.filterIsInstance<String>(), runtime["rules"])
+    }
+
+    @Test fun refreshKeepsDisabledRulesWhenTheirNodeDisappears() {
+        val old = "proxies: [{name: Old, type: http, server: example.org, port: 80}]"
+        val next = "proxies: [{name: New, type: http, server: example.org, port: 80}]"
+        val initial = SubscriptionConfig.build(template, old)
+        val source = initial.substringBefore("\nrules:") +
+            "\nrules:\n- DOMAIN,custom.example,DIRECT\n" +
+            "- mclash-disabled: DOMAIN,disabled.example,Old\n- MATCH,DIRECT\n"
+        val refreshed = SubscriptionConfig.build(template, next, source)
+        val yaml = Yaml().load<Map<String, Any>>(refreshed)
+        assertEquals(listOf("DOMAIN,custom.example,DIRECT",
+            mapOf("mclash-disabled" to "DOMAIN,disabled.example,Old"), "MATCH,DIRECT"), yaml["rules"])
+    }
+
     @Test fun builtinPoliciesSurviveRepeatedSubscriptionRefresh() {
         val subscription = "proxies: [{name: JP, type: http, server: example.org, port: 80}]"
         for (builtins in listOf(emptyList(), listOf("DIRECT"), listOf("REJECT"), listOf("DIRECT", "REJECT"))) {
@@ -426,7 +521,9 @@ class SubscriptionConfigTest {
             .joinToString("\n")
         val source = "proxies: [{name: 广州, type: http}, {name: 美国, type: http}]"
         val text = SubscriptionConfig.build(bareTemplate, source)
-        assertTrue(text.contains("# Mclash 代理组正则: {\"🚀 国内\":\"\",\"🌍 国外\":\"\"}"))
+        val header = text.lineSequence().first { it.startsWith("# Mclash 代理组正则: ") }
+        val filters = Yaml().load<Map<String, String>>(header.removePrefix("# Mclash 代理组正则: "))
+        assertEquals(mapOf("🚀 国内" to "", "🌍 国外" to "", "🧠 AI 服务" to "", "🎬 YouTube" to "", "✈️ Telegram" to ""), filters)
         assertFalse(text.contains("# Mclash 国内正则:"))
         assertFalse(text.contains("# Mclash 国外正则:"))
         val groups = Yaml().load<Map<String, Any>>(text)["proxy-groups"] as List<*>

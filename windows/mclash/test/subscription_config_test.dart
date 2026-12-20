@@ -1,3 +1,5 @@
+import 'package:mclash/config_management.dart';
+import 'package:mclash/config_rule.dart';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/subscription_config.dart';
@@ -7,6 +9,35 @@ import 'subscription_host_test.dart' show hostSource;
 import 'package:yaml/yaml.dart';
 
 void main() {
+  test('attaching an airport keeps local nodes, providers and rules on refresh',
+      () {
+    const local = """
+proxies: [{name: Local, type: http, server: local.example, port: 80}]
+proxy-providers: {Own: {type: file, path: ./own.yaml}}
+proxy-groups: [{name: Select, type: select, use: [Own], proxies: [Local]}]
+rules: ['MATCH,Select']
+""";
+    const source =
+        'proxies: [{name: Remote, type: http, server: remote.example, port: 80}]';
+    final saved = buildSubscriptionConfig(local, source,
+        previousConfig: local, retainExistingNodes: true);
+    final refreshed = buildSubscriptionConfig(
+        local, source.replaceFirst('Remote', 'New'),
+        previousConfig: saved);
+    final original = loadYaml(local) as YamlMap;
+    for (final (content, airportNode) in [
+      (saved, 'Remote'),
+      (refreshed, 'New')
+    ]) {
+      final config = loadYaml(content) as YamlMap;
+      expect(config['proxy-providers'], original['proxy-providers']);
+      expect(config['proxy-groups'], original['proxy-groups']);
+      expect(config['rules'], original['rules']);
+      expect((config['proxies'] as List).map((node) => node['name']),
+          ['Local', airportNode]);
+    }
+  });
+
   test('extracts original nodes before local overrides', () {
     const source = """
 proxies:
@@ -186,6 +217,38 @@ rules: ['MATCH,Enabled']
         previousConfig: previous));
     expect(config['proxy-groups'][0]['proxies'], ['Keep']);
   });
+  test('refresh retains optional rule order and enabled state', () {
+    final initial = buildSubscriptionConfig(template, subscription);
+    final rules = configRuleEntries(initial);
+    const ads = 'GEOSITE,category-ads-all,REJECT';
+    expect(rules.first.text, ads);
+    expect(rules.first.enabled, isFalse);
+    final github =
+        rules.firstWhere((rule) => rule.text == 'GEOSITE,github,🌍 国外');
+    rules.remove(github);
+    rules[0] = const ConfigRule(ads);
+    rules.insert(1, github);
+    rules.insert(2, const ConfigRule('DOMAIN,custom.example,DIRECT'));
+    final edited = updateConfigRules(initial, rules);
+    final refreshed =
+        buildSubscriptionConfig(template, subscription, previousConfig: edited);
+    expect(loadYaml(refreshed)['rules'], loadYaml(edited)['rules']);
+  });
+
+  test('refresh keeps a disabled rule when its target disappears', () {
+    const source = '''
+proxies: [{name: Old, type: http, server: example.org, port: 80}]
+proxy-groups: [{name: Custom, type: select, proxies: [Old]}]
+rules:
+  - DOMAIN,custom.example,DIRECT
+  - mclash-disabled: DOMAIN,disabled.example,Old
+  - MATCH,DIRECT
+''';
+    final refreshed =
+        buildSubscriptionConfig(template, subscription, previousConfig: source);
+    expect(loadYaml(refreshed)['rules'], loadYaml(source)['rules']);
+  });
+
   test('refresh rejects a missing node still referenced by a rule', () {
     const previous =
         "# Mclash 代理组正则: {}\nproxies: [{name: Old, type: http}]\nproxy-groups: [{name: Custom, type: select, proxies: [Old]}]\nrules: ['IP-CIDR,1.1.1.0/24,Old,no-resolve,src']";
@@ -226,12 +289,22 @@ rules: ['MATCH,Enabled']
     expect(config['proxy-groups'][1]['proxies'], ['上海专线', 'hk Premium', '美国']);
     expect(readSubscriptionFilter(result, domesticGroup), isEmpty);
     expect(readSubscriptionFilter(result, foreignGroup), isEmpty);
-    for (final group in config['proxy-groups']) {
+    final groups = config['proxy-groups'] as List;
+    for (final group in groups.take(2)) {
       expect(group['use'], isNull);
       expect(group['include-all-proxies'], isNull);
       expect(group['filter'], isNull);
     }
+    expect(groups.skip(2).map((group) => group['name']),
+        ['🧠 AI 服务', '✈️ Telegram', '🎬 YouTube']);
+    expect(groups.skip(2).every((group) => group['mclash-disabled'] == true),
+        isTrue);
     expect(result, isNot(contains('token=')));
+    final collision = loadYaml(buildSubscriptionConfig(template,
+        'proxies: [{name: 🎬 YouTube, type: http, server: example.org, port: 80}]'));
+    expect(collision['proxies'].single['name'], '🎬 YouTube');
+    expect(collision['proxy-groups'].map((group) => group['name']),
+        isNot(contains('🎬 YouTube')));
   });
   test('unmatched regions retain usable DIRECT fallback', () {
     final config = loadYaml(editSubscriptionFilter(

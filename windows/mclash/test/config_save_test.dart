@@ -1,4 +1,6 @@
 import 'package:mclash/core_connection_settings.dart';
+import 'package:mclash/config_management.dart';
+import 'package:mclash/config_rule.dart';
 import 'package:mclash/dns_management.dart';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -90,6 +92,75 @@ void main() {
     expect(persisted['dns']['ipv6'], false);
     expect(loadYaml(await profile.readAsString())['dns']['ipv6'], true);
   });
+  test('runtime only exports enabled groups and keeps regional groups',
+      () async {
+    await File('${dir.path}\\settings.json').writeAsString(
+      '{"activeProfile":"test.yaml","profileNames":{"test.yaml":"Airport"}}',
+    );
+    await profile.writeAsString("""
+mclash-default-groups-version: 1
+proxy-groups:
+- {name: 🚀 国内, type: select, proxies: [DIRECT], mclash-disabled: true}
+- {name: 🌍 国外, type: select, proxies: [DIRECT]}
+- {name: AI 服务, type: select, proxies: [🌍 国外], mclash-disabled: true}
+- {name: YouTube, type: select, proxies: [🌍 国外]}
+- {name: Telegram, type: select, proxies: [🌍 国外], mclash-disabled: true}
+rules: ['MATCH,🌍 国外']
+""");
+    final service = WindowsProxyPlatformService(
+      dataDir: dir.path,
+      serviceProcessRunner: (_, __) async =>
+          ProcessResult(1, 0, '{"state":"stopped"}', ''),
+    );
+    final runtime = loadYaml(await service.getRuntimeConfigContent()) as Map;
+    final groups = runtime['proxy-groups'] as List;
+    expect(groups.map((group) => group['name']), ['🚀 国内', '🌍 国外', 'YouTube']);
+    expect(
+        groups.any((group) => group.containsKey('mclash-disabled')), isFalse);
+    expect(runtime.containsKey('mclash-default-groups-version'), isFalse);
+    expect(runtime['rules'], ['MATCH,🌍 国外']);
+    expect(configGroups(await profile.readAsString()), hasLength(5));
+  });
+
+  test('saving rule switches preserves the running snapshot until next start',
+      () async {
+    await File('${dir.path}\\settings.json').writeAsString(
+        '{"activeProfile":"test.yaml","profileNames":{"test.yaml":"Airport"}}');
+    const source =
+        'rules:\n  - GEOSITE,category-ads-all,REJECT\n  - MATCH,DIRECT\n';
+    await profile.writeAsString(source);
+    final runtime = File('${dir.path}\\config.yaml');
+    await runtime.writeAsString(source);
+
+    var running = true;
+    final service = WindowsProxyPlatformService(
+      dataDir: dir.path,
+      serviceProcessRunner: (_, args) async {
+        if (args.first == 'status-json') {
+          final state = running ? 'running' : 'stopped';
+          return ProcessResult(1, 0, '{"state":"$state"}', '');
+        }
+        expect(args.first, '-t');
+        expect(loadYaml(await File(args.last).readAsString())['rules'],
+            ['MATCH,DIRECT']);
+        return ProcessResult(1, 0, '', '');
+      },
+    );
+    final disabled = updateConfigRules(source, const [
+      ConfigRule('GEOSITE,category-ads-all,REJECT', enabled: false),
+      ConfigRule('MATCH,DIRECT'),
+    ]);
+    await service.saveConfigContent(id: 'test.yaml', content: disabled);
+    expect(
+        configRuleEntries(await profile.readAsString()).first.enabled, false);
+    expect(await runtime.readAsString(), source);
+    expect(await service.getRuntimeConfigContent(), source);
+
+    running = false;
+    final preview = await service.getRuntimeConfigContent();
+    expect(loadYaml(preview)['rules'], ['MATCH,DIRECT']);
+  });
+
   test('running service saves edits without altering actual runtime content',
       () async {
     final service = WindowsProxyPlatformService(

@@ -24,6 +24,8 @@ abstract interface class ProxyPlatformService {
   Future<ConfigInfo> selectConfig(String id);
   Future<String> getRuntimeConfigContent();
   Future<String> getConfigContent(String id);
+  Future<String> getDefaultConfigContent();
+  Future<List<ConfigProfile>> createConfigContent(String content);
   Future<List<ConfigProfile>> saveConfigContent({
     required String id,
     required String content,

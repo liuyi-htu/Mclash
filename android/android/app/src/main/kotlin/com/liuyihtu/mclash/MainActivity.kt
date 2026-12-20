@@ -31,6 +31,7 @@ class MainActivity : FlutterActivity() {
     }
     private lateinit var preferences: AppPreferences
     private lateinit var configStore: ConfigStore
+    private var pendingQrImageResult: MethodChannel.Result? = null
     private var pendingNodeFileResult: MethodChannel.Result? = null
     private var pendingConfigResult: MethodChannel.Result? = null
     private var pendingVpnResult: MethodChannel.Result? = null
@@ -146,6 +147,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "getProxyGroupOrder" -> result.success(configStore.proxyGroupOrder())
                 "pickNodeFile" -> pickNodeFile(result)
+                "pickQrImage" -> pickQrImage(result)
                 "importConfigs" -> importConfigs(result)
                 "addSubscription" -> addSubscription(call, result)
                 "updateSubscription" -> updateSubscription(call, result)
@@ -163,6 +165,9 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "getConfigContent" -> getConfigContent(call, result)
+                "getDefaultConfigContent" -> runAsync(result, "mclash-default-config") {
+                    configStore.defaultConfigContent()
+                }
                 "saveConfigContent" -> saveConfigContent(call, result)
                 "testSubscriptionUrl" -> testSubscriptionUrl(call, result)
                 "selectConfig" -> selectConfig(call, result)
@@ -236,6 +241,28 @@ class MainActivity : FlutterActivity() {
         "ipv6Enabled" to preferences.vpnIpv6Enabled,
         "bypassLan" to preferences.vpnBypassLan,
     )
+
+    private fun pickQrImage(result: MethodChannel.Result) {
+        check(pendingQrImageResult == null) { "相册已打开" }
+        pendingQrImageResult = result
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                try {
+                    startActivityForResult(Intent(android.provider.MediaStore.ACTION_PICK_IMAGES).setType("image/*"), REQUEST_QR_IMAGE)
+                    return
+                } catch (_: android.content.ActivityNotFoundException) {
+                    // Fall back to the system document picker.
+                }
+            }
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),
+                REQUEST_QR_IMAGE,
+            )
+        } catch (error: Throwable) {
+            pendingQrImageResult = null
+            throw error
+        }
+    }
 
     private fun pickNodeFile(result: MethodChannel.Result) {
         check(pendingNodeFileResult == null) { "文件选择器已打开" }
@@ -330,7 +357,7 @@ class MainActivity : FlutterActivity() {
 
     private fun saveConfigContent(call: MethodCall, result: MethodChannel.Result) {
         requireConfigEditable()
-        val id = call.argument<String>("id") ?: error("配置 ID 不能为空")
+        val id = call.argument<String>("id")
         val content = call.argument<String>("content") ?: error("配置内容不能为空")
         runAsync(result, "mclash-save-config-content") {
             requireConfigEditable()
@@ -724,6 +751,38 @@ class MainActivity : FlutterActivity() {
                     result.error("export_failed", error.message, null)
                 }
             }
+            REQUEST_QR_IMAGE -> {
+                val result = pendingQrImageResult ?: return
+                pendingQrImageResult = null
+                val uri = data?.data
+                if (resultCode != Activity.RESULT_OK || uri == null) {
+                    result.success(null)
+                    return
+                }
+                runAsync(result, "mclash-read-qr-image") {
+                    val image = File.createTempFile("config-qr-", ".image", cacheDir)
+                    try {
+                        val source = contentResolver.openInputStream(uri) ?: error("无法读取图片")
+                        source.use { input ->
+                            image.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                var remaining = 20 * 1024 * 1024
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    remaining -= count
+                                    check(remaining >= 0) { "图片过大（最多 20 MiB）" }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        }
+                        image.absolutePath
+                    } catch (error: Throwable) {
+                        image.delete()
+                        throw error
+                    }
+                }
+            }
             REQUEST_NODE_FILE -> {
                 val result = pendingNodeFileResult ?: return
                 pendingNodeFileResult = null
@@ -818,6 +877,7 @@ class MainActivity : FlutterActivity() {
         const val EXTRA_START_FROM_TILE = "start_from_quick_settings_tile"
 
         private const val CHANNEL = "mclash/native"
+        private const val REQUEST_QR_IMAGE = 7011
         private const val REQUEST_NODE_FILE = 7010
         private const val REQUEST_CONFIG = 7001
         private const val REQUEST_VPN = 7002

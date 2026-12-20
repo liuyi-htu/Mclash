@@ -1,3 +1,5 @@
+import '../shared/config_qr_scanner.dart';
+import '../shared/config_qr_value.dart';
 import '../shared/dns_management.dart';
 import '../shared/subscription_changes.dart';
 import '../shared/dialog_typography.dart';
@@ -10,6 +12,7 @@ import '../shared/config_management_page.dart';
 import '../shared/subscription_links.dart';
 import '../shared/subscription_management_page.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../shared/proxy_chain.dart';
 import '../shared/proxy_chain_page.dart';
 import '../shared/node_link.dart';
@@ -23,12 +26,13 @@ import '../services/native_proxy_service.dart';
 import '../shared/top_notice.dart';
 import 'config_editor_page.dart';
 
-enum _AddConfigAction { local, subscription }
+enum _AddConfigAction { scan, clipboard, local, subscription }
 
 class ConfigPage extends StatefulWidget {
-  const ConfigPage({super.key, required this.proxyRunning});
+  const ConfigPage({super.key, required this.proxyRunning, this.scanCode});
 
   final bool proxyRunning;
+  final Future<String?> Function(BuildContext context)? scanCode;
 
   @override
   State<ConfigPage> createState() => _ConfigPageState();
@@ -74,6 +78,18 @@ class _ConfigPageState extends State<ConfigPage> {
     if (_loading || _working) return;
 
     switch (action) {
+      case _AddConfigAction.scan:
+        await _importLink(() => (widget.scanCode ?? scanConfigCode)(context));
+        return;
+      case _AddConfigAction.clipboard:
+        await _importLink(() async {
+          final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+          if (text == null || text.trim().isEmpty) {
+            throw const FormatException('粘贴板没有可导入的文本');
+          }
+          return text;
+        });
+        return;
       case _AddConfigAction.local:
         await _importLocal();
         return;
@@ -122,6 +138,55 @@ class _ConfigPageState extends State<ConfigPage> {
             ],
           )),
     );
+  }
+
+  Future<void> _importLink(Future<String?> Function() readLink) async {
+    try {
+      final raw = await readLink();
+      if (!mounted || raw == null || _working || !_ensureEditable()) return;
+      final link = parseConfigQrValue(raw);
+      final current = _profiles.where((profile) => profile.active).firstOrNull;
+      if (link.node case final node?) {
+        setState(() => _working = true);
+        try {
+          final content = current == null
+              ? await _service.getDefaultConfigContent()
+              : await _service.getConfigContent(current.id);
+          final updated = addNodeLink(content, node);
+          final profiles = current == null
+              ? await _service.createConfigContent(updated)
+              : await _saveContent(id: current.id, content: updated);
+          if (!mounted) return;
+          setState(() => _profiles = profiles);
+          if (!widget.proxyRunning) {
+            showTopSnackBar(context, const SnackBar(content: Text('节点已添加')));
+          }
+        } finally {
+          if (mounted) setState(() => _working = false);
+        }
+        return;
+      }
+
+      final url = link.subscription!;
+      final existing =
+          current == null ? -1 : _airportLinks(current).indexOf(url);
+      final name = existing < 0
+          ? link.name!
+          : current!.subscriptionNameFor(url, existing);
+      await _applyAirportChange(
+        () => current == null
+            ? _service.addSubscription(
+                name: '机场', url: url, subscriptionNames: {url: name})
+            : existing >= 0
+                ? _service.refreshSubscription(current.id, url: url)
+                : _service.editSubscriptionAirport(current.id,
+                    name: name, url: url),
+        updatedProfileId: current?.id,
+        message: existing < 0 ? '机场已添加' : '“$name”已更新',
+      );
+    } catch (error) {
+      if (mounted) _showError(error);
+    }
   }
 
   Future<void> _importLocal() async {
@@ -404,6 +469,7 @@ class _ConfigPageState extends State<ConfigPage> {
           builder: (_) => ConfigManagementPage(
                 content: content,
                 mode: mode,
+                loadDefaultConfig: _service.getDefaultConfigContent,
                 onSave: (value) async {
                   await _saveContent(id: profile.id, content: value);
                 },
@@ -1273,11 +1339,36 @@ class _ConfigPageState extends State<ConfigPage> {
         ],
       ),
       floatingActionButton: PopupMenuButton<_AddConfigAction>(
+        shadowColor: Colors.transparent,
         enabled: !_working && !_loading,
         tooltip: '添加配置',
         onSelected: _handleAdd,
-        offset: const Offset(0, -128),
+        offset: const Offset(0, -224),
         itemBuilder: (context) => const [
+          PopupMenuItem(
+            value: _AddConfigAction.scan,
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.qr_code_scanner_rounded, size: 21),
+                SizedBox(width: 11),
+                Text('扫描二维码'),
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            value: _AddConfigAction.clipboard,
+            padding: EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.content_paste_rounded, size: 21),
+                SizedBox(width: 11),
+                Text('从粘贴板导入'),
+              ],
+            ),
+          ),
           PopupMenuItem(
             value: _AddConfigAction.local,
             padding: EdgeInsets.symmetric(horizontal: 16),
