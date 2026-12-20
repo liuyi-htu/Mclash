@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'group_health_settings.dart';
 import 'dialog_typography.dart';
 import 'management_style.dart';
@@ -7,6 +9,7 @@ import 'add_action_button.dart';
 
 import 'package:flutter/material.dart';
 import 'config_management.dart';
+import 'config_rule.dart';
 import 'proxy_chain.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
@@ -18,25 +21,33 @@ class ConfigManagementPage extends StatefulWidget {
       {super.key,
       required this.content,
       required this.mode,
-      required this.onSave});
+      required this.onSave,
+      this.loadDefaultConfig});
   final String content;
   final ConfigManagementMode mode;
   final Future<void> Function(String) onSave;
+  final Future<String> Function()? loadDefaultConfig;
   @override
   State<ConfigManagementPage> createState() => _ConfigManagementPageState();
 }
 
 class _ConfigManagementPageState extends State<ConfigManagementPage> {
-  late String _content = widget.content;
+  late String _content = widget.mode == ConfigManagementMode.groups
+      ? addMissingDefaultConfigGroups(widget.content)
+      : widget.content;
   bool _saving = false;
   String? _error;
 
-  Future<void> _save(String next) async {
+  Future<void> _save(FutureOr<String> Function() change) async {
+    if (_saving) return;
     setState(() {
       _saving = true;
       _error = null;
     });
     try {
+      final update = change();
+      final next = update is String ? update : await update;
+      if (!mounted) return;
       await widget.onSave(next);
       if (mounted) setState(() => _content = next);
     } finally {
@@ -44,37 +55,101 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
     }
   }
 
-  Future<void> _change(String Function() change) async {
+  Future<void> _change(FutureOr<String> Function() change) async {
     try {
-      await _save(change());
+      await _save(change);
     } catch (error) {
       if (mounted) setState(() => _error = error.toString());
     }
   }
 
+  String get _restoreTitle =>
+      widget.mode == ConfigManagementMode.rules ? '恢复默认规则' : '恢复默认代理组';
+
+  Widget? _restoreFooter({required bool editable}) {
+    if (widget.loadDefaultConfig == null) return null;
+    return Column(
+      children: [
+        const Divider(height: 12),
+        TextButton(
+          onPressed: editable && !_saving ? _restoreDefaults : null,
+          child: Text(_restoreTitle),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _restoreDefaults() async {
+    final loadTemplate = widget.loadDefaultConfig;
+    if (loadTemplate == null) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: _restoreDefaultsDialog,
+    );
+    if (confirmed != true || !mounted) return;
+    await _change(() async {
+      final template = await loadTemplate();
+      return widget.mode == ConfigManagementMode.rules
+          ? restoreDefaultConfigRules(_content, template)
+          : restoreDefaultConfigGroups(_content, template);
+    });
+  }
+
+  Widget _restoreDefaultsDialog(BuildContext context) => DialogTypography(
+        child: AlertDialog(
+          title: Text('$_restoreTitle？'),
+          content: Text(widget.mode == ConfigManagementMode.rules
+              ? '这会用默认规则替换当前列表中的规则、顺序和启用状态。'
+              : '这会恢复默认代理组、顺序和启用状态，并保留链路代理组。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('取消'),
+            ),
+            DestructiveActionButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('恢复'),
+            ),
+          ],
+        ),
+      );
+
   Future<void> _rule([int? index]) async {
-    final rules = configRules(_content);
+    final rules = managedConfigRules(_content);
+    final initial = index == null ? null : rules[index];
     final result = await _ruleDialog(
-        context, index == null ? null : rules[index], configPolicies(_content));
+      context,
+      initial?.text,
+      configPolicies(_content, enabledGroupsOnly: true),
+      canAddMatch: !rules.any((rule) => rule.isMatch),
+    );
     if (result == null || !mounted) return;
-    if (index == null) {
-      final matchIndex =
-          rules.indexWhere((rule) => rule.split(',').first.trim() == 'MATCH');
-      rules.insert(
-          matchIndex < 0 || result.startsWith('MATCH,')
-              ? rules.length
-              : matchIndex,
-          result);
+    final text = result.text;
+    if (text == null) {
+      if (index == null || rules[index].isMatch) return;
+      rules.removeAt(index);
+    } else if (index == null) {
+      rules.add(ConfigRule(text));
     } else {
-      rules[index] = result;
+      rules[index] = ConfigRule(text, enabled: rules[index].enabled);
     }
     await _change(() => updateConfigRules(_content, rules));
   }
 
+  Future<void> _setRuleEnabled(int index, bool enabled) => _change(() {
+        final rules = managedConfigRules(_content);
+        rules[index] = ConfigRule(rules[index].text, enabled: enabled);
+        return updateConfigRules(_content, rules);
+      });
+
   Future<void> _group([Map<String, dynamic>? group]) async {
     final result = await _groupDialog(context, _content, group);
     if (result == null || !mounted) return;
-    await _change(() => result);
+    if (result.content case final content?) {
+      await _change(() => content);
+    } else if (group != null) {
+      await _deleteGroup(group['name'] as String);
+    }
   }
 
   Future<void> _deleteGroup(String name) async {
@@ -100,9 +175,13 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
   @override
   Widget build(BuildContext context) {
     final mode = widget.mode;
-    final rules = configRules(_content);
+    final rules = managedConfigRules(_content);
     final groups = configGroups(_content);
     final managed = readProxyChainGroups(_content);
+    final dragCardTheme =
+        CardTheme.of(context).copyWith(shadowColor: Colors.transparent);
+    Widget dragProxy(Widget child, int index, Animation<double> animation) =>
+        CardTheme(data: dragCardTheme, child: child);
     return PopScope(
         canPop: !_saving,
         child: Scaffold(
@@ -128,15 +207,24 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
                       style: TextStyle(
                           color: Theme.of(context).colorScheme.error))),
             if (mode == ConfigManagementMode.rules)
-              const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Text('规则从上到下匹配，拖动右侧手柄调整顺序。每次修改自动保存。',
-                      style: TextStyle(fontSize: 12))),
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: Text(
+                  '${rules.length} 条规则 · ${rules.where((rule) => rule.enabled).length} 条启用 · 自上而下匹配',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
             if (mode == ConfigManagementMode.groups)
-              const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Text('拖动右侧手柄调整代理组顺序。每次修改自动保存。',
-                      style: TextStyle(fontSize: 12))),
+              Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Text(
+                    '${groups.length} 个代理组 · ${groups.where(isConfigGroupEnabled).length} 个启用',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  )),
             Expanded(
                 child: AbsorbPointer(
                     absorbing: _saving,
@@ -144,58 +232,38 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
                         ? ReorderableListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 8, 16, 168),
                             itemCount: rules.length,
+                            footer: _restoreFooter(editable: true),
                             buildDefaultDragHandles: false,
+                            proxyDecorator: dragProxy,
                             onReorder: (oldIndex, newIndex) {
+                              if (_saving || rules[oldIndex].isMatch) return;
                               if (newIndex > oldIndex) newIndex--;
+                              if (rules.last.isMatch &&
+                                  newIndex == rules.length - 1) {
+                                newIndex--;
+                              }
+                              if (newIndex == oldIndex) return;
                               final reordered = [...rules];
                               reordered.insert(
                                   newIndex, reordered.removeAt(oldIndex));
                               _change(
                                   () => updateConfigRules(_content, reordered));
                             },
-                            itemBuilder: (context, index) => ManagementCard(
-                                key: ValueKey('$index:${rules[index]}'),
-                                compact: true,
-                                child: ListTile(
-                                    minTileHeight: 56,
-                                    key: ValueKey('$index:${rules[index]}'),
-                                    title: ScrollConfiguration(
-                                      behavior: ScrollConfiguration.of(context)
-                                          .copyWith(scrollbars: false),
-                                      child: SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        child: Text(rules[index],
-                                            maxLines: 1, softWrap: false),
-                                      ),
-                                    ),
-                                    leading: Text('${index + 1}',
-                                        style: TextStyle(
-                                            color: Theme.of(context)
-                                                .colorScheme
-                                                .onSurfaceVariant,
-                                            fontSize: 12)),
-                                    onTap: () => _rule(index),
-                                    trailing: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          ManagementDeleteButton(
-                                              tooltip: '删除规则',
-                                              onPressed: () => _change(() =>
-                                                  updateConfigRules(
-                                                      _content,
-                                                      [...rules]
-                                                        ..removeAt(index)))),
-                                          ReorderableDragStartListener(
-                                              index: index,
-                                              child: const Padding(
-                                                  padding: EdgeInsets.all(14),
-                                                  child: Icon(Icons.drag_handle,
-                                                      size: 20))),
-                                        ]))))
+                            itemBuilder: (context, index) => _RuleRow(
+                                  key: ValueKey('$index:${rules[index].text}'),
+                                  rule: rules[index],
+                                  index: index,
+                                  editable: !_saving,
+                                  onEdit: () => _rule(index),
+                                  onEnabledChanged: (enabled) =>
+                                      _setRuleEnabled(index, enabled),
+                                ))
                         : ReorderableListView.builder(
                             padding: const EdgeInsets.fromLTRB(16, 8, 16, 168),
                             itemCount: groups.length,
+                            footer: _restoreFooter(editable: true),
                             buildDefaultDragHandles: false,
+                            proxyDecorator: dragProxy,
                             onReorder: (oldIndex, newIndex) {
                               if (_saving) return;
                               if (newIndex > oldIndex) newIndex--;
@@ -211,59 +279,217 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
                             itemBuilder: (context, index) {
                               final group = groups[index];
                               final name = group['name'] as String;
-                              final locked = managed.containsKey(name);
-                              return ManagementCard(
-                                  key: ValueKey(name),
-                                  compact: true,
-                                  child: ListTile(
-                                      minTileHeight: 64,
-                                      title: Text(name),
-                                      subtitle: Text(locked
-                                          ? '由链式节点管理'
-                                          : '${group['type']} · ${(group['proxies'] as List? ?? []).length} 个成员'),
-                                      enabled: !locked,
-                                      onTap:
-                                          !locked ? () => _group(group) : null,
-                                      trailing: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            SizedBox(
-                                                width: 48,
-                                                height: 48,
-                                                child: !locked &&
-                                                        !isProtectedConfigGroup(
-                                                            name)
-                                                    ? ManagementDeleteButton(
-                                                        tooltip: '删除代理组',
-                                                        onPressed: () =>
-                                                            _deleteGroup(name))
-                                                    : isProtectedConfigGroup(
-                                                            name)
-                                                        ? const Tooltip(
-                                                            message:
-                                                                '固定代理组，不可删除或改名',
-                                                            child: Center(
-                                                                child: Icon(Icons
-                                                                    .lock_outline)))
-                                                        : const Center(
-                                                            child: Icon(Icons
-                                                                .chevron_right))),
-                                            ReorderableDragStartListener(
-                                                enabled: !_saving,
-                                                index: index,
-                                                child: const Tooltip(
-                                                    message: '拖动排序',
-                                                    child: Padding(
-                                                        padding:
-                                                            EdgeInsets.all(14),
-                                                        child: Icon(
-                                                            Icons.drag_handle,
-                                                            size: 20)))),
-                                          ])));
+                              return _GroupRow(
+                                key: ValueKey(name),
+                                group: group,
+                                index: index,
+                                editable: !_saving,
+                                managed: managed.containsKey(name),
+                                onEdit: () => _group(group),
+                                onEnabledChanged: (enabled) => _change(() =>
+                                    setConfigGroupEnabled(
+                                        _content, name, enabled)),
+                              );
                             }))),
           ])),
         ));
   }
+}
+
+class _RuleRow extends StatelessWidget {
+  const _RuleRow({
+    super.key,
+    required this.rule,
+    required this.index,
+    required this.editable,
+    required this.onEdit,
+    required this.onEnabledChanged,
+  });
+
+  final ConfigRule rule;
+  final int index;
+  final bool editable;
+  final VoidCallback onEdit;
+  final ValueChanged<bool> onEnabledChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final parts = rule.text.split(',');
+    final type = parts.first.trim().toUpperCase();
+    final policyIndex = switch (type) {
+      'MATCH' => 1,
+      // Logical and regex rules can contain commas in the match expression.
+      'AND' ||
+      'OR' ||
+      'NOT' ||
+      'SUB-RULE' ||
+      'DOMAIN-REGEX' ||
+      'PROCESS-NAME-REGEX' ||
+      'PROCESS-PATH-REGEX' =>
+        parts.length - 1,
+      _ => 2,
+    };
+    final expression = parts.take(policyIndex).skip(1).join(',').trim();
+    final policy = policyIndex > 0 && policyIndex < parts.length
+        ? parts[policyIndex].trim()
+        : '';
+    final colors = Theme.of(context).colorScheme;
+    final muted = colors.onSurfaceVariant.withValues(alpha: 0.75);
+    final title = switch (rule.text) {
+      'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT' =>
+        '国外 UDP 443 拦截',
+      'GEOSITE,category-ads-all,REJECT' => '广告过滤',
+      _ when type == 'GEOSITE' && expression == 'category-ai-!cn' => '国外 AI 服务',
+      _ when type == 'MATCH' => '匹配其余流量',
+      _ => expression.isEmpty ? rule.text : expression,
+    };
+    final details = [
+      type,
+      if (policy.isNotEmpty) type == 'SUB-RULE' ? '子规则 $policy' : policy,
+      ...parts.skip(policyIndex + 1).map((part) => part.trim()),
+    ].join(' · ');
+    return ManagementCard(
+      compact: true,
+      child: ListTile(
+        minTileHeight: 64,
+        enabled: editable,
+        onTap: editable ? onEdit : null,
+        title: Tooltip(
+          message: rule.text,
+          child: Text(
+            title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: rule.enabled ? null : TextStyle(color: muted),
+          ),
+        ),
+        subtitle: Text(
+          details,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: rule.enabled ? null : TextStyle(color: muted),
+        ),
+        trailing: _ManagementRowControls(
+          index: index,
+          enabled: rule.enabled,
+          switchTooltip: rule.isMatch ? 'MATCH 兜底规则始终启用' : '规则 ${index + 1} 开关',
+          onEnabledChanged: editable && !rule.isMatch ? onEnabledChanged : null,
+          draggable: editable && !rule.isMatch,
+          dragTooltip: rule.isMatch ? 'MATCH 兜底规则固定在末尾' : '拖动排序',
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupRow extends StatelessWidget {
+  const _GroupRow({
+    super.key,
+    required this.group,
+    required this.index,
+    required this.editable,
+    required this.managed,
+    required this.onEdit,
+    required this.onEnabledChanged,
+  });
+
+  final Map<String, dynamic> group;
+  final int index;
+  final bool editable;
+  final bool managed;
+  final VoidCallback onEdit;
+  final ValueChanged<bool> onEnabledChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = group['name'] as String;
+    final enabled = isConfigGroupEnabled(group);
+    final protected = isProtectedConfigGroup(name);
+    final style = enabled
+        ? null
+        : TextStyle(
+            color: Theme.of(context)
+                .colorScheme
+                .onSurfaceVariant
+                .withValues(alpha: 0.75),
+          );
+    return ManagementCard(
+      compact: true,
+      child: ListTile(
+        minTileHeight: 64,
+        enabled: editable && !managed,
+        onTap: editable && !managed ? onEdit : null,
+        title: Tooltip(
+          message: name,
+          child: Text(name == 'AI 服务' ? '🧠 AI 服务' : name,
+              maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+        ),
+        subtitle: Text(
+          managed
+              ? '由链式节点管理'
+              : "${group['type']} · ${(group['proxies'] as List? ?? []).length} 个成员",
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: style,
+        ),
+        trailing: _ManagementRowControls(
+          index: index,
+          enabled: enabled,
+          switchTooltip: protected
+              ? '$name 始终启用'
+              : managed
+                  ? '由链式节点管理'
+                  : '$name 开关',
+          onEnabledChanged:
+              editable && !protected && !managed ? onEnabledChanged : null,
+          draggable: editable,
+          dragTooltip: '拖动排序',
+        ),
+      ),
+    );
+  }
+}
+
+class _ManagementRowControls extends StatelessWidget {
+  const _ManagementRowControls({
+    required this.index,
+    required this.enabled,
+    required this.switchTooltip,
+    required this.onEnabledChanged,
+    required this.draggable,
+    required this.dragTooltip,
+  });
+
+  final int index;
+  final bool enabled;
+  final String switchTooltip;
+  final ValueChanged<bool>? onEnabledChanged;
+  final bool draggable;
+  final String dragTooltip;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tooltip(
+            message: switchTooltip,
+            child: Switch(value: enabled, onChanged: onEnabledChanged),
+          ),
+          ReorderableDragStartListener(
+            enabled: draggable,
+            index: index,
+            child: Tooltip(
+              message: dragTooltip,
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Icon(Icons.drag_handle,
+                    size: 20,
+                    color: draggable ? null : Theme.of(context).disabledColor),
+              ),
+            ),
+          ),
+        ],
+      );
 }
 
 const _ruleTypes = [
@@ -285,23 +511,31 @@ const _ruleTypes = [
   'MATCH'
 ];
 
-Future<String?> _ruleDialog(
-    BuildContext context, String? initial, List<String> policies) async {
+Future<({String? text})?> _ruleDialog(
+    BuildContext context, String? initial, List<String> policies,
+    {required bool canAddMatch}) async {
+  final protectedMatch = initial != null && isMatchRule(initial);
   final parts = initial?.split(',') ?? [];
-  var type = parts.isEmpty ? 'DOMAIN-SUFFIX' : parts.first;
-  var advanced = !_ruleTypes.contains(type) || parts.contains('src');
+  var type = protectedMatch
+      ? 'MATCH'
+      : (parts.isEmpty ? 'DOMAIN-SUFFIX' : parts.first);
+  final savedPolicy = protectedMatch && parts.length > 1
+      ? parts[1].trim()
+      : initial == null
+          ? null
+          : rulePolicy(initial);
+  final missingPolicy = savedPolicy != null && !policies.contains(savedPolicy);
+  var advanced = !protectedMatch &&
+      (!_ruleTypes.contains(type) || parts.contains('src') || missingPolicy);
   if (advanced) type = 'DOMAIN-SUFFIX';
   var noResolve = parts.isNotEmpty && parts.last == 'no-resolve';
-  final policyIndex = parts.isEmpty ? -1 : rulePolicyIndex(parts);
-  var target = policyIndex > 0 && policies.contains(parts[policyIndex])
-      ? parts[policyIndex]
-      : 'DIRECT';
+  var target = missingPolicy ? 'DIRECT' : savedPolicy ?? 'DIRECT';
   final expression = TextEditingController(
       text: parts.length > 2 && !advanced ? parts[1] : '');
   final raw = TextEditingController(text: initial ?? '');
   String? error;
   try {
-    return await showDialog<String>(
+    return await showDialog<({String? text})>(
         context: context,
         builder: (context) => StatefulBuilder(
             builder: (context, update) => DialogTypography(
@@ -326,8 +560,10 @@ Future<String?> _ruleDialog(
                                     style:
                                         Theme.of(context).textTheme.bodyMedium),
                                 value: advanced,
-                                onChanged: (value) =>
-                                    update(() => advanced = value)),
+                                onChanged: protectedMatch
+                                    ? null
+                                    : (value) =>
+                                        update(() => advanced = value)),
                             const SizedBox(height: 10),
                             if (advanced)
                               TextField(
@@ -336,10 +572,7 @@ Future<String?> _ruleDialog(
                                   minLines: 2,
                                   maxLines: 6,
                                   decoration: managementFieldDecoration(
-                                          context, 'Mihomo 规则')
-                                      .copyWith(
-                                          helperText:
-                                              '支持 AND、OR、NOT、SUB-RULE 等复杂规则'))
+                                      context, 'Mihomo 规则'))
                             else ...[
                               DropdownButtonFormField<String>(
                                   style: Theme.of(context).textTheme.bodyMedium,
@@ -349,13 +582,18 @@ Future<String?> _ruleDialog(
                                       context, '规则类型'),
                                   items: [
                                     for (final item in _ruleTypes)
-                                      DropdownMenuItem(
-                                          value: item,
-                                          child: Text(item,
-                                              overflow: TextOverflow.ellipsis))
+                                      if (item != 'MATCH' ||
+                                          canAddMatch ||
+                                          protectedMatch)
+                                        DropdownMenuItem(
+                                            value: item,
+                                            child: Text(item,
+                                                overflow:
+                                                    TextOverflow.ellipsis))
                                   ],
-                                  onChanged: (value) =>
-                                      update(() => type = value!)),
+                                  onChanged: protectedMatch
+                                      ? null
+                                      : (value) => update(() => type = value!)),
                               if (type != 'MATCH') ...[
                                 const SizedBox(height: 10),
                                 TextField(
@@ -401,6 +639,14 @@ Future<String?> _ruleDialog(
                     TextButton(
                         onPressed: () => Navigator.pop(context),
                         child: const Text('取消')),
+                    if (initial != null && !protectedMatch)
+                      TextButton(
+                        style: TextButton.styleFrom(
+                            foregroundColor:
+                                Theme.of(context).colorScheme.error),
+                        onPressed: () => Navigator.pop(context, (text: null)),
+                        child: const Text('删除'),
+                      ),
                     FilledButton(
                         onPressed: () {
                           if (!advanced &&
@@ -428,7 +674,13 @@ Future<String?> _ruleDialog(
                             update(() => error = '请填写规则');
                             return;
                           }
-                          Navigator.pop(context, rule);
+                          if (isMatchRule(rule) &&
+                              !protectedMatch &&
+                              !canAddMatch) {
+                            update(() => error = '只能添加一条 MATCH 兜底规则');
+                            return;
+                          }
+                          Navigator.pop(context, (text: rule));
                         },
                         child: const Text('保存'))
                   ],
@@ -440,7 +692,7 @@ Future<String?> _ruleDialog(
   }
 }
 
-Future<String?> _groupDialog(
+Future<({String? content})?> _groupDialog(
     BuildContext context, String content, Map<String, dynamic>? initial) async {
   final initialFilter =
       readSubscriptionFilters(content)[initial?['name']] ?? '';
@@ -467,7 +719,7 @@ Future<String?> _groupDialog(
   var builtinPolicy = builtins.join('+');
   String? error;
   try {
-    return await showDialog<String>(
+    return await showDialog<({String? content})>(
         context: context,
         builder: (context) => StatefulBuilder(
             builder: (context, update) => DialogTypography(
@@ -553,8 +805,8 @@ Future<String?> _groupDialog(
                               TextField(
                                 style: Theme.of(context).textTheme.bodyMedium,
                                 controller: ports,
-                                decoration:
-                                    managementFieldDecoration(context, '1–65535'),
+                                decoration: managementFieldDecoration(
+                                    context, '1–65535'),
                               ),
                             ],
                             const SizedBox(height: 10),
@@ -616,6 +868,16 @@ Future<String?> _groupDialog(
                     TextButton(
                         onPressed: () => Navigator.pop(context),
                         child: const Text('取消')),
+                    if (initial != null &&
+                        !isProtectedConfigGroup(initial['name'] as String?))
+                      TextButton(
+                        style: TextButton.styleFrom(
+                            foregroundColor:
+                                Theme.of(context).colorScheme.error),
+                        onPressed: () =>
+                            Navigator.pop(context, (content: null)),
+                        child: const Text('删除'),
+                      ),
                     FilledButton(
                         onPressed: () {
                           final healthError = health.validate(type);
@@ -650,8 +912,8 @@ Future<String?> _groupDialog(
                               final selectedPorts =
                                   parseGroupFilterPorts(ports.text);
                               if (selectedPorts == null) {
-                                update(() => error =
-                                    '请输入 1–65535 的端口号，多个端口用逗号分隔');
+                                update(
+                                    () => error = '请输入 1–65535 的端口号，多个端口用逗号分隔');
                                 return;
                               }
                               selectedIpFilter =
@@ -666,11 +928,8 @@ Future<String?> _groupDialog(
                                 ipFilter: selectedIpFilter == initialIpFilter
                                     ? null
                                     : selectedIpFilter,
-                                filter: initial == null ||
-                                        filter.text.trim() != initialFilter
-                                    ? filter.text.trim()
-                                    : null);
-                            Navigator.pop(context, next);
+                                filter: filter.text.trim());
+                            Navigator.pop(context, (content: next));
                           } catch (failure) {
                             update(() => error = failure.toString());
                           }

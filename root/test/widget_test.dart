@@ -19,6 +19,7 @@ void main() {
   bool? savedIpv6;
   String? savedRootProxyMode;
   String? savedTunStack;
+  var bootAutoStartEnabled = false;
 
   setUp(() {
     running = false;
@@ -33,6 +34,7 @@ void main() {
     savedIpv6 = null;
     savedRootProxyMode = null;
     savedTunStack = null;
+    bootAutoStartEnabled = false;
     PackageInfo.setMockInitialValues(
       appName: 'Mclash Root',
       packageName: 'com.liuyihtu.mclash.root',
@@ -78,6 +80,10 @@ void main() {
           'createdAtEpochSeconds': 1,
         };
       }
+      if (call.method == 'setBootAutoStartEnabled') {
+        bootAutoStartEnabled = call.arguments['enabled'] as bool;
+        return null;
+      }
       if (call.method == 'exportDeviceRegistration') {
         registrationExports++;
         return 'content://test/root-device.json';
@@ -105,6 +111,7 @@ void main() {
         'isRunning' => running,
         'getProxyStatus' => proxyStatus,
         'getDebugLoggingEnabled' => false,
+        'getBootAutoStartEnabled' => bootAutoStartEnabled,
         'getTrafficStats' => <String, int>{'rxBytes': 0, 'txBytes': 0},
         _ => null,
       };
@@ -114,6 +121,39 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+  });
+
+  testWidgets('boot auto-start saves from settings while the proxy is running',
+      (tester) async {
+    running = true;
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    final entry = find.text('开机自启');
+    final toggle = find.widgetWithText(SwitchListTile, '开机后启动代理');
+    expect(toggle, findsNothing);
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(bootAutoStartEnabled, isTrue);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await tester.tap(entry);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(bootAutoStartEnabled, isFalse);
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    expect(nativeCalls.where(['start', 'stop', 'restart'].contains), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets(

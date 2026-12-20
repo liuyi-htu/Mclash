@@ -40,6 +40,10 @@ internal class AppPreferences(context: Context) {
         get() = preferences.getBoolean(KEY_DEBUG_LOGGING_ENABLED, false)
         set(value) = preferences.edit().putBoolean(KEY_DEBUG_LOGGING_ENABLED, value).apply()
 
+    var bootAutoStartEnabled: Boolean
+        get() = preferences.getBoolean("boot_auto_start_enabled", false)
+        set(value) = preferences.edit().putBoolean("boot_auto_start_enabled", value).apply()
+
     var delayTestUrl: String
         get() {
             val stored = preferences.getString(KEY_DELAY_TEST_URL, DEFAULT_DELAY_TEST_URL)
@@ -75,7 +79,8 @@ internal class AppPreferences(context: Context) {
         }
 
     var rootTunStack: String
-        get() = preferences.getString("root_tun_stack", "mixed")?.takeIf { it in RootRuntimeConfig.TUN_STACKS } ?: "mixed"
+        get() = preferences.getString("root_tun_stack", RootRuntimeConfig.DEFAULT_TUN_STACK)
+            ?.takeIf { it in RootRuntimeConfig.TUN_STACKS } ?: RootRuntimeConfig.DEFAULT_TUN_STACK
         set(value) {
             require(value in RootRuntimeConfig.TUN_STACKS) { "TUN 协议栈无效" }
             check(preferences.edit().putString("root_tun_stack", value).commit()) { "无法保存 TUN 协议栈" }

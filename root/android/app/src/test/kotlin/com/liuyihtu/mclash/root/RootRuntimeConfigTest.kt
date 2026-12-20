@@ -5,9 +5,42 @@ import org.junit.Test
 import org.yaml.snakeyaml.Yaml
 
 class RootRuntimeConfigTest {
-    @Test fun defaultTunStackIsMixed() {
+    @Test fun runtimeFiltersDisabledGroupsButKeepsProtectedGroups() {
+        val source = """
+            mclash-default-groups-version: 1
+            proxy-groups:
+            - {name: 🚀 国内, type: select, proxies: [DIRECT], mclash-disabled: true}
+            - {name: 🌍 国外, type: select, proxies: [DIRECT]}
+            - {name: AI 服务, type: select, proxies: [🌍 国外], mclash-disabled: true}
+            - {name: YouTube, type: select, proxies: [🌍 国外]}
+            - {name: Telegram, type: select, proxies: [🌍 国外], mclash-disabled: true}
+            rules: ['MATCH,🌍 国外']
+        """.trimIndent()
+        val runtime = Yaml().load<Map<String, Any>>(RootRuntimeConfig.build(source, false, ipv6 = true))
+        val groups = (runtime["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>()
+        assertEquals(listOf("🚀 国内", "🌍 国外", "YouTube", "GLOBAL"), groups.map { it["name"] })
+        assertTrue(groups.none { it.containsKey("mclash-disabled") })
+        assertFalse(runtime.containsKey("mclash-default-groups-version"))
+        assertEquals(listOf("MATCH,🌍 国外"), runtime["rules"])
+        val globalMembers = groups.last()["proxies"] as List<*>
+        assertFalse(globalMembers.contains("AI 服务"))
+        assertFalse(globalMembers.contains("Telegram"))
+    }
+
+    @Test fun runtimeOmitsDisabledRulesButKeepsMatch() {
+        val content = """
+            rules:
+            - DOMAIN,enabled.example,DIRECT
+            - mclash-disabled: DOMAIN,disabled.example,missing
+            - mclash-disabled: match,DIRECT
+        """.trimIndent()
+        val runtime = org.yaml.snakeyaml.Yaml().load<Map<String, Any>>(RootRuntimeConfig.build(content, false))
+        assertEquals(listOf("DOMAIN,enabled.example,DIRECT", "match,DIRECT"), runtime["rules"])
+    }
+
+    @Test fun defaultTunStackIsMips() {
         val runtime = Yaml().load<Map<String, Any>>(RootRuntimeConfig.build("proxies: []\n", false, tun = true))
-        assertEquals("mixed", (runtime["tun"] as Map<*, *>)["stack"])
+        assertEquals("mips", (runtime["tun"] as Map<*, *>)["stack"])
     }
 
     @Test fun ipv6EnablesDualStackDnsAndLoopbackOnlyTransparentListener() {

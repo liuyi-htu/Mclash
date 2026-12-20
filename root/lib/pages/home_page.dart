@@ -1009,6 +1009,47 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+  Future<void> _showBootAutoStartSettings() async {
+    try {
+      var enabled = await _service.getBootAutoStartEnabled();
+      if (!mounted) return;
+      var saving = false;
+      await showSettingsSheet<void>(
+        context: context,
+        builder: (_) => StatefulBuilder(
+          builder: (sheetContext, setSheetState) => DialogTypography(
+            child: SettingsSheetContent(
+              title: const Text('开机自启'),
+              content: SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text('开机后启动代理',
+                    style: Theme.of(sheetContext).textTheme.bodyMedium),
+                value: enabled,
+                onChanged: saving
+                    ? null
+                    : (value) async {
+                        setSheetState(() => saving = true);
+                        try {
+                          await _service.setBootAutoStartEnabled(value);
+                          enabled = value;
+                        } catch (error) {
+                          if (mounted) _showError(error);
+                        } finally {
+                          if (sheetContext.mounted) {
+                            setSheetState(() => saving = false);
+                          }
+                        }
+                      },
+              ),
+            ),
+          ),
+        ),
+      );
+    } catch (error) {
+      if (mounted) _showError(error);
+    }
+  }
+
   Future<void> _showDebugLogSettings() async {
     var enabled = _debugLoggingEnabled;
 
@@ -1286,6 +1327,7 @@ class _HomePageState extends State<HomePage>
               locked: !_settingsEditable,
               developerModeEnabled: _developerModeEnabled,
               onRootSettings: _showRootSettings,
+              onBootAutoStart: _showBootAutoStartSettings,
               sharingAvailable: _status == ProxyStatus.running,
               onNetworkSharing: () async {
                 await showSettingsSheet<void>(
@@ -1328,6 +1370,7 @@ class _SettingsPage extends StatelessWidget {
     required this.locked,
     required this.developerModeEnabled,
     required this.onRootSettings,
+    required this.onBootAutoStart,
     required this.sharingAvailable,
     required this.onNetworkSharing,
     required this.onCoreUpdate,
@@ -1343,6 +1386,7 @@ class _SettingsPage extends StatelessWidget {
   final bool developerModeEnabled;
   final Future<void> Function() onDeveloperSettings;
   final Future<void> Function() onRootSettings;
+  final Future<void> Function() onBootAutoStart;
   final Future<void> Function() onCoreUpdate;
   final Future<void> Function() onAppSelector;
   final Future<void> Function() onDebugLogs;
@@ -1374,6 +1418,10 @@ class _SettingsPage extends StatelessWidget {
         ]),
         const PulseSectionLabel('工具'),
         PulseSettingsGroup(children: [
+          SettingsCard(
+              icon: Icons.power_settings_new_rounded,
+              title: '开机自启',
+              onTap: onBootAutoStart),
           SettingsCard(
               icon: Icons.system_update_alt_rounded,
               title: '更新内核',

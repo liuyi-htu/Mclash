@@ -6,6 +6,16 @@ const _chainPrefix = '# Mclash 节点链路: ';
 const _globalPrefix = '# Mclash 全局链路: ';
 const _groupPrefix = '# Mclash 链路代理组: ';
 
+Object? _plainYamlValue(Object? value) {
+  if (value is Map) {
+    return {
+      for (final entry in value.entries) entry.key: _plainYamlValue(entry.value)
+    };
+  }
+  if (value is List) return value.map(_plainYamlValue).toList();
+  return value;
+}
+
 List<String> savedProxyNodeNames(String content) {
   final nodes = (loadYaml(content) as YamlMap)['proxies'] as List? ?? [];
   return nodes.map((node) => node['name'] as String).toList();
@@ -117,7 +127,7 @@ String _applyGlobalProxyChains(
       'proxy-groups'
     ], [
       for (final group in config['proxy-groups'] as List)
-        if (!oldGroups.containsKey(group['name'])) group
+        if (!oldGroups.containsKey(group['name'])) _plainYamlValue(group)
     ]);
   }
   var result = editor
@@ -195,7 +205,7 @@ String applySavedProxyChains(String content, String previous) {
   final names = nodes.map((node) => node['name'] as String).toSet();
   final groups = <dynamic>[
     for (final group in config['proxy-groups'] as List? ?? [])
-      if (!managed.containsKey(group['name'])) group,
+      if (!managed.containsKey(group['name'])) _plainYamlValue(group),
     for (final entry in managed.entries)
       {
         'name': entry.key,
@@ -409,7 +419,7 @@ String _applyProxyChainSets(String content, String previous,
       'proxy-groups'
     ], [
       for (final group in config['proxy-groups'] as List)
-        if (!oldGroups.containsKey(group['name'])) group
+        if (!oldGroups.containsKey(group['name'])) _plainYamlValue(group)
     ]);
   }
   final base = editor

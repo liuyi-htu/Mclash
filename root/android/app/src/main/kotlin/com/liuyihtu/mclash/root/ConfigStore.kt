@@ -5,6 +5,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import org.json.JSONArray
 import org.json.JSONObject
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -21,6 +24,7 @@ internal data class ConfigProfile(
     val subscriptionNames: Map<String, String> = emptyMap(),
     val subscriptionResolveDomains: Map<String, Boolean> = emptyMap(),
     val subscriptionInfos: Map<String, String> = emptyMap(),
+    val subscriptionWebsites: Map<String, String> = emptyMap(),
 )
 
 internal class ConfigStore(private val context: Context) {
@@ -119,6 +123,7 @@ internal class ConfigStore(private val context: Context) {
                 "subscriptionNames" to profile.subscriptionNames,
                 "subscriptionResolveDomains" to profile.subscriptionResolveDomains,
                 "subscriptionInfos" to profile.subscriptionInfos,
+                "subscriptionWebsites" to profile.subscriptionWebsites,
                 "active" to (profile.id == activeId),
                 "exists" to profileFile(profile.id).isFile,
             )
@@ -186,6 +191,7 @@ internal class ConfigStore(private val context: Context) {
             updatedAt = System.currentTimeMillis(),
             subscriptionUserInfo = download.userInfo,
             subscriptionInfos = download.userInfos,
+            subscriptionWebsites = download.websites,
             subscriptionResolveDomains = subscriptionResolveDomains.orEmpty().filterKeys { it in SubscriptionConfig.links(rawUrl) },
             subscriptionNames = subscriptionNames.orEmpty().filterKeys { it in SubscriptionConfig.links(rawUrl) }.mapValues { it.value.trim() },
         )
@@ -224,6 +230,7 @@ internal class ConfigStore(private val context: Context) {
             updatedAt = System.currentTimeMillis(),
             subscriptionUserInfo = download.userInfo,
             subscriptionInfos = download.userInfos,
+            subscriptionWebsites = download.websites,
             subscriptionResolveDomains = resolveDomains.filterKeys { it in SubscriptionConfig.links(rawUrl) },
             subscriptionNames = (subscriptionNames ?: profiles[index].subscriptionNames).filterKeys { it in SubscriptionConfig.links(rawUrl) }.mapValues { it.value.trim() },
         )
@@ -242,8 +249,10 @@ internal class ConfigStore(private val context: Context) {
         val index = profiles.indexOfFirst { it.id == id }
         require(index >= 0) { "找不到订阅配置" }
         val profile = profiles[index]
-        require(profile.type == TYPE_SUBSCRIPTION) { "这不是订阅配置" }
-        val links = SubscriptionConfig.links(profile.url ?: error("订阅链接不存在"))
+        val convertingLocal = profile.type == TYPE_LOCAL && oldUrl == null && order == null && url != null
+        require(profile.type == TYPE_SUBSCRIPTION || convertingLocal) { "这不是订阅配置" }
+        val links = if (convertingLocal) emptyList()
+            else SubscriptionConfig.links(profile.url ?: error("订阅链接不存在"))
         val next = links.toMutableList()
         val names = profile.subscriptionNames.toMutableMap()
         val resolutions = profile.subscriptionResolveDomains.toMutableMap()
@@ -277,11 +286,14 @@ internal class ConfigStore(private val context: Context) {
             json.keys().asSequence().associateWith { json.getString(it) }
         } else emptyMap()
         val download = downloadSubscription(
-            next.joinToString("\n"), profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
+            next.joinToString("\n"), if (convertingLocal) getContent(id)
+                else profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
             newUrl, cachedSources, profile.subscriptionInfos, downloadAll = false, resolveDomains = resolutions, previousLinks = links,
+            cachedWebsites = profile.subscriptionWebsites, retainExistingNodes = convertingLocal,
         )
-        val updated = profile.copy(url = next.joinToString("\n"), updatedAt = System.currentTimeMillis(),
-            subscriptionNames = names, subscriptionResolveDomains = resolutions, subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos)
+        val updated = profile.copy(type = TYPE_SUBSCRIPTION, url = next.joinToString("\n"), updatedAt = System.currentTimeMillis(),
+            subscriptionNames = names, subscriptionResolveDomains = resolutions, subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos,
+            subscriptionWebsites = download.websites)
         profiles[index] = updated
         writeConfigAndProfiles(id, download.bytes, profiles, download.sources)
         return updated
@@ -303,8 +315,10 @@ internal class ConfigStore(private val context: Context) {
             profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
             url, cachedSources, profile.subscriptionInfos, resolveDomains = profile.subscriptionResolveDomains,
             previousLinks = SubscriptionConfig.links(profile.url ?: error("订阅链接不存在")),
+            cachedWebsites = profile.subscriptionWebsites,
         )
-        val updated = profile.copy(updatedAt = System.currentTimeMillis(), subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos)
+        val updated = profile.copy(updatedAt = System.currentTimeMillis(), subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos,
+            subscriptionWebsites = download.websites)
         profiles[index] = updated
         writeConfigAndProfiles(id, download.bytes, profiles, download.sources)
         return updated
@@ -318,12 +332,19 @@ internal class ConfigStore(private val context: Context) {
         return file.readText(Charsets.UTF_8).removePrefix("\uFEFF")
     }
 
-    fun saveContent(id: String, content: String): ConfigProfile {
+    fun saveContent(id: String?, content: String): ConfigProfile {
         val profiles = readProfiles()
         val index = profiles.indexOfFirst { it.id == id }
-        require(index >= 0) { "找不到配置" }
+        val profile = if (id == null) {
+            check(profiles.isEmpty()) { "当前配置已变化，请重新扫码" }
+            ConfigProfile(UUID.randomUUID().toString(), "本地配置", TYPE_LOCAL, null, System.currentTimeMillis())
+        } else {
+            require(index >= 0) { "找不到配置" }
+            profiles[index].copy(updatedAt = System.currentTimeMillis())
+        }
         val bytes = content.removePrefix("\uFEFF").toByteArray(Charsets.UTF_8)
         validateYaml(bytes, "配置")
+        configsDirectory.mkdirs()
         val candidate = File.createTempFile("edit-", ".yaml", configsDirectory)
         try {
             candidate.writeBytes(bytes)
@@ -331,12 +352,12 @@ internal class ConfigStore(private val context: Context) {
         } finally {
             candidate.delete()
         }
-        val target = profileFile(id)
+        val target = profileFile(profile.id)
         if (target.isFile) target.copyTo(File(target.path + ".bak"), overwrite = true)
-        val updated = profiles[index].copy(updatedAt = System.currentTimeMillis())
-        profiles[index] = updated
-        writeConfigAndProfiles(id, bytes, profiles)
-        return updated
+        if (index == -1) profiles += profile else profiles[index] = profile
+        writeConfigAndProfiles(profile.id, bytes, profiles)
+        if (id == null) activeProfile()
+        return profile
     }
 
     fun testSubscriptionUrl(id: String): Map<String, Any?> {
@@ -436,9 +457,16 @@ internal class ConfigStore(private val context: Context) {
         QuickSettingsTileUpdater.request(context)
     }
 
-    private data class SubscriptionDownload(val bytes: ByteArray, val userInfo: String?, val sources: Map<String, String> = emptyMap(), val userInfos: Map<String, String> = emptyMap())
+    private data class SubscriptionDownload(
+        val bytes: ByteArray,
+        val userInfo: String?,
+        val sources: Map<String, String> = emptyMap(),
+        val userInfos: Map<String, String> = emptyMap(),
+        val website: String? = null,
+        val websites: Map<String, String> = emptyMap(),
+    )
 
-    private fun downloadSubscription(rawUrl: String, previousConfig: String? = null, selectedUrl: String? = null, cachedSources: Map<String, String> = emptyMap(), cachedUserInfos: Map<String, String> = emptyMap(), downloadAll: Boolean = true, resolveDomains: Map<String, Boolean> = emptyMap(), previousLinks: List<String> = emptyList()): SubscriptionDownload {
+    private fun downloadSubscription(rawUrl: String, previousConfig: String? = null, selectedUrl: String? = null, cachedSources: Map<String, String> = emptyMap(), cachedUserInfos: Map<String, String> = emptyMap(), downloadAll: Boolean = true, resolveDomains: Map<String, Boolean> = emptyMap(), previousLinks: List<String> = emptyList(), cachedWebsites: Map<String, String> = emptyMap(), retainExistingNodes: Boolean = false): SubscriptionDownload {
         val urls = SubscriptionConfig.links(rawUrl)
         require(selectedUrl == null || selectedUrl in urls) { "订阅链接不存在" }
         val route by lazy(::subscriptionRoute)
@@ -446,7 +474,7 @@ internal class ConfigStore(private val context: Context) {
         val sources = urls.mapIndexed { index, url ->
             val source = if ((!downloadAll && selectedUrl == null) || (selectedUrl != null && url != selectedUrl)) {
                 val cached = cachedSources[url] ?: error("缺少机场节点缓存，请先更新该机场")
-                SubscriptionDownload(cached.toByteArray(Charsets.UTF_8), cachedUserInfos[url])
+                SubscriptionDownload(cached.toByteArray(Charsets.UTF_8), cachedUserInfos[url], website = cachedWebsites[url])
             } else try {
                 downloadSubscriptionSource(url, route)
             } catch (error: Exception) {
@@ -467,10 +495,11 @@ internal class ConfigStore(private val context: Context) {
             if (dnsRoute == null) content else NodeDomainResolver.resolve(content, dnsRoute::lookup)
         })
         return SubscriptionDownload(
-            buildSubscriptionConfig(merged.toByteArray(Charsets.UTF_8), previousConfig, previousLinks, urls),
+            buildSubscriptionConfig(merged.toByteArray(Charsets.UTF_8), previousConfig, previousLinks, urls, retainExistingNodes),
             sources.singleOrNull()?.userInfo,
             urls.zip(sources.map { it.bytes.toString(Charsets.UTF_8) }).toMap(),
-            urls.zip(sources).mapNotNull { (url, source) -> source.userInfo?.let { url to it } }.toMap(),
+            userInfos = urls.zip(sources).mapNotNull { (url, source) -> source.userInfo?.let { url to it } }.toMap(),
+            websites = urls.zip(sources).mapNotNull { (url, source) -> source.website?.let { url to it } }.toMap(),
         )
     }
 
@@ -520,6 +549,7 @@ internal class ConfigStore(private val context: Context) {
             return SubscriptionDownload(
                 bytes = bytes,
                 userInfo = connection.getHeaderField("Subscription-Userinfo"),
+                website = connection.getHeaderField("Profile-Web-Page-Url")?.trim()?.takeIf(String::isNotEmpty),
             )
         } finally {
             connection.disconnect()
@@ -554,15 +584,16 @@ internal class ConfigStore(private val context: Context) {
         }
     }
 
+    fun defaultConfigContent(): String =
+        context.assets.open(DEFAULT_CONFIG_ASSET).bufferedReader().use { it.readText() }
+
     private fun buildSubscriptionConfig(
         bytes: ByteArray, previousConfig: String? = null,
         previousLinks: List<String> = emptyList(), links: List<String> = emptyList(),
+        retainExistingNodes: Boolean = false,
     ): ByteArray {
         validateYaml(bytes, "订阅")
-        val template = context.assets.open(DEFAULT_CONFIG_ASSET).use {
-            it.readBytes().toString(Charsets.UTF_8)
-        }
-        val generated = SubscriptionConfig.build(template, bytes.toString(Charsets.UTF_8), previousConfig, previousLinks, links)
+        val generated = SubscriptionConfig.build(defaultConfigContent(), bytes.toString(Charsets.UTF_8), previousConfig, previousLinks, links, retainExistingNodes)
             .toByteArray(Charsets.UTF_8)
         validateYaml(generated, "生成的订阅配置")
         return generated
@@ -663,6 +694,9 @@ internal class ConfigStore(private val context: Context) {
                 subscriptionInfos = item.optJSONObject("subscriptionInfos")?.let { infos ->
                     infos.keys().asSequence().associateWith { infos.getString(it) }
                 }.orEmpty(),
+                subscriptionWebsites = item.optJSONObject("subscriptionWebsites")?.let { websites ->
+                    websites.keys().asSequence().associateWith { websites.getString(it) }
+                }.orEmpty(),
             )
         }
         return profiles
@@ -681,7 +715,8 @@ internal class ConfigStore(private val context: Context) {
                     .put("subscriptionUserInfo", profile.subscriptionUserInfo ?: JSONObject.NULL)
                     .put("subscriptionNames", JSONObject(profile.subscriptionNames))
                     .put("subscriptionResolveDomains", JSONObject(profile.subscriptionResolveDomains))
-                    .put("subscriptionInfos", JSONObject(profile.subscriptionInfos)),
+                    .put("subscriptionInfos", JSONObject(profile.subscriptionInfos))
+                    .put("subscriptionWebsites", JSONObject(profile.subscriptionWebsites)),
             )
         }
         preferences.configProfilesJson = array.toString()
@@ -722,60 +757,14 @@ internal class ConfigStore(private val context: Context) {
         QuickSettingsTileUpdater.request(context)
     }
 
-    private fun parseProxyGroupOrder(yaml: String): List<String> {
-        val names = mutableListOf<String>()
-        var inProxyGroups = false
-        var baseIndent = -1
-
-        for (line in yaml.lineSequence()) {
-            if (line.trim().isEmpty()) continue
-
-            val indent = line.indexOfFirst { !it.isWhitespace() }
-                .takeIf { it >= 0 } ?: 0
-            val trimmed = line.trim()
-
-            if (!inProxyGroups) {
-                if (Regex("""^proxy-groups\s*:""").containsMatchIn(trimmed)) {
-                    inProxyGroups = true
-                    baseIndent = indent
-                }
-                continue
-            }
-
-            if (indent <= baseIndent && !trimmed.startsWith("-")) break
-
-            val candidate = when {
-                trimmed.startsWith("-") -> {
-                    val item = trimmed.removePrefix("-").trim()
-                    when {
-                        item.startsWith("name:") -> item.substringAfter("name:")
-                        item.startsWith("{") -> INLINE_NAME_REGEX.find(item)
-                            ?.groupValues
-                            ?.getOrNull(1)
-                        else -> null
-                    }
-                }
-                trimmed.startsWith("name:") -> trimmed.substringAfter("name:")
-                else -> null
-            }
-
-            cleanYamlValue(candidate)?.let { name ->
-                if (name.isNotEmpty()) names += name
-            }
-        }
-
-        return names.distinct()
-    }
-
-    private fun cleanYamlValue(value: String?): String? {
-        if (value == null) return null
-        return value
-            .substringBefore(" #")
-            .substringBefore(",")
-            .trim()
-            .trim('"', '\'')
-            .trim()
-    }
+    private fun parseProxyGroupOrder(content: String): List<String> = runCatching {
+        val config = Yaml(SafeConstructor(LoaderOptions())).load<Any>(content) as? Map<*, *>
+        (config?.get("proxy-groups") as? List<*>).orEmpty()
+            .filterIsInstance<Map<*, *>>()
+            .filter(::isRuntimeGroupEnabled)
+            .mapNotNull { it["name"] as? String }
+            .distinct()
+    }.getOrDefault(emptyList())
 
     private fun migrateLegacyConfig() {
         configsDirectory.mkdirs()
@@ -805,6 +794,5 @@ internal class ConfigStore(private val context: Context) {
         private val MIHOMO_KEY_REGEX = Regex(
             "(?m)^\\s*(proxies|proxy-providers|proxy-groups|rules|rule-providers|mixed-port|port|socks-port|mode|dns|tun)\\s*:",
         )
-        private val INLINE_NAME_REGEX = Regex("""(?:^|[,{]\s*)name\s*:\s*([^,}]+)""")
     }
 }

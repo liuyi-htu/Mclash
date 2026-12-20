@@ -14,6 +14,8 @@ dependencies:
   yaml_edit: ^2.2.4
   package_info_plus: ^8.3.1
   url_launcher: ^6.3.2
+  # Keep the scanner compatible with the existing Android Gradle plugin.
+  mobile_scanner: 6.0.10
   # Newer releases require Android Gradle Plugin 8.9.1 or later.
   url_launcher_android: 6.3.20
 

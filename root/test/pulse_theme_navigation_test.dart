@@ -43,7 +43,12 @@ void main() {
     expect(find.text('Pulse'), findsNothing);
     expect(find.text('设置'), findsNWidgets(2));
     expect(find.text('Simple'), findsNothing);
-    expect(find.byType(SettingsCard), findsNWidgets(7));
+    expect(find.byType(SettingsCard), findsNWidgets(8));
+    expect(find.widgetWithText(SettingsCard, '开机自启'), findsOneWidget);
+    final toolsTop = tester.getTopLeft(find.text('工具')).dy;
+    final autoStartTop = tester.getTopLeft(find.text('开机自启')).dy;
+    expect(autoStartTop, greaterThan(toolsTop));
+    expect(autoStartTop, lessThan(tester.getTopLeft(find.text('更新内核')).dy));
     expect(find.byType(ListTile), findsNothing);
     expect(find.byIcon(Icons.chevron_right), findsNothing);
     expect(find.byType(AlertDialog), findsNothing);

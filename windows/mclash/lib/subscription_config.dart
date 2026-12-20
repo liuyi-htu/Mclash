@@ -2,7 +2,13 @@ import 'yaml_paths.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 import 'subscription_filter.dart';
-import 'config_management.dart' show rulePolicy, replaceRulePolicy;
+import 'config_management.dart'
+    show
+        rulePolicy,
+        replaceRulePolicy,
+        configRuleEntries,
+        isDisabledDefaultGroup;
+import 'config_rule.dart';
 import 'subscription_host.dart';
 import 'node_link.dart';
 import 'proxy_chain.dart';
@@ -96,12 +102,17 @@ String _migrateAirportReferences(String content, List downloaded,
   void updateRules(List<Object> path, Object? rules) {
     if (rules is! List) return;
     for (var i = 0; i < rules.length; i++) {
-      final rule = rules[i];
-      if (rule is! String) continue;
+      final entry = rules[i];
+      final rule = entry is String ? entry : disabledRuleText(entry);
+      if (rule == null) continue;
       final policy = rulePolicy(rule);
       final updated = renames[policy];
       if (policy != null && updated != null) {
-        editor.update([...path, i], replaceRulePolicy(rule, policy, updated));
+        editor.update(
+            [...path, i],
+            ConfigRule(replaceRulePolicy(rule, policy, updated),
+                    enabled: entry is String)
+                .toYaml());
       }
     }
   }
@@ -178,7 +189,8 @@ String mergeSubscriptionSources(List<String> sources) {
 String buildSubscriptionConfig(String template, String subscription,
     {String? previousConfig,
     List<String> previousLinks = const [],
-    List<String> links = const []}) {
+    List<String> links = const [],
+    bool retainExistingNodes = false}) {
   final source = loadYaml(mergeSubscriptionSources([subscription]));
   final downloaded = source is YamlMap ? source['proxies'] : null;
   if (downloaded is! YamlList || downloaded.isEmpty) {
@@ -187,6 +199,13 @@ String buildSubscriptionConfig(String template, String subscription,
     );
   }
   if (previousConfig != null) {
+    if (retainExistingNodes) {
+      final existingNodes =
+          (loadYaml(previousConfig) as YamlMap)['proxies'] as List? ?? const [];
+      previousConfig = writeManualNodeNames(previousConfig, [
+        for (final node in existingNodes) node['name'] as String,
+      ]);
+    }
     previousConfig = _migrateAirportReferences(
         previousConfig, downloaded, previousLinks, links);
   }
@@ -212,7 +231,8 @@ String buildSubscriptionConfig(String template, String subscription,
     }..removeAll(names);
     final subRules = previous['sub-rules'] as Map? ?? {};
     for (final rule in [
-      ...List<String>.from(previous['rules'] as List? ?? []),
+      for (final rule in configRuleEntries(previousConfig))
+        if (rule.enabled) rule.text,
       for (final rules in subRules.values) ...List<String>.from(rules as List)
     ]) {
       final target = rulePolicy(rule);
@@ -223,7 +243,13 @@ String buildSubscriptionConfig(String template, String subscription,
   }
   final configContent = previousConfig ?? template;
   final config = loadYaml(configContent) as YamlMap;
-  final groups = config['proxy-groups'] as YamlList;
+  final originalGroups = config['proxy-groups'] as List? ?? const [];
+  final groups = previousConfig != null
+      ? originalGroups
+      : originalGroups
+          .where((group) =>
+              !names.contains(group['name']) || !isDisabledDefaultGroup(group))
+          .toList();
   final reserved = <String>{
     'DIRECT',
     'REJECT',
@@ -237,20 +263,40 @@ String buildSubscriptionConfig(String template, String subscription,
     throw const FormatException('订阅节点名称与默认策略冲突');
   }
   final editor = YamlEditor(configContent);
-  if (config.containsKey('proxy-providers')) editor.remove(['proxy-providers']);
+  final hasLocalProviders =
+      previousConfig != null && config['proxy-providers'] is Map;
+  if (!hasLocalProviders && config.containsKey('proxy-providers')) {
+    editor.remove(['proxy-providers']);
+  }
+  if (groups.length != originalGroups.length) {
+    editor.update(['proxy-groups'], _plainSubscriptionValue(groups));
+  }
   editor.update(['proxies'], nodes);
-  final filters = readSubscriptionFilters(configContent);
+  final filters = readSubscriptionFilters(configContent)
+    ..removeWhere((name, _) => !groups.any((group) => group['name'] == name));
   for (var i = 0; i < groups.length; i++) {
     final group = groups[i] as YamlMap;
-    if (group.containsKey('use')) editor.remove(['proxy-groups', i, 'use']);
+    final usesProviders = hasLocalProviders &&
+        ((group['use'] as List?)?.isNotEmpty == true ||
+            group['include-all'] == true ||
+            group['include-all-providers'] == true);
+    if (usesProviders) {
+      filters.remove(group['name']);
+    } else if (group.containsKey('use')) {
+      editor.remove(['proxy-groups', i, 'use']);
+    }
     final selected = (group['proxies'] as List? ?? [])
         .where((name) => names.contains(name) || reserved.contains(name))
         .toList();
-    editor.update(
-        ['proxy-groups', i, 'proxies'],
-        selected.isEmpty && !filters.containsKey(group['name'])
-            ? ['DIRECT']
-            : selected);
+    if (!usesProviders || group.containsKey('proxies')) {
+      editor.update(
+          ['proxy-groups', i, 'proxies'],
+          selected.isEmpty &&
+                  !usesProviders &&
+                  !filters.containsKey(group['name'])
+              ? ['DIRECT']
+              : selected);
+    }
   }
   final filtered = applySubscriptionFilters(editor.toString(), filters);
   final host = readSubscriptionHost(previousConfig ?? template);

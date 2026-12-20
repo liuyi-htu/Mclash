@@ -60,6 +60,12 @@ class NativeProxyService implements ProxyPlatformService {
   @override
   Future<String> getConfigContent(String id) => _delegate.getConfigContent(id);
   @override
+  Future<String> getDefaultConfigContent() =>
+      _delegate.getDefaultConfigContent();
+  @override
+  Future<List<ConfigProfile>> createConfigContent(String content) =>
+      _delegate.createConfigContent(content);
+  @override
   Future<List<ConfigProfile>> saveConfigContent({
     required String id,
     required String content,

@@ -11,6 +11,52 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
 
+  test('first scanned node and airport are saved to the same configuration',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('scan-airport-');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    server.listen((request) async {
+      request.response.write(
+          'proxies: [{name: Remote, type: http, server: remote.example, port: 80}]');
+      await request.response.close();
+    });
+    final service = WindowsProxyPlatformService(
+        dataDir: dir.path,
+        serviceProcessRunner: (_, __) async =>
+            ProcessResult(1, 0, '{"state":"stopped"}', ''));
+    const local = '''
+proxies: [{name: Local, type: http, server: local.example, port: 80}]
+proxy-groups: [{name: Choose, type: select, proxies: [Local]}]
+rules: ['MATCH,Choose']
+''';
+    try {
+      final settings = File('${dir.path}\\settings.json');
+      await service.createConfigContent(local);
+      final initial = jsonDecode(await settings.readAsString()) as Map;
+      final id = initial['activeProfile'] as String;
+      expect(initial['profileTypes'], {id: 'local'});
+      final url = 'http://127.0.0.1:${server.port}/sub';
+      await service.editSubscriptionAirport(id, name: '扫码机场', url: url);
+      final updated = jsonDecode(await settings.readAsString()) as Map;
+      expect(updated['activeProfile'], id);
+      expect(updated['profileTypes'], {id: 'subscription'});
+      expect(updated['profileUrls'], {id: url});
+      expect(updated['profileSubscriptionNames'][id], {url: '扫码机场'});
+      final content = loadYaml(await service.getConfigContent(id)) as YamlMap;
+      expect((content['proxies'] as List).map((node) => node['name']),
+          ['Local', 'Remote']);
+      expect(content['rules'], ['MATCH,Choose']);
+    } finally {
+      await server.close(force: true);
+      for (final entry in dir.parent.listSync()) {
+        if (entry.path.startsWith('${dir.path}\\')) {
+          await entry.delete(recursive: true);
+        }
+      }
+      await dir.delete(recursive: true);
+    }
+  });
+
   test(
       'one airport config rejects duplicates and allows re-adding after deletion',
       () async {
@@ -93,6 +139,8 @@ void main() {
     var failSecond = false;
     var firstUsage = 'upload=0;download=10;total=1000;expire=0';
     var secondUsage = 'upload=0;download=20;total=2000;expire=0';
+    var firstWebsite = 'https://first-airport.example/';
+    var secondWebsite = 'https://second-airport.example/';
     server.listen((request) async {
       final path = request.uri.path;
       counts[path] = (counts[path] ?? 0) + 1;
@@ -101,6 +149,10 @@ void main() {
       } else {
         request.response.headers.set(
             'Subscription-Userinfo', path == '/a' ? firstUsage : secondUsage);
+        if (path != '/c') {
+          request.response.headers.set('Profile-Web-Page-Url',
+              path == '/a' ? firstWebsite : secondWebsite);
+        }
         final name = path == '/a' ? '香港' : secondName;
         request.response.write(
             'proxies: [{name: $name, type: http, server: example.org, port: 80, dialer-proxy: Airport, udp: true}]\nproxy-groups: [{name: Airport, type: select, proxies: [DIRECT]}]\ndns: {enable: false}\nrules: ["MATCH,Airport"]');
@@ -126,6 +178,10 @@ void main() {
           {first: '第一机场', second: '第二机场'});
       expect(state['profileSubscriptionInfos'][id],
           {first: firstUsage, second: secondUsage});
+      expect(
+          jsonDecode(
+              await settings.readAsString())['profileSubscriptionWebsites'][id],
+          {first: firstWebsite, second: secondWebsite});
       expect(state['activeProfile'], id);
       expect(state['activeMihomoProfile'], id);
       final profile = File('${dir.path}\\profiles\\$id');
@@ -151,8 +207,15 @@ void main() {
       firstUsage =
           'total=9000;expire=0'; // An unselected airport must not be downloaded.
       secondUsage = 'upload=0;download=30;total=2000;expire=0';
+      final cachedFirstWebsite = firstWebsite;
+      firstWebsite = 'https://first-airport.example/new';
+      secondWebsite = 'https://second-airport.example/new';
       await service.refreshSubscription(id, url: second);
       expect(counts, {'/a': 1, '/b': 2});
+      expect(
+          jsonDecode(
+              await settings.readAsString())['profileSubscriptionWebsites'][id],
+          {first: cachedFirstWebsite, second: secondWebsite});
       expect(
           jsonDecode(await settings.readAsString())['profileSubscriptionInfos']
               [id],
@@ -185,6 +248,10 @@ void main() {
       expect(counts,
           beforeOrderRequests); // Reordering uses the existing node cache.
       expect(names(await profile.readAsString()), ['¹^日本', '²^香港']);
+      expect(
+          jsonDecode(
+              await settings.readAsString())['profileSubscriptionWebsites'][id],
+          {first: cachedFirstWebsite, second: secondWebsite});
       await service.editSubscriptionAirport(id,
           oldUrl: first, name: '第一机场更名', url: first);
       expect(counts['/b'], beforeOrderRequests['/b']);
@@ -201,6 +268,10 @@ void main() {
       await service.editSubscriptionAirport(id,
           oldUrl: first, name: '第三机场', url: third);
       expect(counts['/c'], 1);
+      expect(
+          jsonDecode(
+              await settings.readAsString())['profileSubscriptionWebsites'][id],
+          {second: secondWebsite});
       expect(counts['/b'], beforeOrderRequests['/b']);
       expect(
           jsonDecode(await settings.readAsString())['profileSubscriptionNames']

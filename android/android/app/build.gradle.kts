@@ -75,6 +75,9 @@ android {
 
     packaging {
         jniLibs {
+            if (providers.gradleProperty("target-platform").orNull == "android-arm64") {
+                excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
+            }
             // The official mihomo executable is packaged as libmihomo.so so Android
             // extracts it into applicationInfo.nativeLibraryDir with execute permission.
             useLegacyPackaging = true

@@ -16,6 +16,8 @@ internal object VpnDnsRuntime {
         val loaded = yaml.load<Any>(source)
         require(loaded is Map<*, *>) { "配置必须是 YAML 映射" }
         val config = loaded.entries.associateTo(linkedMapOf<String, Any?>()) { (k, v) -> k.toString() to v }
+        filterRuntimeRules(config)
+        filterRuntimeGroups(config)
         val dns = (config["dns"] as? Map<*, *>)?.entries
             ?.associateTo(linkedMapOf<String, Any?>()) { (k, v) -> k.toString() to v }
             ?: linkedMapOf()

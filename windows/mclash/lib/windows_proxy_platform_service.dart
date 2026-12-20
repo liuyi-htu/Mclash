@@ -8,7 +8,12 @@ import 'package:flutter/services.dart';
 import 'subscription_config.dart';
 import 'bundled_dashboard.dart';
 import 'subscription_filter.dart';
-import 'config_management.dart' show orderRuntimeMetadata;
+import 'config_management.dart'
+    show
+        configGroupDefaultsVersionKey,
+        orderRuntimeMetadata,
+        runtimeConfigGroups;
+import 'config_rule.dart';
 import 'proxy_chain.dart' show runtimeProxyChainComments;
 import 'subscription_links.dart';
 import 'subscription_network.dart';
@@ -756,6 +761,9 @@ public static class WinInetProxy {
           subscriptionInfos: Map<String, String>.from(
               _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ??
                   const {}),
+          subscriptionWebsites: Map<String, String>.from(
+              _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
+                  const {}),
           active: active == id,
           exists: true,
           updatedAt: stat.modified.millisecondsSinceEpoch,
@@ -861,6 +869,13 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
     try {
       final editor = YamlEditor(secured);
+      final rules = runtimeRules(document['rules']);
+      if (rules != null) editor.update(['rules'], rules);
+      final groups = runtimeConfigGroups(document['proxy-groups']);
+      if (groups != null) editor.update(['proxy-groups'], groups);
+      if (document.containsKey(configGroupDefaultsVersionKey)) {
+        editor.remove([configGroupDefaultsVersionKey]);
+      }
       editor.update(<Object>['external-controller'],
           connection?.controller ?? CoreConnectionSettings.defaultController);
       editor.update(<Object>['secret'], connection?.secret ?? '');
@@ -940,6 +955,11 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     CoreConnectionSettings? connection,
   }) {
     final runtime = _plainYamlMap(document);
+    final rules = runtimeRules(runtime['rules']);
+    if (rules != null) runtime['rules'] = rules;
+    final groups = runtimeConfigGroups(runtime['proxy-groups']);
+    if (groups != null) runtime['proxy-groups'] = groups;
+    runtime.remove(configGroupDefaultsVersionKey);
     runtime['external-controller'] =
         connection?.controller ?? CoreConnectionSettings.defaultController;
     runtime['secret'] = connection?.secret ?? '';
@@ -1107,6 +1127,34 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       File(_profilePath(id)).readAsString();
 
   @override
+  Future<String> getDefaultConfigContent() =>
+      rootBundle.loadString('assets/default-config.yaml');
+
+  @override
+  Future<List<ConfigProfile>> createConfigContent(String content) async {
+    _configWrites++;
+    try {
+      await _requireConfigEditable();
+      final state = await _readSettings();
+      if (state['activeProfile'] != null) {
+        throw StateError('当前配置已变化，请重新扫码');
+      }
+      final id = 'local-${DateTime.now().microsecondsSinceEpoch}.yaml';
+      await _ensureDirectories();
+      await _validateSavedConfig(await _runtimeConfigForCurrentMode(content));
+      await _saveProfile(id, content, {
+        'activeProfile': id,
+        'activeMihomoProfile': id,
+        'profileNames': _stateMap(state, 'profileNames')..[id] = '本地配置',
+        'profileTypes': _stateMap(state, 'profileTypes')..[id] = 'local',
+      });
+      return getConfigs();
+    } finally {
+      _configWrites--;
+    }
+  }
+
+  @override
   Future<List<ConfigProfile>> saveConfigContent({
     required String id,
     required String content,
@@ -1119,41 +1167,45 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       }
       _profilePath(id);
       final runtime = await _runtimeConfigForCurrentMode(content);
-      final candidate = File(
-        '$_dataDir\\validate-${DateTime.now().microsecondsSinceEpoch}.yaml',
-      );
+      await _validateSavedConfig(runtime);
+      final state = await _readSettings();
+      final profile = File(_profilePath(id));
+      final oldContent = await profile.readAsString();
+      await _requireConfigEditable();
+      await _replaceConfig(profile, content);
       try {
-        await candidate.writeAsString(runtime, flush: true);
-        final executable =
-            '${File(Platform.resolvedExecutable).parent.path}\\mihomo.exe';
-        final arguments = <String>['-t', '-d', _dataDir, '-f', candidate.path];
-        final result =
-            await (_serviceProcessRunner?.call(executable, arguments) ??
-                Process.run(executable, arguments, workingDirectory: _dataDir));
-        if (result.exitCode != 0) {
-          throw FormatException(
-            '运行配置校验失败（行号对应生成的运行配置）：\n${result.stdout}\n${result.stderr}',
-          );
+        if (state['activeProfile'] == id && !await _runtimeIsActive()) {
+          await _replaceConfig(File(_configPath), runtime);
         }
-        final state = await _readSettings();
-        final profile = File(_profilePath(id));
-        final oldContent = await profile.readAsString();
-        await _requireConfigEditable();
-        await _replaceConfig(profile, content);
-        try {
-          if (state['activeProfile'] == id && !await _runtimeIsActive()) {
-            await _replaceConfig(File(_configPath), runtime);
-          }
-        } catch (_) {
-          await _replaceConfig(profile, oldContent);
-          rethrow;
-        }
-      } finally {
-        if (await candidate.exists()) await candidate.delete();
+      } catch (_) {
+        await _replaceConfig(profile, oldContent);
+        rethrow;
       }
       return getConfigs();
     } finally {
       _configWrites--;
+    }
+  }
+
+  Future<void> _validateSavedConfig(String runtime) async {
+    final candidate = File(
+      '$_dataDir\\validate-${DateTime.now().microsecondsSinceEpoch}.yaml',
+    );
+    try {
+      await candidate.writeAsString(runtime, flush: true);
+      final executable =
+          '${File(Platform.resolvedExecutable).parent.path}\\mihomo.exe';
+      final arguments = <String>['-t', '-d', _dataDir, '-f', candidate.path];
+      final result =
+          await (_serviceProcessRunner?.call(executable, arguments) ??
+              Process.run(executable, arguments, workingDirectory: _dataDir));
+      if (result.exitCode != 0) {
+        throw FormatException(
+          '运行配置校验失败（行号对应生成的运行配置）：\n${result.stdout}\n${result.stderr}',
+        );
+      }
+    } finally {
+      if (await candidate.exists()) await candidate.delete();
     }
   }
 
@@ -1229,6 +1281,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         ..remove(id),
       'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
         ..remove(id),
+      'profileSubscriptionWebsites':
+          _stateMap(state, 'profileSubscriptionWebsites')..remove(id),
       if (deletingDefault) 'defaultProfileDeleted': true,
       if (deletingActive) 'activeProfile': null,
       if (state['activeMihomoProfile'] == id) 'activeMihomoProfile': null,
@@ -1382,14 +1436,17 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       String? selectedUrl,
       Map<String, String> cachedSources = const {},
       Map<String, String> cachedUserInfos = const {},
+      Map<String, String> cachedWebsites = const {},
       Map<String, bool> resolveDomains = const {},
-      bool downloadAll = true}) async {
+      bool downloadAll = true,
+      bool retainExistingNodes = false}) async {
     final links = subscriptionLinks(url);
     if (selectedUrl != null && !links.contains(selectedUrl)) {
       throw ArgumentError('订阅链接不存在');
     }
     final sources = <String, String>{};
     final userInfos = <String, String>{};
+    final websites = <String, String>{};
     final downloads = <_SubscriptionDownload>[];
     Future<SubscriptionNetwork>? network;
     Future<SubscriptionNetwork> route() => network ??= _subscriptionNetwork();
@@ -1404,6 +1461,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         if (cachedUserInfos[link] != null) {
           userInfos[link] = cachedUserInfos[link]!;
         }
+        if (cachedWebsites[link] case final website?) {
+          websites[link] = website;
+        }
       } else {
         try {
           final download =
@@ -1412,6 +1472,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           sources[link] = download.content;
           if (download.subscriptionUserInfo != null) {
             userInfos[link] = download.subscriptionUserInfo!;
+          }
+          if (download.website case final website? when website.isNotEmpty) {
+            websites[link] = website;
           }
         } catch (error) {
           if (links.length == 1) rethrow;
@@ -1434,11 +1497,12 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     }
     return _SubscriptionDownload(
       content: buildSubscriptionConfig(
-        await rootBundle.loadString('assets/default-config.yaml'),
+        await getDefaultConfigContent(),
         mergeSubscriptionSources(effectiveSources),
         previousConfig: previousConfig,
         previousLinks: previousLinks,
         links: links,
+        retainExistingNodes: retainExistingNodes,
       ),
       responseTimeMs:
           downloads.fold(0, (sum, download) => sum + download.responseTimeMs),
@@ -1448,6 +1512,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       subscriptionUserInfo: links.length == 1 ? userInfos[links.single] : null,
       sources: sources,
       subscriptionInfos: userInfos,
+      subscriptionWebsites: websites,
     );
   }
 
@@ -1500,6 +1565,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           contentType: contentType,
           contentLength: bytes.length,
           subscriptionUserInfo: response.headers.value('subscription-userinfo'),
+          website:
+              response.headers['profile-web-page-url']?.firstOrNull?.trim(),
         );
       })();
     } on TimeoutException {
@@ -1525,17 +1592,21 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   Future<void> _saveSubscription(String id, _SubscriptionDownload download,
-      Map<String, dynamic> changes) async {
+          Map<String, dynamic> changes) =>
+      _saveProfile(id, download.content, changes, sources: download.sources);
+
+  Future<void> _saveProfile(
+      String id, String content, Map<String, dynamic> changes,
+      {Map<String, String>? sources}) async {
     _configWrites++;
     try {
       final state = await _readSettings();
       final files = <File, String>{
-        File(_profilePath(id)): download.content,
-        _subscriptionCache(id): jsonEncode(download.sources),
+        File(_profilePath(id)): content,
+        if (sources != null) _subscriptionCache(id): jsonEncode(sources),
         if ((changes['activeProfile'] ?? state['activeProfile']) == id &&
             !await _runtimeIsActive())
-          File(_configPath):
-              await _runtimeConfigForCurrentMode(download.content),
+          File(_configPath): await _runtimeConfigForCurrentMode(content),
       };
       final previous = <File, String?>{};
       for (final file in files.keys) {
@@ -1641,6 +1712,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         },
       'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
         ..[id] = download.subscriptionInfos,
+      'profileSubscriptionWebsites':
+          _stateMap(state, 'profileSubscriptionWebsites')
+            ..[id] = download.subscriptionWebsites,
       'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
         ..[id] = download.subscriptionUserInfo,
     });
@@ -1696,6 +1770,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         },
       'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
         ..[id] = download.subscriptionInfos,
+      'profileSubscriptionWebsites':
+          _stateMap(state, 'profileSubscriptionWebsites')
+            ..[id] = download.subscriptionWebsites,
       'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
         ..[id] = download.subscriptionUserInfo,
     });
@@ -1711,11 +1788,17 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       bool? resolveDomains}) async {
     await _requireConfigEditable();
     final state = await _readSettings();
-    if (_stateMap(state, 'profileTypes')[id] != 'subscription') {
+    final types = _stateMap(state, 'profileTypes');
+    final type = types[id] ?? (state['activeProfile'] == id ? 'local' : null);
+    final convertingLocal =
+        type == 'local' && oldUrl == null && order == null && url != null;
+    if (type != 'subscription' && !convertingLocal) {
       throw StateError('这不是订阅配置');
     }
-    final links = subscriptionLinks(
-        _stateMap(state, 'profileUrls')[id]?.toString() ?? '');
+    final links = convertingLocal
+        ? <String>[]
+        : subscriptionLinks(
+            _stateMap(state, 'profileUrls')[id]?.toString() ?? '');
     final next = [...links];
     final names = Map<String, String>.from(
         _stateMap(state, 'profileSubscriptionNames')[id] as Map? ?? const {});
@@ -1765,15 +1848,22 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final download = await _downloadSubscription(
       next.join('\n'),
       previousLinks: links,
-      previousConfig: await _subscriptionContent(id),
+      previousConfig: convertingLocal
+          ? await getConfigContent(id)
+          : await _subscriptionContent(id),
+      retainExistingNodes: convertingLocal,
       selectedUrl: newUrl,
       cachedSources: await _readSubscriptionCache(id),
       cachedUserInfos: Map<String, String>.from(
           _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ?? const {}),
+      cachedWebsites: Map<String, String>.from(
+          _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
+              const {}),
       downloadAll: false,
       resolveDomains: resolutions,
     );
     await _saveSubscription(id, download, {
+      if (convertingLocal) 'profileTypes': types..[id] = 'subscription',
       'profileSubscriptionResolveDomains':
           _stateMap(state, 'profileSubscriptionResolveDomains')
             ..[id] = resolutions,
@@ -1782,6 +1872,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         ..[id] = names,
       'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
         ..[id] = download.subscriptionInfos,
+      'profileSubscriptionWebsites':
+          _stateMap(state, 'profileSubscriptionWebsites')
+            ..[id] = download.subscriptionWebsites,
       'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
         ..[id] = download.subscriptionUserInfo,
     });
@@ -1809,11 +1902,17 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             url == null ? const {} : await _readSubscriptionCache(id),
         cachedUserInfos: Map<String, String>.from(
             _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ??
+                const {}),
+        cachedWebsites: Map<String, String>.from(
+            _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
                 const {}));
     await _requireConfigEditable();
     await _saveSubscription(id, download, {
       'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
         ..[id] = download.subscriptionInfos,
+      'profileSubscriptionWebsites':
+          _stateMap(state, 'profileSubscriptionWebsites')
+            ..[id] = download.subscriptionWebsites,
       'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
         ..[id] = download.subscriptionUserInfo
     });
@@ -1854,6 +1953,8 @@ class _SubscriptionDownload {
     this.subscriptionUserInfo,
     this.sources = const {},
     this.subscriptionInfos = const {},
+    this.website,
+    this.subscriptionWebsites = const {},
   });
 
   final String content;
@@ -1864,6 +1965,8 @@ class _SubscriptionDownload {
   final String? subscriptionUserInfo;
   final Map<String, String> sources;
   final Map<String, String> subscriptionInfos;
+  final String? website;
+  final Map<String, String> subscriptionWebsites;
 }
 
 class _RuntimePreferences {

@@ -13,9 +13,10 @@ internal object RootRuntimeConfig {
     const val IPV6_DNS_TPROXY_PORT = 17895
     const val CONTROLLER_PORT = 9090
     const val BYPASS_MARK = 0x40000000
+    const val DEFAULT_TUN_STACK = "mips"
     val TUN_STACKS = setOf("mixed", "system", "gvisor", "mips")
 
-    fun build(source: String, debug: Boolean, mode: String? = null, ipv6: Boolean = false, tun: Boolean = false, tunStack: String = "mixed", connection: CoreConnectionSettings = CoreConnectionSettings()): String {
+    fun build(source: String, debug: Boolean, mode: String? = null, ipv6: Boolean = false, tun: Boolean = false, tunStack: String = DEFAULT_TUN_STACK, connection: CoreConnectionSettings = CoreConnectionSettings()): String {
         connection.validate()
         require(tunStack in TUN_STACKS) { "TUN 协议栈无效" }
         val loader = Yaml(SafeConstructor(LoaderOptions().apply {
@@ -30,6 +31,8 @@ internal object RootRuntimeConfig {
             require(key is String) { "配置字段必须是字符串" }
             if (key !in CONTROLLED_KEYS) config[key] = value
         }
+        filterRuntimeRules(config)
+        filterRuntimeGroups(config)
         if (mode != null && RootRuntimeMode.valid(mode)) config["mode"] = mode
         val dns = linkedMapOf<String, Any?>()
         (original["dns"] as? Map<*, *>)?.forEach { (key, value) ->

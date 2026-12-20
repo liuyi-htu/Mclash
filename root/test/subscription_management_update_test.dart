@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/core/models.dart';
 import 'package:mclash/shared/subscription_management_page.dart';
@@ -19,6 +20,65 @@ const profile = ConfigProfile(
 );
 
 void main() {
+  testWidgets('airport link opens the website for its card', (tester) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final launches = <MethodCall>[];
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launches.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+
+    final current = ConfigProfile.fromMap({
+      'id': profile.id,
+      'name': profile.name,
+      'type': profile.type,
+      'url': '${profile.url}\nhttps://downloads.example/api?token=private',
+      'subscriptionWebsites': {
+        'https://example.org/a': 'https://airport-a.example/account',
+        'https://example.org/b': 'https://airport-b.example/',
+        'https://downloads.example/api?token=private': 'file:///local',
+      },
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SubscriptionManagementPage(
+          profile: current,
+          proxyRunning: false,
+          onEdit: (_, __) async => throw StateError('Unexpected edit'),
+          onReorder: (current, order) async => current,
+          onUpdate: (_, __) async => throw StateError('Unexpected update'),
+        ),
+      ),
+    ));
+
+    final updates = find.byTooltip('更新机场');
+    final websites = find.byTooltip('打开机场官网');
+    expect(websites, findsNWidgets(2));
+    expect(tester.getCenter(websites.at(1)).dx,
+        greaterThan(tester.getCenter(updates.at(1)).dx));
+    expect(tester.getCenter(websites.at(1)).dy,
+        tester.getCenter(updates.at(1)).dy);
+    final fallback = find.byTooltip('打开订阅域名');
+    expect(fallback, findsOneWidget);
+
+    await tester.tap(websites.at(1));
+    await tester.tap(websites.first);
+    await tester.tap(fallback);
+    await tester.pumpAndSettle();
+    expect(launches.map((call) => call.method), ['launch', 'launch', 'launch']);
+    expect(launches.map((call) => call.arguments['url']), [
+      'https://airport-b.example/',
+      'https://airport-a.example/account',
+      'https://downloads.example',
+    ]);
+    expect(launches.every((call) => call.arguments['useWebView'] == false),
+        isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'only updating airport shows progress and failed update can retry',
       (tester) async {

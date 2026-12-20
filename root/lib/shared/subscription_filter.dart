@@ -3,10 +3,37 @@ import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
 import 'group_ip_filter.dart';
+import 'proxy_chain.dart' show validateProxyChains;
 
 const domesticGroup = '🚀 国内';
 const foreignGroup = '🌍 国外';
 const defaultSubscriptionFilters = {domesticGroup: '', foreignGroup: ''};
+const aiServiceGroup = '🧠 AI 服务';
+const youtubeGroup = '🎬 YouTube';
+const telegramGroup = '✈️ Telegram';
+const optionalDefaultGroupNames = [aiServiceGroup, telegramGroup, youtubeGroup];
+const legacyMediaGroupNames = {
+  'YouTube': youtubeGroup,
+  'Telegram': telegramGroup
+};
+
+bool hasOptionalDefaultGroupName(Object? name) =>
+    optionalDefaultGroupNames.contains(name) ||
+    legacyMediaGroupNames.containsKey(name) ||
+    name == 'AI 服务';
+
+bool usesOptionalDefaultMembers(Map group) =>
+    hasOptionalDefaultGroupName(group['name']) &&
+    group['include-all-proxies'] == true &&
+    (group['proxies'] as List? ?? []).every((member) => member == foreignGroup);
+
+void _includeOptionalDefaults(List groups, Map<String, String> filters) {
+  for (final group
+      in groups.whereType<Map>().where(usesOptionalDefaultMembers)) {
+    filters.putIfAbsent(group['name'] as String, () => '');
+  }
+}
+
 const groupFilterPrefix = '# Mclash 代理组正则: ';
 const groupIpFilterPrefix = '# Mclash 代理组 IP 筛选: ';
 const groupRejectPrefix = '# Mclash 代理组 REJECT: ';
@@ -45,6 +72,7 @@ Map<String, String> readSubscriptionFilters(String content) {
             jsonDecode(lines.first.substring(entry.value.length)) as String;
       }
     }
+    _includeOptionalDefaults(groups, result);
     return result;
   }
   final result = <String, String>{};
@@ -62,6 +90,7 @@ Map<String, String> readSubscriptionFilters(String content) {
       result[name] = group['filter'] as String? ?? '';
     }
   }
+  _includeOptionalDefaults(groups, result);
   return result;
 }
 
@@ -166,10 +195,10 @@ RegExp _compile(String filter) {
 String applySubscriptionFilters(String content, Map<String, String> filters,
     {Set<String>? onlyGroups}) {
   final config = loadYaml(content) as YamlMap;
-  final nodes = config['proxies'];
-  if (nodes is! YamlList || nodes.isEmpty) {
-    throw const FormatException('配置没有内置节点，请先更新机场订阅');
-  }
+  final nodes = config['proxies'] as List? ?? const [];
+  final groupNames = (config['proxy-groups'] as List? ?? const [])
+      .map((group) => group['name'])
+      .toSet();
   final ipFilters = readGroupIpFilters(content);
   final editor = YamlEditor(content);
   final directOptions = readGroupDirectOptions(content);
@@ -177,11 +206,17 @@ String applySubscriptionFilters(String content, Map<String, String> filters,
     if (onlyGroups != null && !onlyGroups.contains(groupName)) continue;
     final index = _groupIndex(config, groupName);
     final group = config['proxy-groups'][index] as YamlMap;
-    final filter = filters[groupName]!;
+    final filter = filters[groupName]!.trim();
     final pattern = _compile(filter);
     final ipFilter = ipFilters[groupName];
     final selected = <String>[
       ...groupBuiltinPolicies(content, group),
+      if (filter.isNotEmpty)
+        for (final candidate in [domesticGroup, foreignGroup])
+          if (candidate != groupName &&
+              groupNames.contains(candidate) &&
+              pattern.hasMatch(candidate))
+            candidate,
       for (final node in nodes)
         if (pattern.hasMatch(node['name'] as String) &&
             matchesGroupIpFilter(node['server'], ipFilter, port: node['port']))
@@ -207,6 +242,7 @@ String applySubscriptionFilters(String content, Map<String, String> filters,
         selected.isEmpty ? ['DIRECT'] : selected);
   }
   final updated = editor.toString();
+  validateProxyChains(updated);
   return writeSubscriptionFilters(
       content.contains(groupIpFilterPrefix)
           ? writeGroupIpFilters(updated, ipFilters)
@@ -225,5 +261,7 @@ String editSubscriptionFilter(String content, String groupName, String filter) {
   return applySubscriptionFilters(content, {
     ...readSubscriptionFilters(content),
     groupName: filter.trim(),
+  }, onlyGroups: {
+    groupName
   });
 }

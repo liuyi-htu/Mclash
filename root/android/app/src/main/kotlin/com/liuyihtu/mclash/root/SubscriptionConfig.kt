@@ -195,6 +195,7 @@ internal object SubscriptionConfig {
     fun build(
         template: String, subscription: String, previousConfig: String? = null,
         previousLinks: List<String> = emptyList(), links: List<String> = emptyList(),
+        retainExistingNodes: Boolean = false,
     ): String {
         val loader = Yaml(SafeConstructor(LoaderOptions().apply {
             codePointLimit = 8 * 1024 * 1024
@@ -206,9 +207,11 @@ internal object SubscriptionConfig {
         require(!downloaded.isNullOrEmpty()) { "订阅没有可内置的 proxies 节点，请使用包含节点的 Mihomo 订阅" }
         val manualPrefix = "# Mclash 手动节点: "
         val manualComment = previousConfig?.lineSequence()?.firstOrNull { it.startsWith(manualPrefix) }
-        val manualNames = manualComment?.let { loader.load<List<String>>(it.removePrefix(manualPrefix)) }.orEmpty()
         val previous = previousConfig?.let { loader.load<Any>(it) } as? Map<*, *>
         val previousNodes = (previous?.get("proxies") as? List<*>).orEmpty()
+        val manualNames = if (retainExistingNodes) {
+            previousNodes.filterIsInstance<Map<*, *>>().mapNotNull { it["name"] as? String }
+        } else manualComment?.let { loader.load<List<String>>(it.removePrefix(manualPrefix)) }.orEmpty()
         val renames = subscriptionRenames(previousNodes, downloaded, manualNames.toSet(), previousLinks, links)
         fun rename(value: Any?): Any? = if (value is String) renames[value] ?: value else value
         fun renameMembers(roles: Map<String, List<String>>) =
@@ -235,16 +238,27 @@ internal object SubscriptionConfig {
         val subRules = (previous?.get("sub-rules") as? Map<*, *>)?.mapValues { (_, rules) ->
             if (rules is List<*>) renameRules(rules) else rules
         }
-        val rules = (previous?.get("rules") as? List<*>)?.let(::renameRules)
+        val rules = (previous?.get("rules") as? List<*>)?.map { entry ->
+            val disabled = disabledRuleText(entry)
+            when {
+                entry is String -> renameRuleTarget(entry, renames)
+                disabled != null -> mapOf(DISABLED_RULE_KEY to renameRuleTarget(disabled, renames))
+                else -> entry
+            }
+        }
         val savedRules = rules.orEmpty() + subRules?.values.orEmpty().flatMap { (it as? List<*>).orEmpty() }
-        for (rule in savedRules.filterIsInstance<String>()) {
+        for (rule in savedRules.mapNotNull { it as? String ?: disabledRuleText(it)?.takeIf(::isMatchRule) }) {
             val parts = rule.split(',').map { it.trim() }
             if (parts.first() == "SUB-RULE") continue
             val target = parts.dropLastWhile { it in listOf("no-resolve", "src") }.lastOrNull()
             require(target !in missing) { "节点 $target 已从订阅移除，但仍被规则引用，请先修改规则；原配置已保留" }
         }
-        val config = loader.load<Map<String, Any?>>(template).toMutableMap()
+        val config = if (retainExistingNodes) linkedMapOf<String, Any?>()
+            else loader.load<Map<String, Any?>>(template).toMutableMap()
         previous?.forEach { (key, value) -> config[key as String] = value }
+        if (previous != null && !previous.containsKey(DEFAULT_GROUPS_VERSION_KEY)) {
+            config.remove(DEFAULT_GROUPS_VERSION_KEY)
+        }
         if (rules != null) config["rules"] = rules
         if (subRules != null) config["sub-rules"] = subRules
         val globalPrefix = "# Mclash 全局链路: "
@@ -264,8 +278,9 @@ internal object SubscriptionConfig {
         val chainOverrides = chainComment?.let { loader.load<Map<String, String>>(it.removePrefix(chainPrefix)).entries.associate { (node, upstream) ->
             (renames[node] ?: node) to (renames[upstream] ?: upstream)
         } }.orEmpty().toMutableMap()
-        val baseGroups = (config["proxy-groups"] as List<*>).map { it as Map<*, *> }
+        val baseGroups = (config["proxy-groups"] as? List<*>).orEmpty().map { it as Map<*, *> }
             .filter { it["name"] !in oldChainGroups }
+            .filterNot { previous == null && it["name"] in names && isDisabledDefaultGroup(it) }
             .map { group ->
                 group.toMutableMap().apply {
                     val members = group["proxies"]
@@ -321,7 +336,8 @@ internal object SubscriptionConfig {
         val reserved = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL") +
             groups.map { (it as Map<*, *>)["name"] }
         require(names.none { it in reserved }) { "订阅节点名称与默认策略冲突" }
-        config.remove("proxy-providers")
+        val hasLocalProviders = previous?.get("proxy-providers") is Map<*, *>
+        if (!hasLocalProviders) config.remove("proxy-providers")
         val chainedNodes = nodes.map { item ->
             @Suppress("UNCHECKED_CAST")
             val node = item as Map<String, Any?>
@@ -384,21 +400,36 @@ internal object SubscriptionConfig {
             val comment = filterSource.lineSequence().firstOrNull { it.startsWith(prefixes[index]) }
             if (filters.containsKey(regionNames[index]) && comment != null) filters[regionNames[index]] = loader.load<String>(comment.removePrefix(prefixes[index]))
         }
+        for (group in groups.filterIsInstance<Map<*, *>>().filter(::usesOptionalDefaultMembers)) {
+            filters.putIfAbsent(group["name"] as String, "")
+        }
         filters.keys.retainAll(groups.map { (it as Map<*, *>)["name"] })
         val validMembers = names.toSet() + reserved
         config["proxy-groups"] = groups.map { item ->
             @Suppress("UNCHECKED_CAST")
             val group = (item as Map<String, Any?>).toMutableMap()
             val name = group["name"] as String
-            if (filters.containsKey(name)) {
-                val pattern = Regex(filters.getValue(name))
+            val usesProviders = hasLocalProviders && (
+                (group["use"] as? List<*>)?.isNotEmpty() == true ||
+                    group["include-all"] == true || group["include-all-providers"] == true
+                )
+            if (usesProviders) {
+                if (group["proxies"] is List<*>) {
+                    group["proxies"] = (group["proxies"] as List<*>).filter { it in validMembers }
+                }
+            } else if (filters.containsKey(name)) {
+                val expression = filters.getValue(name).trim()
+                val pattern = Regex(expression)
                 val members = (group["proxies"] as? List<*>).orEmpty()
                 val builtins = listOfNotNull(
                     "DIRECT".takeIf { directOptions[name] ?: members.contains("DIRECT") },
                     "REJECT".takeIf { rejectOptions[name] ?: members.contains("REJECT") },
                 )
                 val ipFilter = ipFilters[name]
-                val selected = builtins + chainedNodes.mapNotNull { node ->
+                val regionalMembers = if (expression.isEmpty()) emptyList() else regionNames.filter {
+                    it != name && it in reserved && pattern.containsMatchIn(it)
+                }
+                val selected = builtins + regionalMembers + chainedNodes.mapNotNull { node ->
                     val nodeName = node["name"] as String
                     nodeName.takeIf {
                         pattern.containsMatchIn(it) &&
