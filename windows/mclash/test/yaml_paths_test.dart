@@ -3,6 +3,25 @@ import 'package:yaml/yaml.dart';
 import 'package:mclash/yaml_paths.dart';
 
 void main() {
+  test('normalizes old double-quoted group icon links only in proxy groups',
+      () {
+    const source = r'''
+proxy-groups:
+  - name: Uploaded
+    icon: "data:image\/png;base64,AA\/BB"
+  - {name: Linked, icon: "https:\/\/example.test\/icon.svg"}
+untouched: {icon: "https:\/\/example.test\/external.svg"}
+''';
+    const expected = r'''
+proxy-groups:
+  - name: Uploaded
+    icon: "data:image/png;base64,AA/BB"
+  - {name: Linked, icon: "https://example.test/icon.svg"}
+untouched: {icon: "https:\/\/example.test\/external.svg"}
+''';
+    expect(normalizeYamlPaths(source), expected);
+  });
+
   test('cleans HTTP path arrays and scalar paths without changing YAML values',
       () {
     const source = r'''# keep comment

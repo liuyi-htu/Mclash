@@ -12,6 +12,7 @@ class GlassSurface extends StatelessWidget {
       required this.child,
       this.selected = false,
       this.proxy = false,
+      this.borderSide,
       this.blur = false,
       this.lifted = false,
       this.radius = 20,
@@ -20,6 +21,7 @@ class GlassSurface extends StatelessWidget {
   final Widget child;
   final bool selected, proxy, blur, lifted;
   final double radius;
+  final BorderSide? borderSide;
   final BorderRadius? borderRadius;
   // Supplied by the navigation animation so fill, shape and shadow share a clock.
   final double? dragProgress;
@@ -51,14 +53,15 @@ class GlassSurface extends StatelessWidget {
                 )
               : null,
           borderRadius: rounding,
-          border: Border.all(
-              width: proxy ? 1.5 : 1,
-              color: selected && proxy
-                  ? colors.primary.withValues(alpha: .65)
-                  : selected
-                      ? const Color(0xFFA0A0A0).withValues(
-                          alpha: drag == null ? .16 : .16 - .10 * drag)
-                      : colors.outlineVariant),
+          border: Border.fromBorderSide(borderSide ??
+              BorderSide(
+                  width: proxy ? 1.5 : 1,
+                  color: selected && proxy
+                      ? colors.primary.withValues(alpha: .65)
+                      : selected
+                          ? const Color(0xFFA0A0A0).withValues(
+                              alpha: drag == null ? .16 : .16 - .10 * drag)
+                          : colors.outlineVariant)),
         ),
         child: child,
       ),

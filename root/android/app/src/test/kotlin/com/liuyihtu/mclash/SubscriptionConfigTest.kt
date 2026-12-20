@@ -637,6 +637,17 @@ class SubscriptionConfigTest {
         val groups = config["proxy-groups"] as List<*>
         assertEquals(listOf("wap", "other"), (groups.last() as Map<*, *>)["proxies"])
         assertTrue(text.contains("# Mclash 链路代理组:"))
+        for (iconKey in listOf("icon", "mclash-inactive-icon")) {
+            val previous = text.replace(
+                "name: Front",
+                "name: Front\n  $iconKey: https://example.test/chain.svg\n  mclash-icon-position: right",
+            )
+            val refreshed = Yaml().load<Map<String, Any>>(SubscriptionConfig.build(template, source, previous))
+            val refreshedGroup = (refreshed["proxy-groups"] as List<*>)
+                .filterIsInstance<Map<*, *>>().first { it["name"] == "Front" }
+            assertEquals("https://example.test/chain.svg", refreshedGroup[iconKey])
+            assertEquals("right", refreshedGroup["mclash-icon-position"])
+        }
         val cycle = metadata.replace("[\"wap\",\"other\"]", "[\"KR\",\"other\"]")
         assertTrue(runCatching { SubscriptionConfig.build(template, source, cycle) }.isFailure)
     }

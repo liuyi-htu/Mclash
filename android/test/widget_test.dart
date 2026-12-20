@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/main.dart';
 import 'package:mclash/pages/config_page.dart';
@@ -57,6 +58,30 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
+  testWidgets('opening hidden menu settings closes developer options',
+      (tester) async {
+    developerModeEnabled = true;
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开发者选项'));
+    await tester.pumpAndSettle();
+    expect(find.text('代理组图标'), findsNothing);
+    expect(find.text('内核连接设置'), findsOneWidget);
+    await tester.tap(find.text('隐藏配置菜单项'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('隐藏配置菜单项'), findsNothing);
+    expect(find.text('设置'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'connection settings live under developer mode and defer runtime changes',
       (tester) async {
@@ -67,7 +92,7 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('内核连接设置'), findsNothing);
-    await tester.tap(find.text('开发者模式'));
+    await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('内核连接设置'));
     await tester.pumpAndSettle();
@@ -297,5 +322,49 @@ void main() {
     expect(find.text('0 B/s'), findsNWidgets(2));
     expect(find.text('本次 0 B'), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('about source link is readable and opens the repository',
+      (tester) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Mclash',
+      packageName: 'com.liuyihtu.mclash',
+      version: '2.4.3',
+      buildNumber: '25',
+      buildSignature: '',
+    );
+    const url = 'https://github.com/liuyi-htu/Mclash';
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final launches = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launches.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    final about = find.text('关于 Mclash');
+    await tester.scrollUntilVisible(about, 120,
+        scrollable: find.byType(Scrollable).last);
+    await tester.tap(about);
+    await tester.pumpAndSettle();
+
+    final link = find.text(url);
+    expect(tester.widget<Text>(find.text('开源地址')).style?.fontSize, 15);
+    final style = tester.widget<Text>(link).style;
+    expect(style?.fontSize, 15);
+    expect(style?.decoration, TextDecoration.underline);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(launches.single.method, 'launch');
+    expect(launches.single.arguments['url'], url);
+    expect(launches.single.arguments['useWebView'], isFalse);
   });
 }

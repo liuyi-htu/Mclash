@@ -4,7 +4,9 @@ import 'package:mclash/pulse_dashboard.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/home_page.dart';
 import 'package:mclash/models.dart';
@@ -27,6 +29,7 @@ class _Service implements ProxyPlatformService {
   ProxyStatus? statusOverride;
   Completer<ProxyStatus>? statusGate;
   int statusCalls = 0;
+  int panelLoads = 0;
   int versionChecks = 0;
   int updates = 0;
   int ipv6Changes = 0;
@@ -66,7 +69,11 @@ class _Service implements ProxyPlatformService {
   @override
   Future<void> setDelayResults(String json) async {}
   @override
-  Future<List<String>> getProxyGroupOrder() async => [];
+  Future<List<String>> getProxyGroupOrder() async {
+    panelLoads++;
+    return [];
+  }
+
   @override
   Future<String> getRuntimeConfigContent() async => 'proxy-groups: []';
   @override
@@ -118,11 +125,11 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('内核连接设置'), findsNothing);
-    await tester.tap(find.text('开发者设置'));
+    await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     final developerSheet = find.byType(SettingsSheetContent);
     final heading = tester.widget<Text>(
-        find.descendant(of: developerSheet, matching: find.text('开发者设置')));
+        find.descendant(of: developerSheet, matching: find.text('开发者选项')));
     final option = tester.widget<Text>(find.text('内核连接设置'));
     expect(heading.style?.fontWeight, FontWeight.w600);
     expect(option.style?.fontWeight, FontWeight.normal);
@@ -333,6 +340,74 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('opening hidden menu settings closes developer options',
+      (tester) async {
+    const native = MethodChannel('mclash/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(native, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+    final service = _Service();
+    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开发者选项'));
+    await tester.pumpAndSettle();
+    expect(find.text('代理组图标'), findsNothing);
+    expect(find.text('内核连接设置'), findsOneWidget);
+    await tester.tap(find.text('隐藏配置菜单项'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('隐藏配置菜单项'), findsNothing);
+    expect(find.text('设置'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('startup loads the hidden panel once per proxy run',
+      (tester) async {
+    final service = _Service();
+    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpAndSettle();
+    expect(service.panelLoads, 0);
+    expect(find.byType(ProxyPanelPage), findsNothing);
+
+    Future<void> pollStatus() async {
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pumpAndSettle();
+    }
+
+    service.running = true;
+    await pollStatus();
+    expect(find.byType(ProxyPanelPage), findsNothing);
+    expect(service.panelLoads, 1);
+
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('代理'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProxyPanelPage), findsOneWidget);
+      expect(service.panelLoads, 1);
+      await tester.tap(find.text('首页'));
+      await tester.pumpAndSettle();
+    }
+
+    service.running = false;
+    await pollStatus();
+    expect(service.panelLoads, 1);
+    service.running = true;
+    await pollStatus();
+    expect(service.panelLoads, 2);
+    await tester.tap(find.text('代理'));
+    await tester.pumpAndSettle();
+    expect(service.panelLoads, 2);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('open proxy panel follows stop and reconnect', (tester) async {
     final service = _Service();
     await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
@@ -502,4 +577,48 @@ void main() {
       });
     }
   }
+  testWidgets('about source link is readable and opens the repository',
+      (tester) async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Mclash',
+      packageName: 'com.liuyihtu.mclash',
+      version: '2.4.3',
+      buildNumber: '25',
+      buildSignature: '',
+    );
+    const url = 'https://github.com/liuyi-htu/Mclash';
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final launches = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launches.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(home: HomePage(service: _Service())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    final about = find.text('关于 Mclash');
+    await tester.scrollUntilVisible(about, 120,
+        scrollable: find.byType(Scrollable).last);
+    await tester.tap(about);
+    await tester.pumpAndSettle();
+
+    final link = find.text(url);
+    expect(tester.widget<Text>(find.text('开源地址')).style?.fontSize, 15);
+    final style = tester.widget<Text>(link).style;
+    expect(style?.fontSize, 15);
+    expect(style?.decoration, TextDecoration.underline);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(launches.single.method, 'launch');
+    expect(launches.single.arguments['url'], url);
+    expect(launches.single.arguments['useWebView'], isFalse);
+  });
 }

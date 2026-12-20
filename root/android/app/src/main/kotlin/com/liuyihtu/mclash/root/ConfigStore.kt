@@ -444,12 +444,18 @@ internal class ConfigStore(private val context: Context) {
         val index = profiles.indexOfFirst { it.id == id }
         require(index >= 0) { "找不到配置" }
 
-        profileFile(id).delete()
-        subscriptionCacheFile(id).delete()
+        val runtime = File(mihomoDirectory, "runtime.yaml")
+        val runtimeProfile = File(mihomoDirectory, "runtime-profile.json")
+        val deletingActive = preferences.activeConfigId == id
+        val runtimeOwner = runCatching { JSONObject(runtimeProfile.readText()).optString("id") }.getOrNull()
+        removeProfileFiles(
+            profileFile(id), subscriptionCacheFile(id), runtime, runtimeProfile,
+            removeRuntime = deletingActive || runtimeOwner == id,
+        )
         profiles.removeAt(index)
         writeProfiles(profiles)
 
-        if (preferences.activeConfigId == id) {
+        if (deletingActive) {
             val next = profiles.firstOrNull()
             preferences.activeConfigId = next?.id
             preferences.configFileName = next?.name
@@ -795,4 +801,27 @@ internal class ConfigStore(private val context: Context) {
             "(?m)^\\s*(proxies|proxy-providers|proxy-groups|rules|rule-providers|mixed-port|port|socks-port|mode|dns|tun)\\s*:",
         )
     }
+}
+
+internal fun removeProfileFiles(
+    profile: File,
+    subscriptionCache: File,
+    runtime: File,
+    runtimeProfile: File,
+    removeRuntime: Boolean,
+) {
+    fun remove(file: File) {
+        check(!file.exists() || file.delete()) { "无法删除配置文件：${file.name}" }
+    }
+
+    for (file in listOf(profile, subscriptionCache, runtime, runtimeProfile)) {
+        remove(File(file.path + ".bak"))
+        remove(File(file.path + ".tmp"))
+    }
+    if (removeRuntime) {
+        remove(runtime)
+        remove(runtimeProfile)
+    }
+    remove(subscriptionCache)
+    remove(profile)
 }

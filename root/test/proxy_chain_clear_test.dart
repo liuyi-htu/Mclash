@@ -5,6 +5,8 @@ import 'package:mclash/pages/config_page.dart';
 import 'package:mclash/shared/proxy_chain.dart';
 import 'package:yaml/yaml.dart';
 
+import 'config_menu_test_preferences.dart';
+
 const source = '''
 proxies:
   - {name: A, type: http, server: a.example, port: 80}
@@ -50,8 +52,11 @@ void main() {
         }
         throw StateError('Unexpected call: ${call.method}');
       });
-      await tester
-          .pumpWidget(const MaterialApp(home: ConfigPage(proxyRunning: false)));
+      await tester.pumpWidget(MaterialApp(
+          home: ConfigPage(
+              proxyRunning: false,
+              menuPreferences: ConfigMenuTestPreferences(
+                  show: {ConfigMenuAction.prependProxy}))));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Airport').first);
       await tester.pumpAndSettle();

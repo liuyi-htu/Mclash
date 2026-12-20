@@ -96,6 +96,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   String get _settingsPath => '$_dataDir\\settings.json';
   String get _legacyStatePath => '$_dataDir\\state.json';
   int _configWrites = 0;
+  bool _deletingConfig = false;
   bool _startingService = false;
 
   String get _configPath => '$_dataDir\\config.yaml';
@@ -1070,6 +1071,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   Future<void> _requireConfigEditable() async {
+    if (_deletingConfig) throw StateError('配置正在删除，请稍后再试');
     if (_startingService) throw StateError('代理正在启动，请稍后保存配置');
     final state = (await _status())['state'];
     if (state != 'running' && state != 'stopped' && state != 'not_installed') {
@@ -1097,6 +1099,11 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   Future<void> _requireConfigStopped() async {
+    if (_deletingConfig) throw StateError('配置正在删除，请稍后再试');
+    await _checkServiceStopped();
+  }
+
+  Future<void> _checkServiceStopped() async {
     final state = (await _status())['state'];
     if (state != 'stopped' && state != 'not_installed') {
       throw StateError('请先停止代理再修改配置');
@@ -1246,53 +1253,78 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
   @override
   Future<List<ConfigProfile>> deleteConfig(String id) async {
-    await _requireConfigStopped();
-    final state = await _readSettings();
-    final deletingDefault = id.toLowerCase() == _defaultProfileId;
-    final deletingActive = state['activeProfile'] == id;
-    if (deletingActive && !deletingDefault) {
-      throw StateError(
-        'Select another profile before deleting the active profile.',
-      );
+    if (_startingService || _configWrites > 0) {
+      throw StateError('代理正在启动或配置正在保存，请稍后删除');
     }
-    final file = File(_profilePath(id));
-    if (await file.exists()) await file.delete();
-    for (final path in [
-      _subscriptionCache(id).path,
-      '${_subscriptionCache(id).path}.bak'
-    ]) {
-      final cache = File(path);
-      if (await cache.exists()) await cache.delete();
-    }
-    final names = Map<String, dynamic>.from(
-      state['profileNames'] is Map ? state['profileNames'] as Map : const {},
-    )..remove(id);
-    final types = _stateMap(state, 'profileTypes')..remove(id);
-    final urls = _stateMap(state, 'profileUrls')..remove(id);
-    final changes = <String, dynamic>{
-      'profileNames': names,
-      'profileTypes': types,
-      'profileUrls': urls,
-      'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
-        ..remove(id),
-      'profileSubscriptionResolveDomains':
-          _stateMap(state, 'profileSubscriptionResolveDomains')..remove(id),
-      'profileSubscriptionNames': _stateMap(state, 'profileSubscriptionNames')
-        ..remove(id),
-      'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
-        ..remove(id),
-      'profileSubscriptionWebsites':
-          _stateMap(state, 'profileSubscriptionWebsites')..remove(id),
-      if (deletingDefault) 'defaultProfileDeleted': true,
-      if (deletingActive) 'activeProfile': null,
-      if (state['activeMihomoProfile'] == id) 'activeMihomoProfile': null,
-    };
-    if (deletingActive) {
+    _configWrites++;
+    _deletingConfig = true;
+    try {
+      await _checkServiceStopped();
+      final state = await _readSettings();
+      final deletingDefault = id.toLowerCase() == _defaultProfileId;
+      final active = state['activeProfile']?.toString();
+      final deletingActive = active == id;
+      final deletingRuntime = active == null ||
+          deletingActive ||
+          state['activeMihomoProfile'] == id;
+      if (deletingActive && !deletingDefault) {
+        throw StateError(
+          'Select another profile before deleting the active profile.',
+        );
+      }
+      final profile = File(_profilePath(id));
+      final cache = _subscriptionCache(id);
       final runtime = File(_configPath);
-      if (await runtime.exists()) await runtime.delete();
+      String? replacement;
+      if (deletingRuntime && !deletingActive && _profileMatchesCore(active)) {
+        final activeFile = File(_profilePath(active!));
+        if (await activeFile.exists()) {
+          replacement = await _runtimeConfigForCurrentMode(
+              await activeFile.readAsString());
+        }
+      }
+      for (final file in [profile, cache, runtime]) {
+        for (final suffix in ['.bak', '.tmp']) {
+          final artifact = File(file.path + suffix);
+          if (await artifact.exists()) await artifact.delete();
+        }
+      }
+      if (deletingRuntime) {
+        if (await runtime.exists()) await runtime.delete();
+        if (replacement != null) await _replaceConfig(runtime, replacement);
+      }
+      if (await cache.exists()) await cache.delete();
+      if (await profile.exists()) await profile.delete();
+      final names = Map<String, dynamic>.from(
+        state['profileNames'] is Map ? state['profileNames'] as Map : const {},
+      )..remove(id);
+      final types = _stateMap(state, 'profileTypes')..remove(id);
+      final urls = _stateMap(state, 'profileUrls')..remove(id);
+      final changes = <String, dynamic>{
+        'profileNames': names,
+        'profileTypes': types,
+        'profileUrls': urls,
+        'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
+          ..remove(id),
+        'profileSubscriptionResolveDomains':
+            _stateMap(state, 'profileSubscriptionResolveDomains')..remove(id),
+        'profileSubscriptionNames': _stateMap(state, 'profileSubscriptionNames')
+          ..remove(id),
+        'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
+          ..remove(id),
+        'profileSubscriptionWebsites':
+            _stateMap(state, 'profileSubscriptionWebsites')..remove(id),
+        if (deletingDefault) 'defaultProfileDeleted': true,
+        if (deletingActive) 'activeProfile': null,
+        if (deletingRuntime)
+          'activeMihomoProfile': replacement == null ? null : active,
+      };
+      await _updateSettings(changes);
+      return getConfigs();
+    } finally {
+      _deletingConfig = false;
+      _configWrites--;
     }
-    await _updateSettings(changes);
-    return getConfigs();
   }
 
   @override
@@ -1592,17 +1624,25 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   Future<void> _saveSubscription(String id, _SubscriptionDownload download,
-          Map<String, dynamic> changes) =>
-      _saveProfile(id, download.content, changes, sources: download.sources);
+          Map<String, dynamic> changes, {bool creating = false}) =>
+      _saveProfile(id, download.content, changes,
+          sources: download.sources, requireRegistered: !creating);
 
   Future<void> _saveProfile(
       String id, String content, Map<String, dynamic> changes,
-      {Map<String, String>? sources}) async {
+      {Map<String, String>? sources, bool requireRegistered = false}) async {
     _configWrites++;
     try {
       final state = await _readSettings();
+      final profile = File(_profilePath(id));
+      if (requireRegistered &&
+          state['activeProfile'] != id &&
+          !_stateMap(state, 'profileNames').containsKey(id) &&
+          !_stateMap(state, 'profileTypes').containsKey(id)) {
+        throw StateError('配置已删除，无法保存订阅更新');
+      }
       final files = <File, String>{
-        File(_profilePath(id)): content,
+        profile: content,
         if (sources != null) _subscriptionCache(id): jsonEncode(sources),
         if ((changes['activeProfile'] ?? state['activeProfile']) == id &&
             !await _runtimeIsActive())
@@ -1689,35 +1729,41 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         Map<String, String>.from(
             _stateMap(state, 'profileSubscriptionNames')[id] as Map? ??
                 const {});
-    await _saveSubscription(id, download, <String, dynamic>{
-      if (state['activeProfile'] == null) ...{
-        'activeProfile': id,
-        'activeMihomoProfile': id,
-        'coreType': 'mihomo',
-      },
-      'profileNames': names,
-      'profileTypes': types,
-      'profileUrls': urls,
-      'profileSubscriptionResolveDomains':
-          _stateMap(state, 'profileSubscriptionResolveDomains')
-            ..[id] = {
-              for (final link in subscriptionLinks(cleanUrl))
-                link: resolutions[link] ?? false
-            },
-      'profileSubscriptionNames': _stateMap(state, 'profileSubscriptionNames')
-        ..[id] = {
-          for (final link in subscriptionLinks(cleanUrl))
-            if (airportNames.containsKey(link))
-              link: airportNames[link]!.trim(),
+    await _saveSubscription(
+        id,
+        download,
+        <String, dynamic>{
+          if (state['activeProfile'] == null) ...{
+            'activeProfile': id,
+            'activeMihomoProfile': id,
+            'coreType': 'mihomo',
+          },
+          'profileNames': names,
+          'profileTypes': types,
+          'profileUrls': urls,
+          'profileSubscriptionResolveDomains':
+              _stateMap(state, 'profileSubscriptionResolveDomains')
+                ..[id] = {
+                  for (final link in subscriptionLinks(cleanUrl))
+                    link: resolutions[link] ?? false
+                },
+          'profileSubscriptionNames':
+              _stateMap(state, 'profileSubscriptionNames')
+                ..[id] = {
+                  for (final link in subscriptionLinks(cleanUrl))
+                    if (airportNames.containsKey(link))
+                      link: airportNames[link]!.trim(),
+                },
+          'profileSubscriptionInfos':
+              _stateMap(state, 'profileSubscriptionInfos')
+                ..[id] = download.subscriptionInfos,
+          'profileSubscriptionWebsites':
+              _stateMap(state, 'profileSubscriptionWebsites')
+                ..[id] = download.subscriptionWebsites,
+          'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
+            ..[id] = download.subscriptionUserInfo,
         },
-      'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
-        ..[id] = download.subscriptionInfos,
-      'profileSubscriptionWebsites':
-          _stateMap(state, 'profileSubscriptionWebsites')
-            ..[id] = download.subscriptionWebsites,
-      'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
-        ..[id] = download.subscriptionUserInfo,
-    });
+        creating: true);
     return getConfigs();
   }
 

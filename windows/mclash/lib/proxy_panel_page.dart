@@ -1,3 +1,5 @@
+import 'proxy_group_icon.dart';
+import 'proxy_group_icon_config.dart';
 import 'glass_style.dart';
 import 'dialog_typography.dart';
 import 'pulse_dashboard.dart';
@@ -18,6 +20,7 @@ class ProxyPanelPage extends StatefulWidget {
   const ProxyPanelPage(
       {required this.proxyRunning,
       this.proxyMode = 'rule',
+      this.visible = true,
       this.service,
       super.key});
 
@@ -25,6 +28,7 @@ class ProxyPanelPage extends StatefulWidget {
 
   final bool proxyRunning;
   final String? proxyMode;
+  final bool visible;
 
   @override
   State<ProxyPanelPage> createState() => _ProxyPanelPageState();
@@ -44,7 +48,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   final Map<String, String> _providerByNode = {};
   Map<String, Map<String, dynamic>> _proxyDetails = {};
   final Map<String, _DelayResult> _delaysByNode = {};
-  final _delayTestQueue = DelayTestQueue();
+  var _delayTestQueue = DelayTestQueue();
   var _testedCount = 0;
   var _testCount = 0;
   Future<void> _saveQueue = Future<void>.value();
@@ -77,9 +81,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   @override
   void initState() {
     super.initState();
-    _loading = widget.proxyRunning;
     if (widget.proxyRunning) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _loadProxies());
+      unawaited(_loadProxies());
     }
   }
 
@@ -95,7 +98,12 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       unawaited(_loadProxies());
     } else {
       _groups = const [];
-      _delaysByNode.removeWhere((_, delay) => delay.testing);
+      _proxyDetails.clear();
+      _providerByNode.clear();
+      _delaysByNode.clear();
+      _delayTestQueue.dispose();
+      _delayTestQueue = DelayTestQueue();
+      _testingAllNodes = false;
       _loading = false;
     }
   }
@@ -109,7 +117,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   }
 
   Future<void> _loadProxies() async {
-    if (!widget.proxyRunning) return;
+    if (!mounted || !widget.proxyRunning || _loading) return;
     final generation = _connectionGeneration;
     setState(() => _loading = true);
     try {
@@ -117,13 +125,20 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
         await _service.getDelayResults(),
       );
       final groupOrder = await _service.getProxyGroupOrder();
+      if (!mounted || generation != _connectionGeneration) return;
       final proxies = await _request('GET', const ['proxies']);
+      if (!mounted || generation != _connectionGeneration) return;
       final providerByNode = await _loadProviderNodeMap();
+      if (!mounted || generation != _connectionGeneration) return;
 
       var runtimeDetails = <String, Map<String, dynamic>>{};
+      var runtimeIcons = <String, GroupIconSettings>{};
       try {
-        runtimeDetails =
-            runtimeProxyDetails(await _service.getRuntimeConfigContent());
+        final runtime = await _service.getRuntimeConfigContent();
+        runtimeDetails = runtimeProxyDetails(runtime);
+        if (runtime.contains('mclash-icon-position')) {
+          runtimeIcons = readProxyGroupIconSettings(runtime);
+        }
       } catch (_) {
         // Controller details remain available if the runtime file cannot be read.
       }
@@ -151,6 +166,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
           groups.add(
             _ProxyGroup(
               name: entry.key.toString(),
+              icon: groupIconValue(value['icon']),
+              iconPosition: runtimeIcons[entry.key]?.position,
               type: value['type']?.toString() ?? 'Group',
               now: value['now']?.toString() ?? '',
               nodes: all.map((node) => node.toString()).toList(growable: false),
@@ -174,7 +191,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       });
     } catch (error) {
       if (!mounted || generation != _connectionGeneration) return;
-      _showError(error);
+      if (widget.visible) _showError(error);
     } finally {
       if (mounted && generation == _connectionGeneration) {
         setState(() => _loading = false);
@@ -183,8 +200,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   }
 
   Future<void> _refreshAndTestAll() async {
+    final generation = _connectionGeneration;
     await _loadProxies();
-    if (!mounted) return;
+    if (!mounted || generation != _connectionGeneration) return;
     await _testAllNodes();
   }
 
@@ -197,6 +215,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       return;
     }
 
+    final generation = _connectionGeneration;
     final nodes = _groups
         .expand((group) => group.nodes)
         .map(_effectiveNodeName)
@@ -210,10 +229,14 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     try {
       await Future.wait(nodes.map((node) async {
         await _testNodeDelay(node);
-        if (mounted) setState(() => _testedCount++);
+        if (mounted && generation == _connectionGeneration) {
+          setState(() => _testedCount++);
+        }
       }));
     } finally {
-      if (mounted) setState(() => _testingAllNodes = false);
+      if (mounted && generation == _connectionGeneration) {
+        setState(() => _testingAllNodes = false);
+      }
     }
   }
 
@@ -416,9 +439,12 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   }
 
   Future<void> _saveDelayResults() {
-    _saveQueue = _saveQueue.catchError((_) {}).then(
-          (_) => _service.setDelayResults(_encodeDelayResults(_delaysByNode)),
-        );
+    final generation = _connectionGeneration;
+    _saveQueue = _saveQueue.catchError((_) {}).then((_) async {
+      if (mounted && generation == _connectionGeneration) {
+        await _service.setDelayResults(_encodeDelayResults(_delaysByNode));
+      }
+    });
     return _saveQueue;
   }
 
@@ -780,12 +806,16 @@ class _ProxyGroup {
     required this.type,
     required this.now,
     required this.nodes,
+    this.icon,
+    this.iconPosition,
   });
 
   final String name;
   final String type;
   final String now;
   final List<String> nodes;
+  final String? icon;
+  final GroupIconPosition? iconPosition;
 
   bool get isManualSelectable => type.trim().toLowerCase() == 'selector';
 
@@ -800,6 +830,8 @@ class _ProxyGroup {
       type: type,
       now: now ?? this.now,
       nodes: nodes,
+      icon: icon,
+      iconPosition: iconPosition,
     );
   }
 }
@@ -844,6 +876,10 @@ class _ProxyTab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final compactIcons =
+        MediaQuery.sizeOf(context).width <= 768 && groups.length > 1;
+    final hasCompactIcon =
+        compactIcons && groups.any((group) => group.icon != null);
     return RefreshIndicator(
       onRefresh: onRefresh,
       child: CustomScrollView(
@@ -869,12 +905,15 @@ class _ProxyTab extends StatelessWidget {
                     context,
                     constraints.crossAxisExtent,
                     spacing: 12,
-                    extraHeight: 8,
+                    extraHeight: hasCompactIcon ? 24 : 8,
+                    minHeight: hasCompactIcon ? 88 : 0,
                   ),
                   itemBuilder: (context, index) {
                     final group = groups[index];
                     return _ProxyGroupButton(
+                      key: ValueKey(group.name),
                       group: group,
+                      compactIcon: compactIcons,
                       delay: delayForNode(group.now),
                       onTap: (origin) => onGroupTap(group, origin),
                     );
@@ -893,6 +932,7 @@ SliverGridDelegateWithFixedCrossAxisCount _panelGridDelegate(
   double width, {
   required double spacing,
   double extraHeight = 0,
+  double minHeight = 0,
   bool nodeCards = false,
 }) {
   final baseline = nodeCards && AppearanceScope.maybeOf(context) != null
@@ -906,18 +946,23 @@ SliverGridDelegateWithFixedCrossAxisCount _panelGridDelegate(
     crossAxisCount: columns,
     mainAxisSpacing: spacing,
     crossAxisSpacing: spacing,
-    mainAxisExtent: 24 + 40 * textScale + extraHeight,
+    mainAxisExtent: (24 + 40 * textScale + extraHeight)
+        .clamp(minHeight, double.infinity)
+        .toDouble(),
   );
 }
 
 class _ProxyGroupButton extends StatelessWidget {
   const _ProxyGroupButton({
+    super.key,
     required this.group,
+    required this.compactIcon,
     required this.delay,
     required this.onTap,
   });
 
   final _ProxyGroup group;
+  final bool compactIcon;
   final _DelayResult? delay;
   final ValueChanged<Offset> onTap;
 
@@ -925,9 +970,13 @@ class _ProxyGroupButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     var tapOrigin = MediaQuery.sizeOf(context).center(Offset.zero);
+    final rightIcon = group.iconPosition == GroupIconPosition.right ||
+        group.iconPosition == null && compactIcon;
+    final iconSize = compactIcon ? 40.0 : 24.0;
 
     return GlassSurface(
       proxy: true,
+      borderSide: pulsePanelCardShape(context).side,
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTapDown: (details) => tapOrigin = details.globalPosition,
@@ -937,40 +986,89 @@ class _ProxyGroupButton extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              Expanded(
-                child: Text(
-                  group.name,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                    height: 1.45,
-                  ),
-                ),
-              ),
-              Row(
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: Text(
-                      group.now.isEmpty ? '未选择' : group.now,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colors.onSurfaceVariant,
-                        fontSize: 12,
-                        fontWeight: FontWeight.normal,
-                      ),
+                    child: Row(
+                      children: [
+                        if (!rightIcon && group.icon != null)
+                          SizedBox(
+                            width: iconSize + 6,
+                            height: iconSize,
+                            child: ProxyGroupIcon(
+                                source: group.icon,
+                                size: iconSize,
+                                spacing: 6,
+                                fit: BoxFit.cover),
+                          ),
+                        Expanded(
+                            child: Padding(
+                                padding: EdgeInsetsDirectional.only(
+                                    end: compactIcon &&
+                                            rightIcon &&
+                                            group.icon != null
+                                        ? 40
+                                        : 0),
+                                child: Text(
+                                  group.name,
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    height: 1.45,
+                                  ),
+                                ))),
+                        if (!compactIcon &&
+                            rightIcon &&
+                            group.icon != null) ...[
+                          const SizedBox(width: 6),
+                          SizedBox.square(
+                            dimension: iconSize,
+                            child: ProxyGroupIcon(
+                                source: group.icon,
+                                size: iconSize,
+                                fit: BoxFit.cover),
+                          ),
+                        ],
+                      ],
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  _DelayBadge(delay: delay),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          group.now.isEmpty ? '未选择' : group.now,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: colors.onSurfaceVariant,
+                            fontSize: 12,
+                            fontWeight: FontWeight.normal,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      _DelayBadge(delay: delay),
+                    ],
+                  ),
                 ],
               ),
+              if (compactIcon && rightIcon && group.icon != null)
+                PositionedDirectional(
+                  top: 0,
+                  end: 0,
+                  child: SizedBox.square(
+                    dimension: iconSize,
+                    child: ProxyGroupIcon(
+                        source: group.icon, size: iconSize, fit: BoxFit.cover),
+                  ),
+                ),
             ],
           ),
         ),

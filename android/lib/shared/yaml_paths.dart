@@ -1,7 +1,7 @@
 import 'dart:collection';
 import 'package:yaml/yaml.dart';
 
-/// Remove optional slash escapes only from double-quoted path values.
+/// Remove optional slash escapes from double-quoted paths and proxy group icons.
 /// Editing source spans preserves comments and meaningful backslashes.
 String normalizeYamlPaths(String content) {
   final edits = <int, (int, String)>{};
@@ -36,8 +36,18 @@ String normalizeYamlPaths(String content) {
     if (!visited.add(node)) return;
     if (node is YamlMap) {
       for (final entry in node.nodes.entries) {
-        if ((entry.key as YamlNode).value == 'path') clean(entry.value);
-        visit(entry.value);
+        final key = (entry.key as YamlNode).value;
+        final value = entry.value;
+        if (key == 'path') clean(value);
+        if (key == 'proxy-groups' && value is YamlList) {
+          for (final group in value.nodes.whereType<YamlMap>()) {
+            for (final iconKey in ['icon', 'mclash-inactive-icon']) {
+              final icon = group.nodes[iconKey];
+              if (icon is YamlScalar) clean(icon);
+            }
+          }
+        }
+        visit(value);
       }
     } else if (node is YamlList) {
       for (final item in node.nodes) {

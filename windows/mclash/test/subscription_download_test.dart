@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,8 +65,14 @@ rules: ['MATCH,Choose']
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     var requests = 0;
     var failDownload = true;
+    Completer<void>? requestStarted;
+    Completer<void>? releaseResponse;
     server.listen((request) async {
       requests++;
+      if (requestStarted case final started? when !started.isCompleted) {
+        started.complete();
+        await releaseResponse!.future;
+      }
       if (failDownload) {
         request.response.statusCode = 503;
       } else {
@@ -104,13 +111,22 @@ rules: ['MATCH,Choose']
               .values
               .single,
           '$url\n$other');
+      requestStarted = Completer<void>();
+      releaseResponse = Completer<void>();
+      final refresh =
+          expectLater(service.refreshSubscription(id), throwsStateError);
+      await requestStarted.future.timeout(const Duration(seconds: 5));
       // The existing deletion rule requires deselecting the active profile.
       final state =
           jsonDecode(await settings.readAsString()) as Map<String, dynamic>;
       state['activeProfile'] = null;
       state['activeMihomoProfile'] = null;
       await settings.writeAsString(jsonEncode(state));
-      await service.deleteConfig(id);
+      expect(await service.deleteConfig(id), isEmpty);
+      releaseResponse.complete();
+      await refresh;
+      expect(await File('${dir.path}\\profiles\\$id').exists(), isFalse);
+      expect(await File('${dir.path}\\config.yaml').exists(), isFalse);
       await service.addSubscription(name: '重新添加', url: url);
       expect(
           (jsonDecode(await settings.readAsString())['profileTypes'] as Map)
@@ -118,6 +134,7 @@ rules: ['MATCH,Choose']
               .where((type) => type == 'subscription'),
           hasLength(1));
     } finally {
+      if (releaseResponse?.isCompleted == false) releaseResponse!.complete();
       await server.close(force: true);
       for (final entry in dir.parent.listSync()) {
         if (entry.path.startsWith('${dir.path}\\')) {

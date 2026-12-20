@@ -6,6 +6,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/windows_proxy_platform_service.dart';
 import 'package:mclash/models.dart';
+import 'package:mclash/proxy_group_icon_config.dart';
 import 'package:yaml/yaml.dart';
 
 void main() {
@@ -37,6 +38,62 @@ void main() {
         throwsA(isA<Exception>()));
     expect(await profile.readAsString(), before);
   });
+  for (final runtimeStillBelongsToDeletedProfile in [false, true]) {
+    test(
+        'deleting a profile removes its icon and config artifacts '
+        '(runtime still owned: $runtimeStillBelongsToDeletedProfile)',
+        () async {
+      final deleted = File('${dir.path}\\profiles\\old.yaml');
+      final cache = File('${deleted.path}.subscriptions.json');
+      final runtime = File('${dir.path}\\config.yaml');
+      final keepBackup = File('${profile.path}.bak');
+      const icon = 'data:image/svg+xml;base64,PHN2Zy8+';
+      const deletedConfig = """
+proxy-groups:
+  - {name: Same, type: select, proxies: [DIRECT], icon: '$icon'}
+rules: ['MATCH,Same']
+""";
+      const survivor = """
+proxy-groups:
+  - {name: Same, type: select, proxies: [DIRECT]}
+rules: ['MATCH,Same']
+""";
+      final leftovers = [
+        for (final file in [deleted, cache, runtime])
+          for (final suffix in ['.bak', '.tmp']) File(file.path + suffix),
+      ];
+      for (final file in [deleted, cache, ...leftovers]) {
+        await file.writeAsString(deletedConfig);
+      }
+      await profile.writeAsString(survivor);
+      await keepBackup.writeAsString(survivor);
+      await runtime.writeAsString(
+          runtimeStillBelongsToDeletedProfile ? deletedConfig : survivor);
+      final settings = File('${dir.path}\\settings.json');
+      await settings.writeAsString('{"activeProfile":"test.yaml",'
+          '"activeMihomoProfile":"${runtimeStillBelongsToDeletedProfile ? 'old.yaml' : 'test.yaml'}",'
+          '"profileNames":{"test.yaml":"Keep","old.yaml":"Delete"}}');
+      final service = WindowsProxyPlatformService(
+          dataDir: dir.path,
+          serviceProcessRunner: (_, args) async =>
+              ProcessResult(1, 0, '{"state":"stopped"}', ''));
+
+      await service.deleteConfig('old.yaml');
+
+      for (final file in [deleted, cache, ...leftovers]) {
+        expect(await file.exists(), isFalse, reason: file.path);
+      }
+      expect(await runtime.readAsString(), isNot(contains(icon)));
+      expect(await runtime.readAsString(), contains('Same'));
+      expect(await service.getRuntimeConfigContent(), isNot(contains(icon)));
+      expect(await profile.readAsString(), survivor);
+      expect(await keepBackup.readAsString(), survivor);
+      final state = loadYaml(await settings.readAsString()) as Map;
+      expect(state['activeMihomoProfile'], 'test.yaml');
+      expect((state['profileNames'] as Map).containsKey('old.yaml'), isFalse);
+    });
+  }
+
   test('core rejection leaves original file intact', () async {
     final service = WindowsProxyPlatformService(
         dataDir: dir.path,
@@ -92,6 +149,43 @@ void main() {
     expect(persisted['dns']['ipv6'], false);
     expect(loadYaml(await profile.readAsString())['dns']['ipv6'], true);
   });
+  test('saving a second icon and toggling it updates the next runtime',
+      () async {
+    const firstIcon = 'https://example.test/first.svg';
+    final secondIcon = 'data:image/png;base64,${'AB+c/123' * 17000}';
+    await File('${dir.path}\\settings.json')
+        .writeAsString('{"activeProfile":"test.yaml"}');
+    await profile.writeAsString('''
+proxy-groups:
+  - {name: First, type: select, proxies: [DIRECT], icon: $firstIcon}
+  - name: Second
+    type: select
+    proxies: [DIRECT]
+rules: ['MATCH,Second']
+''');
+    final service = WindowsProxyPlatformService(
+      dataDir: dir.path,
+      serviceProcessRunner: (_, args) async => args.first == 'status-json'
+          ? ProcessResult(1, 0, '{"state":"stopped"}', '')
+          : ProcessResult(1, 0, 'configuration test successful', ''),
+    );
+    for (final enabled in [true, false, true]) {
+      final next = writeProxyGroupIcon(
+          await profile.readAsString(), 'Second', secondIcon,
+          position: GroupIconPosition.right, enabled: enabled);
+      await service.saveConfigContent(id: 'test.yaml', content: next);
+      final runtime = await service.getRuntimeConfigContent();
+      final groups = configGroups(runtime);
+      expect(groups.first['icon'], firstIcon);
+      expect(groups.last['icon'], enabled ? secondIcon : null);
+      expect(readProxyGroupIconSettings(runtime)['Second'], (
+        source: secondIcon,
+        position: GroupIconPosition.right,
+        enabled: enabled
+      ));
+    }
+  });
+
   test('runtime only exports enabled groups and keeps regional groups',
       () async {
     await File('${dir.path}\\settings.json').writeAsString(

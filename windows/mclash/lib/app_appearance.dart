@@ -116,7 +116,8 @@ Color pulsePanelCardColor(BuildContext context,
           colors.surfaceContainerLow, colors.primaryContainer, unselectedTint)!;
 }
 
-ShapeBorder pulsePanelCardShape(BuildContext context, {bool selected = false}) {
+RoundedRectangleBorder pulsePanelCardShape(BuildContext context,
+    {bool selected = false}) {
   final colors = Theme.of(context).colorScheme;
   return RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(20),
@@ -127,9 +128,23 @@ ShapeBorder pulsePanelCardShape(BuildContext context, {bool selected = false}) {
   );
 }
 
+Future<File?> appPreferenceFile(String filename) async {
+  if (Platform.isWindows) {
+    final directory =
+        Platform.environment['LOCALAPPDATA'] ?? Platform.environment['APPDATA'];
+    if (directory == null) return null;
+    return File(
+        '$directory${Platform.pathSeparator}Mclash${Platform.pathSeparator}$filename');
+  }
+  final directory = await const MethodChannel('mclash/native')
+      .invokeMethod<String>('getAppDataDirectory');
+  return directory == null ? null : File('$directory/$filename');
+}
+
 class AppearanceController extends ChangeNotifier {
   AppearanceController({Future<File?> Function()? fileProvider})
-      : _fileProvider = fileProvider ?? _defaultFile;
+      : _fileProvider =
+            fileProvider ?? (() => appPreferenceFile('appearance.json'));
   final Future<File?> Function() _fileProvider;
   static const defaultColor = Color(0xFF315F95);
   Color color = defaultColor;
@@ -145,19 +160,6 @@ class AppearanceController extends ChangeNotifier {
   }
 
   Future<void> _writes = Future.value();
-
-  static Future<File?> _defaultFile() async {
-    if (Platform.isWindows) {
-      final directory = Platform.environment['LOCALAPPDATA'] ??
-          Platform.environment['APPDATA'];
-      if (directory == null) return null;
-      return File(
-          '$directory${Platform.pathSeparator}Mclash${Platform.pathSeparator}appearance.json');
-    }
-    final directory = await const MethodChannel('mclash/native')
-        .invokeMethod<String>('getAppDataDirectory');
-    return directory == null ? null : File('$directory/appearance.json');
-  }
 
   Future<void> load() async {
     try {

@@ -6,6 +6,8 @@ import 'package:mclash/shared/config_management.dart';
 import 'package:mclash/pages/config_page.dart';
 import 'package:flutter/services.dart';
 
+import 'config_menu_test_preferences.dart';
+
 const source =
     '# metadata\nproxies: []\ndns:\n  enable: true\n  nameserver: [https://dns.example/dns-query]\nrules: [MATCH,DIRECT]\n';
 const runtime =
@@ -132,8 +134,11 @@ void main() {
       addTearDown(() => TestDefaultBinaryMessengerBinding
           .instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null));
-      await tester
-          .pumpWidget(MaterialApp(home: const ConfigPage(proxyRunning: false)));
+      await tester.pumpWidget(MaterialApp(
+          home: ConfigPage(
+              proxyRunning: false,
+              menuPreferences:
+                  ConfigMenuTestPreferences(show: {ConfigMenuAction.dns}))));
       await tester.pumpAndSettle();
       await tester.tap(find.text('测试配置').first);
       await tester.pumpAndSettle();

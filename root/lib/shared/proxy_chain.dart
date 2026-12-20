@@ -1,3 +1,4 @@
+import 'proxy_group_icon_config.dart';
 import 'dart:convert';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
@@ -190,6 +191,12 @@ String _writeMetadata(String content, Map<String, String> chains,
 }
 
 String applySavedProxyChains(String content, String previous) {
+  final result = _rebuildSavedProxyChains(content, previous);
+  return keepProxyGroupIcons(
+      result, previous, readProxyChainGroups(previous).keys.toSet());
+}
+
+String _rebuildSavedProxyChains(String content, String previous) {
   if (previous.split('\n').any((line) => line.startsWith(chainSetsPrefix))) {
     return _applyProxyChainSets(
         content, previous, readProxyChainSets(previous));
@@ -471,8 +478,10 @@ String _applyProxyChainSets(String content, String previous,
     }
     numbered[entry.key] = resolved;
   }
-  final result =
-      applySavedProxyChains(base, _writeMetadata('', chains, groups));
+  final result = keepProxyGroupIcons(
+      applySavedProxyChains(base, _writeMetadata('', chains, groups)),
+      previous,
+      groups.keys.toSet());
   return '$chainSetsPrefix${jsonEncode(active)}\n${[
     for (final entry in numbered.entries)
       '${active[entry.key]!.containsKey('back') ? backChainPrefix : frontChainPrefix}${entry.key}: ${jsonEncode(entry.value)}\n'

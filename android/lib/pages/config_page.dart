@@ -1,3 +1,5 @@
+import '../shared/config_menu_settings.dart';
+import '../shared/proxy_group_icons_page.dart';
 import '../shared/config_qr_scanner.dart';
 import '../shared/config_qr_value.dart';
 import '../shared/dns_management.dart';
@@ -29,9 +31,14 @@ import 'config_editor_page.dart';
 enum _AddConfigAction { scan, clipboard, local, subscription }
 
 class ConfigPage extends StatefulWidget {
-  const ConfigPage({super.key, required this.proxyRunning, this.scanCode});
+  const ConfigPage(
+      {super.key,
+      required this.proxyRunning,
+      this.scanCode,
+      this.menuPreferences});
 
   final bool proxyRunning;
+  final ConfigMenuPreferences? menuPreferences;
   final Future<String?> Function(BuildContext context)? scanCode;
 
   @override
@@ -980,11 +987,13 @@ class _ConfigPageState extends State<ConfigPage> {
   Future<void> _showActions(ConfigProfile profile) async {
     if (_working) return;
     var orderedActions = configActionOrder('');
+    var hidden = ConfigMenuAction.defaultHidden;
     setState(() {
       _working = true;
       _readingConfig = true;
     });
     try {
+      hidden = await widget.menuPreferences?.load() ?? hidden;
       final content = await _service.getConfigContent(profile.id);
       orderedActions = configActionOrder(content);
     } catch (_) {
@@ -998,15 +1007,35 @@ class _ConfigPageState extends State<ConfigPage> {
       }
     }
     if (!mounted) return;
-    const editingActions = {
-      'addNode': ('添加节点', Icons.add_link),
-      'host': ('修改 Host', Icons.dns_outlined),
-      'prependProxy': ('链式节点', Icons.link),
-      'groups': ('代理组管理', Icons.account_tree_outlined),
-      'ruleProviders': ('规则集管理', Icons.folder_copy_outlined),
-      'rules': ('规则管理', Icons.rule),
-      'dns': ('DNS 管理', Icons.dns_outlined),
-    };
+    final editingActions = [
+      for (final name in orderedActions) ...[
+        ConfigMenuAction.values.byName(name),
+        if (name == 'groups') ConfigMenuAction.groupIcons,
+      ],
+    ]
+        .where((action) =>
+            !hidden.contains(action) &&
+            (action != ConfigMenuAction.host || profile.isSubscription))
+        .toList();
+    final maintenanceActions = [
+      ConfigMenuAction.rename,
+      if (!profile.isSubscription) ConfigMenuAction.editContent,
+      ConfigMenuAction.runtime,
+      ConfigMenuAction.delete,
+    ].where((action) => !hidden.contains(action)).toList();
+
+    Widget menuTile(BuildContext sheetContext, ConfigMenuAction action) =>
+        ManagementMenuTile(
+          title: action.label,
+          icon: action.icon,
+          destructive: action == ConfigMenuAction.delete,
+          enabled: switch (action) {
+            ConfigMenuAction.runtime => true,
+            ConfigMenuAction.delete => !widget.proxyRunning,
+            _ => !_loading,
+          },
+          onTap: () => Navigator.of(sheetContext).pop(action.name),
+        );
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -1029,41 +1058,15 @@ class _ConfigPageState extends State<ConfigPage> {
                       ),
                       const Divider(height: 1),
                     ],
-                    for (final action in orderedActions)
-                      if (action != 'host' || profile.isSubscription)
-                        ManagementMenuTile(
-                          icon: editingActions[action]!.$2,
-                          title: editingActions[action]!.$1,
-                          enabled: !_loading,
-                          onTap: () => Navigator.of(sheetContext).pop(action),
-                        ),
-                    const Divider(height: 1),
-                    ManagementMenuTile(
-                      icon: Icons.drive_file_rename_outline,
-                      title: '修改配置名称',
-                      enabled: !_loading,
-                      onTap: () => Navigator.of(sheetContext).pop('rename'),
-                    ),
-                    if (!profile.isSubscription)
-                      ManagementMenuTile(
-                        icon: Icons.code_outlined,
-                        title: '修改配置文件',
-                        enabled: !_loading,
-                        onTap: () =>
-                            Navigator.of(sheetContext).pop('editContent'),
-                      ),
-                    ManagementMenuTile(
-                      icon: Icons.visibility_outlined,
-                      title: '查看当前运行配置',
-                      onTap: () => Navigator.of(sheetContext).pop('runtime'),
-                    ),
-                    ManagementMenuTile(
-                      icon: Icons.delete_outline,
-                      title: '删除',
-                      destructive: true,
-                      enabled: !widget.proxyRunning,
-                      onTap: () => Navigator.of(sheetContext).pop('delete'),
-                    ),
+                    for (final action in editingActions)
+                      menuTile(sheetContext, action),
+                    if (editingActions.isNotEmpty &&
+                        maintenanceActions.isNotEmpty)
+                      const Divider(height: 1),
+                    for (final action in maintenanceActions)
+                      menuTile(sheetContext, action),
+                    if (editingActions.isEmpty && maintenanceActions.isEmpty)
+                      const ListTile(title: Text('暂无显示的菜单项')),
                     const SizedBox(height: 8),
                   ],
                 ),
@@ -1074,6 +1077,23 @@ class _ConfigPageState extends State<ConfigPage> {
 
     if (!mounted) return;
     switch (action) {
+      case 'groupIcons':
+        if (!_ensureEditable()) return;
+        await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (_) => ProxyGroupIconsPage(
+            profileId: profile.id,
+            loadProfiles: _service.getConfigs,
+            loadContent: _service.getConfigContent,
+            saveContent: (id, content) async {
+              await _service.saveConfigContent(id: id, content: content);
+            },
+            running: () => widget.proxyRunning,
+          ),
+        ));
+        if (!mounted) return;
+        await _load();
+        await _returnToActions(profile);
+        return;
       case 'ruleProviders':
         await _manageRuleProviders(profile);
         await _returnToActions(profile);
@@ -1339,7 +1359,10 @@ class _ConfigPageState extends State<ConfigPage> {
         ],
       ),
       floatingActionButton: PopupMenuButton<_AddConfigAction>(
+        popUpAnimationStyle: AnimationStyle.noAnimation,
+        elevation: 0,
         shadowColor: Colors.transparent,
+        borderRadius: AddActionIcon.borderRadius,
         enabled: !_working && !_loading,
         tooltip: '添加配置',
         onSelected: _handleAdd,

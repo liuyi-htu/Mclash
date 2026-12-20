@@ -1,3 +1,4 @@
+import 'config_menu_settings.dart';
 import 'settings_sheet.dart';
 import 'dialog_typography.dart';
 import 'core_update_panel.dart';
@@ -32,6 +33,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
+  final _configMenuPreferences = ConfigMenuPreferences();
   late final ProxyPlatformService _service =
       widget.service ?? NativeProxyService.instance;
 
@@ -518,22 +520,32 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _showDeveloperSettings() async {
     if (!_canEditSettings) return;
-    await showSettingsSheet<void>(
+    final openHiddenMenu = await showSettingsSheet<bool>(
         context: context,
-        builder: (_) => SettingsSheetContent(
-              title: Text('开发者设置',
+        builder: (sheetContext) => SettingsSheetContent(
+              title: Text('开发者选项',
                   style: Theme.of(context)
                       .textTheme
                       .titleMedium
                       ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600)),
-              content: ListTile(
-                  leading: const Icon(Icons.settings_ethernet_rounded),
-                  title: Text('内核连接设置',
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          fontSize: 14, fontWeight: FontWeight.w400)),
-                  subtitle: const Text('控制接口、密钥与代理端口'),
-                  onTap: _showCoreConnectionSettings),
+              content: Column(mainAxisSize: MainAxisSize.min, children: [
+                ListTile(
+                    leading: const Icon(Icons.settings_ethernet_rounded),
+                    title: Text('内核连接设置',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            fontSize: 14, fontWeight: FontWeight.w400)),
+                    subtitle: const Text('控制接口、密钥与代理端口'),
+                    onTap: _showCoreConnectionSettings),
+                ListTile(
+                    leading: const Icon(Icons.visibility_off_outlined),
+                    title: const Text('隐藏配置菜单项'),
+                    onTap: () => Navigator.of(sheetContext).pop(true)),
+              ]),
             ));
+    if (!mounted || openHiddenMenu != true) return;
+    await Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => HiddenConfigMenuPage(preferences: _configMenuPreferences),
+    ));
   }
 
   Future<void> _showCoreConnectionSettings() async {
@@ -849,7 +861,7 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(height: 12),
             const Text('开源地址',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Semantics(
               link: true,
@@ -861,7 +873,7 @@ class _HomePageState extends State<HomePage> {
                     'https://github.com/liuyi-htu/Mclash',
                     style: TextStyle(
                       color: Colors.blue,
-                      fontSize: 12,
+                      fontSize: 15,
                       decoration: TextDecoration.underline,
                       height: 1.4,
                     ),
@@ -1222,7 +1234,8 @@ class _HomePageState extends State<HomePage> {
             ConfigPage(
                 proxyRunning: _status != ProxyStatus.stopped,
                 service: _service,
-                proxyStatus: _statusNotifier),
+                proxyStatus: _statusNotifier,
+                menuPreferences: _configMenuPreferences),
             ListView(
               padding: EdgeInsets.fromLTRB(
                   MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
@@ -1247,7 +1260,7 @@ class _HomePageState extends State<HomePage> {
                 PulseSettingsGroup(children: [
                   SettingsCard(
                       icon: Icons.developer_mode_rounded,
-                      title: '开发者设置',
+                      title: '开发者选项',
                       onTap: _canEditSettings ? _showDeveloperSettings : null),
                   SettingsCard(
                       icon: Icons.system_update_alt_rounded,
@@ -1269,13 +1282,15 @@ class _HomePageState extends State<HomePage> {
                 ]),
               ],
             ),
-            tab == 3
-                ? ProxyPanelPage(
-                    proxyRunning: running,
-                    proxyMode: _proxyMode,
-                    service: _service,
-                  )
-                : const SizedBox.shrink(),
+            TickerMode(
+              enabled: tab == 3,
+              child: ProxyPanelPage(
+                proxyRunning: running,
+                proxyMode: _proxyMode,
+                visible: tab == 3,
+                service: _service,
+              ),
+            ),
           ],
         ),
       ),
