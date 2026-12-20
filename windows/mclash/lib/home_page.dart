@@ -24,16 +24,18 @@ import 'proxy_platform_service.dart';
 enum _RunModeChoice { mihomoTun, mihomoProxy }
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.service});
+  const HomePage({super.key, this.service, this.configMenuPreferences});
 
   final ProxyPlatformService? service;
+  final ConfigMenuPreferences? configMenuPreferences;
 
   @override
   State<HomePage> createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  final _configMenuPreferences = ConfigMenuPreferences();
+  late final _configMenuPreferences =
+      widget.configMenuPreferences ?? ConfigMenuPreferences();
   late final ProxyPlatformService _service =
       widget.service ?? NativeProxyService.instance;
 
