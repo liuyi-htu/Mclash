@@ -1,3 +1,4 @@
+import 'package:mclash/config_menu_settings.dart';
 import 'package:mclash/core_connection_settings.dart';
 import 'package:mclash/settings_sheet.dart';
 import 'package:mclash/pulse_dashboard.dart';
@@ -342,13 +343,13 @@ void main() {
 
   testWidgets('opening hidden menu settings closes developer options',
       (tester) async {
-    const native = MethodChannel('mclash/native');
-    final messenger =
-        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-    messenger.setMockMethodCallHandler(native, (_) async => null);
-    addTearDown(() => messenger.setMockMethodCallHandler(native, null));
-    final service = _Service();
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+      home: HomePage(
+        service: _Service(),
+        configMenuPreferences:
+            ConfigMenuPreferences(fileProvider: () async => null),
+      ),
+    ));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -359,6 +360,7 @@ void main() {
     await tester.tap(find.text('隐藏配置菜单项'));
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
+    expect(find.text('代理组图标'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
 
     expect(await tester.binding.handlePopRoute(), isTrue);
