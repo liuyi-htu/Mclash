@@ -33,6 +33,7 @@ class MainActivity : FlutterActivity() {
     private lateinit var configStore: ConfigStore
     private var pendingQrImageResult: MethodChannel.Result? = null
     private var pendingNodeFileResult: MethodChannel.Result? = null
+    private var pickingGroupIcon = false
     private var pendingConfigResult: MethodChannel.Result? = null
     private var pendingVpnResult: MethodChannel.Result? = null
     private var pendingTileVpnRequest = false
@@ -146,7 +147,8 @@ class MainActivity : FlutterActivity() {
                     configStore.listMaps()
                 }
                 "getProxyGroupOrder" -> result.success(configStore.proxyGroupOrder())
-                "pickNodeFile" -> pickNodeFile(result)
+                "pickNodeFile" -> pickInputFile(result)
+                "pickGroupIcon" -> pickInputFile(result, groupIcon = true)
                 "pickQrImage" -> pickQrImage(result)
                 "importConfigs" -> importConfigs(result)
                 "addSubscription" -> addSubscription(call, result)
@@ -264,19 +266,37 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun pickNodeFile(result: MethodChannel.Result) {
+    private fun pickInputFile(result: MethodChannel.Result, groupIcon: Boolean = false) {
         check(pendingNodeFileResult == null) { "文件选择器已打开" }
         pendingNodeFileResult = result
+        pickingGroupIcon = groupIcon
         try {
             val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "*/*"
+                type = if (groupIcon) "image/*" else "*/*"
             }
             startActivityForResult(intent, REQUEST_NODE_FILE)
         } catch (error: Throwable) {
             pendingNodeFileResult = null
             throw error
         }
+    }
+
+    private fun groupIconName(uri: Uri): String {
+        val name = contentResolver.query(
+            uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null,
+        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        if (name != null && name.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "webp", "svg")) {
+            return name
+        }
+        val extension = when (contentResolver.getType(uri)) {
+            "image/png" -> "png"
+            "image/jpeg" -> "jpg"
+            "image/webp" -> "webp"
+            "image/svg+xml" -> "svg"
+            else -> error("请选择 PNG、JPEG、WebP 或 SVG 图片")
+        }
+        return "icon.$extension"
     }
 
     private fun importConfigs(result: MethodChannel.Result) {
@@ -387,10 +407,12 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun deleteConfig(call: MethodCall, result: MethodChannel.Result) {
-        requireProxyStopped()
         val id = call.argument<String>("id") ?: error("配置 ID 不能为空")
-        configStore.delete(id)
-        result.success(configStore.listMaps())
+        val profiles = RuntimeEdits.delete(::requireProxyStopped) {
+            configStore.delete(id)
+            configStore.listMaps()
+        }
+        result.success(profiles)
     }
 
     private fun saveVpnTunnelSettings(
@@ -786,25 +808,32 @@ class MainActivity : FlutterActivity() {
             REQUEST_NODE_FILE -> {
                 val result = pendingNodeFileResult ?: return
                 pendingNodeFileResult = null
+                val groupIcon = pickingGroupIcon
+                pickingGroupIcon = false
                 val uri = data?.data
                 if (resultCode != Activity.RESULT_OK || uri == null) {
                     result.success(null)
                     return
                 }
                 runAsync(result, "mclash-read-node-file") {
+                    val maxBytes = if (groupIcon) 512 * 1024 else 8 * 1024 * 1024
+                    val tooLarge = if (groupIcon) "图片超过 512 KiB" else "节点文件过大（最多 8 MiB）"
                     val bytes = contentResolver.openInputStream(uri)?.use {
                         val output = java.io.ByteArrayOutputStream()
                         val buffer = ByteArray(8192)
                         while (true) {
                             val count = it.read(buffer)
                             if (count < 0) break
-                            check(output.size() + count <= 8 * 1024 * 1024) { "节点文件过大（最多 8 MiB）" }
+                            check(output.size() + count <= maxBytes) { tooLarge }
                             output.write(buffer, 0, count)
                         }
                         output.toByteArray()
-                    } ?: error("无法读取节点文件")
-                    check(bytes.size <= 8 * 1024 * 1024) { "节点文件过大（最多 8 MiB）" }
-                    Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                    } ?: error(if (groupIcon) "无法读取图片" else "无法读取节点文件")
+                    if (groupIcon) {
+                        mapOf("name" to groupIconName(uri), "bytes" to bytes)
+                    } else {
+                        Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+                    }
                 }
             }
             REQUEST_CONFIG -> {

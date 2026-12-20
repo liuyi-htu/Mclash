@@ -7,6 +7,8 @@ import 'package:mclash/config_page.dart';
 import 'package:mclash/models.dart';
 import 'package:mclash/proxy_platform_service.dart';
 
+import 'config_menu_test_preferences.dart';
+
 class _Service implements ProxyPlatformService {
   _Service(this.save, {required this.active});
   final bool active;
@@ -149,8 +151,12 @@ void main() {
         (tester) async {
       String? saved;
       final service = _Service((text) => saved = text, active: active);
-      await tester.pumpWidget(
-          MaterialApp(home: ConfigPage(proxyRunning: false, service: service)));
+      await tester.pumpWidget(MaterialApp(
+          home: ConfigPage(
+              proxyRunning: false,
+              service: service,
+              menuPreferences:
+                  ConfigMenuTestPreferences(show: {ConfigMenuAction.dns}))));
       await tester.pumpAndSettle();
       if (active) {
         await tester.tap(find.text('测试配置').first);

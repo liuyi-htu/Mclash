@@ -1,3 +1,4 @@
+import '../shared/config_menu_settings.dart';
 import '../shared/settings_sheet.dart';
 import '../shared/page_visibility.dart';
 import '../shared/dialog_typography.dart';
@@ -32,6 +33,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage>
     with WidgetsBindingObserver, RouteAware {
   final _service = NativeProxyService.instance;
+  final _configMenuPreferences = ConfigMenuPreferences();
 
   final _proxyStatus = ValueNotifier<ProxyStatus>(ProxyStatus.starting);
   ProxyStatus get _status => _proxyStatus.value;
@@ -566,6 +568,7 @@ class _HomePageState extends State<HomePage>
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
+      isScrollControlled: true,
       builder: (sheetContext) => DialogTypography(
           child: SafeArea(
               child: SingleChildScrollView(
@@ -576,7 +579,7 @@ class _HomePageState extends State<HomePage>
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                '开发者模式',
+                '开发者选项',
                 style: Theme.of(
                   sheetContext,
                 )
@@ -598,6 +601,18 @@ class _HomePageState extends State<HomePage>
                   title: '内核连接设置',
                   subtitle: '控制接口、密钥与代理端口',
                   onTap: _showCoreConnectionSettings),
+              _settingsTile(
+                context: sheetContext,
+                icon: Icons.visibility_off_outlined,
+                title: '隐藏配置菜单项',
+                onTap: () async {
+                  if (!mounted) return;
+                  await Navigator.of(context).push<void>(MaterialPageRoute(
+                    builder: (_) => HiddenConfigMenuPage(
+                        preferences: _configMenuPreferences),
+                  ));
+                },
+              ),
               const Divider(height: 20),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
@@ -614,11 +629,11 @@ class _HomePageState extends State<HomePage>
                   }
                   showTopSnackBar(
                     context,
-                    const SnackBar(content: Text('开发者模式已关闭')),
+                    const SnackBar(content: Text('开发者选项已关闭')),
                   );
                 },
                 icon: const Icon(Icons.developer_mode_outlined, size: 18),
-                label: const Text('关闭开发者模式'),
+                label: const Text('关闭开发者选项'),
               ),
             ],
           ),
@@ -879,7 +894,7 @@ class _HomePageState extends State<HomePage>
             ),
             const SizedBox(height: 12),
             const Text('开源地址',
-                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Semantics(
               link: true,
@@ -891,7 +906,7 @@ class _HomePageState extends State<HomePage>
                     'https://github.com/liuyi-htu/Mclash',
                     style: TextStyle(
                       color: Colors.blue,
-                      fontSize: 12,
+                      fontSize: 15,
                       decoration: TextDecoration.underline,
                       height: 1.4,
                     ),
@@ -931,7 +946,7 @@ class _HomePageState extends State<HomePage>
     if (!mounted) return;
     setState(() => _developerModeEnabled = true);
     if (dialogContext.mounted) {
-      showTopSnackBar(context, const SnackBar(content: Text('开发者模式已启用')));
+      showTopSnackBar(context, const SnackBar(content: Text('开发者选项已启用')));
     }
   }
 
@@ -1266,7 +1281,10 @@ class _HomePageState extends State<HomePage>
               onMode: _setProxyMode,
               onRefresh: _refresh,
             ),
-            ConfigPage(proxyRunning: _status != ProxyStatus.stopped),
+            ConfigPage(
+              proxyRunning: _status != ProxyStatus.stopped,
+              menuPreferences: _configMenuPreferences,
+            ),
             _SettingsPage(
               hideFromRecents: _hideFromRecents,
               onRecentsSettings: _recentsLoaded && !_savingRecents
@@ -1279,9 +1297,14 @@ class _HomePageState extends State<HomePage>
               onDeveloperSettings: _showDeveloperSettings,
               onAbout: _showAbout,
             ),
-            tab == 3
-                ? ProxyPanelPage(proxyRunning: running, proxyMode: _proxyMode)
-                : const SizedBox.shrink(),
+            TickerMode(
+              enabled: tab == 3,
+              child: ProxyPanelPage(
+                proxyRunning: running,
+                proxyMode: _proxyMode,
+                visible: tab == 3,
+              ),
+            ),
           ],
         ),
       ),
@@ -1340,7 +1363,7 @@ class _SettingsPage extends StatelessWidget {
           if (developerModeEnabled)
             SettingsCard(
                 icon: Icons.developer_mode_rounded,
-                title: '开发者模式',
+                title: '开发者选项',
                 onTap: onDeveloperSettings),
         ]),
         const PulseSectionLabel('外观与应用'),

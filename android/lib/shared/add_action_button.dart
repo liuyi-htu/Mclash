@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 class AddActionIcon extends StatelessWidget {
   const AddActionIcon({super.key, this.enabled = true});
   final bool enabled;
+  static const borderRadius = BorderRadius.all(Radius.circular(16));
 
   @override
   Widget build(BuildContext context) {
@@ -15,7 +16,7 @@ class AddActionIcon extends StatelessWidget {
         height: 48,
         decoration: BoxDecoration(
           color: colors.primaryContainer,
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: borderRadius,
         ),
         child: Icon(Icons.add_rounded, color: colors.primary, size: 24),
       ),

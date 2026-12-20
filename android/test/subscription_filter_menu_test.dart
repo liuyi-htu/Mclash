@@ -7,6 +7,8 @@ import 'package:mclash/shared/proxy_chain_dialog.dart';
 import 'package:mclash/shared/proxy_chain.dart';
 import 'package:yaml/yaml.dart';
 
+import 'config_menu_test_preferences.dart';
+
 void main() {
   const channel = MethodChannel('mclash/native');
   const profile = {
@@ -102,6 +104,7 @@ rules: ["MATCH,DIRECT"]
       '修改 Host',
       '链式节点',
       '代理组管理',
+      '代理组图标',
       '规则集管理',
       '规则管理',
       'DNS 管理'
@@ -124,12 +127,25 @@ rules: ["MATCH,DIRECT"]
         throw StateError('Unexpected mutation: ${call.method}');
       });
       await tester.pumpWidget(MaterialApp(
-          key: ValueKey(index), home: const ConfigPage(proxyRunning: false)));
+          key: ValueKey(index),
+          home: ConfigPage(
+              proxyRunning: false,
+              menuPreferences: ConfigMenuTestPreferences(
+                  show: ConfigMenuAction.defaultHidden))));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Airport').first);
       await tester.pumpAndSettle();
       final expected = index == 1
-          ? ['规则集管理', '规则管理', 'DNS 管理', '代理组管理', '添加节点', '修改 Host', '链式节点']
+          ? [
+              '规则集管理',
+              '规则管理',
+              'DNS 管理',
+              '代理组管理',
+              '代理组图标',
+              '添加节点',
+              '修改 Host',
+              '链式节点'
+            ]
           : defaults;
       for (var position = 1; position < expected.length; position++) {
         expect(
@@ -230,8 +246,11 @@ rules: ["MATCH,DIRECT"]
       }
       throw StateError('Unexpected call: ${call.method}');
     });
-    await tester
-        .pumpWidget(const MaterialApp(home: ConfigPage(proxyRunning: false)));
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigPage(
+            proxyRunning: false,
+            menuPreferences: ConfigMenuTestPreferences(
+                show: {ConfigMenuAction.ruleProviders}))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();
@@ -257,8 +276,14 @@ rules: ["MATCH,DIRECT"]
       if (call.method == 'getConfigs') return [profile];
       throw StateError('Unexpected mutation: ${call.method}');
     });
-    await tester
-        .pumpWidget(const MaterialApp(home: ConfigPage(proxyRunning: true)));
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigPage(
+            proxyRunning: true,
+            menuPreferences: ConfigMenuTestPreferences(show: {
+              ConfigMenuAction.dns,
+              ConfigMenuAction.host,
+              ConfigMenuAction.prependProxy
+            }))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();
@@ -406,8 +431,11 @@ rules: ["MATCH,DIRECT"]
       }
       throw StateError('Unexpected call: ${call.method}');
     });
-    await tester
-        .pumpWidget(const MaterialApp(home: ConfigPage(proxyRunning: false)));
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigPage(
+            proxyRunning: false,
+            menuPreferences:
+                ConfigMenuTestPreferences(show: {ConfigMenuAction.host}))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();
@@ -552,8 +580,11 @@ rules: ["MATCH,DIRECT"]
       }
       throw StateError('Unexpected call: ${call.method}');
     });
-    await tester
-        .pumpWidget(const MaterialApp(home: ConfigPage(proxyRunning: false)));
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigPage(
+            proxyRunning: false,
+            menuPreferences: ConfigMenuTestPreferences(
+                show: {ConfigMenuAction.prependProxy}))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();
@@ -637,8 +668,11 @@ rules: ["MATCH,DIRECT"]
       }
       throw StateError('Unexpected call: ${call.method}');
     });
-    await tester
-        .pumpWidget(const MaterialApp(home: ConfigPage(proxyRunning: false)));
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigPage(
+            proxyRunning: false,
+            menuPreferences: ConfigMenuTestPreferences(
+                show: {ConfigMenuAction.prependProxy}))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();

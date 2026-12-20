@@ -12,12 +12,14 @@ class GlassSurface extends StatelessWidget {
       required this.child,
       this.selected = false,
       this.proxy = false,
+      this.borderSide,
       this.blur = false,
       this.lifted = false,
       this.radius = 20});
   final Widget child;
   final bool selected, proxy, blur, lifted;
   final double radius;
+  final BorderSide? borderSide;
 
   @override
   Widget build(BuildContext context) {
@@ -41,13 +43,14 @@ class GlassSurface extends StatelessWidget {
                 )
               : null,
           borderRadius: BorderRadius.circular(radius),
-          border: Border.all(
-              width: proxy ? 1.5 : 1,
-              color: selected && proxy
-                  ? colors.primary.withValues(alpha: .65)
-                  : selected
-                      ? const Color(0xFFA0A0A0).withValues(alpha: .16)
-                      : colors.outlineVariant),
+          border: Border.fromBorderSide(borderSide ??
+              BorderSide(
+                  width: proxy ? 1.5 : 1,
+                  color: selected && proxy
+                      ? colors.primary.withValues(alpha: .65)
+                      : selected
+                          ? const Color(0xFFA0A0A0).withValues(alpha: .16)
+                          : colors.outlineVariant)),
         ),
         child: child,
       ),

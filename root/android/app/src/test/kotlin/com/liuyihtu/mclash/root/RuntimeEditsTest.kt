@@ -60,6 +60,23 @@ class RuntimeEditsTest {
         assertFalse(operations.starting)
     }
 
+    @Test fun deletionAndSubscriptionEditsCannotOverlap() {
+        RuntimeEdits.edit({}) {
+            assertTrue(runCatching {
+                RuntimeEdits.delete({}) { fail("Deletion ran during an edit") }
+            }.exceptionOrNull() is IllegalStateException)
+        }
+        RuntimeEdits.delete({}) {
+            assertTrue(runCatching {
+                RuntimeEdits.edit({}) { fail("Edit ran during deletion") }
+            }.exceptionOrNull() is IllegalStateException)
+            assertTrue(runCatching {
+                RuntimeEdits.start { fail("Start ran during deletion") }
+            }.exceptionOrNull() is IllegalStateException)
+        }
+        assertTrue(RuntimeEdits.edit({}) { true })
+    }
+
     @Test fun failedEditsReleaseTheStartBlock() {
         try {
             RuntimeEdits.edit({}) { error("Download failed") }

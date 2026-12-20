@@ -156,6 +156,30 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('opening hidden menu settings closes developer options',
+      (tester) async {
+    developerModeEnabled = true;
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('开发者选项'));
+    await tester.pumpAndSettle();
+    expect(find.text('代理组图标'), findsNothing);
+    expect(find.text('内核连接设置'), findsOneWidget);
+    await tester.tap(find.text('隐藏配置菜单项'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('隐藏配置菜单项'), findsNothing);
+    expect(find.text('设置'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'connection settings live under developer mode and defer runtime changes',
       (tester) async {
@@ -166,7 +190,7 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('内核连接设置'), findsNothing);
-    await tester.tap(find.text('开发者模式'));
+    await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('内核连接设置'));
     await tester.pumpAndSettle();
@@ -256,7 +280,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    expect(find.text('开发者模式'), findsNothing);
+    expect(find.text('开发者选项'), findsNothing);
     await tester.drag(find.byType(ListView).last, const Offset(0, -160));
     await tester.pumpAndSettle();
     await tester.tap(find.text('关于 Mclash Root'));
@@ -276,13 +300,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('开发者模式'));
+    await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     expect(find.text('设备登记'), findsOneWidget);
-    await tester.tap(find.text('关闭开发者模式'));
+    await tester.tap(find.text('关闭开发者选项'));
     await tester.pumpAndSettle();
     expect(developerModeEnabled, isFalse);
-    expect(find.text('开发者模式'), findsNothing);
+    expect(find.text('开发者选项'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
   });
@@ -313,7 +337,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('开发者模式'));
+    await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设备登记'));
     await tester.pumpAndSettle();
@@ -338,7 +362,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    for (final title in ['代理模式', '分应用代理', '开发者模式']) {
+    for (final title in ['代理模式', '分应用代理', '开发者选项']) {
       final tile =
           find.ancestor(of: find.text(title), matching: find.byType(InkWell));
       expect(tester.widget<InkWell>(tile).onTap, isNotNull);
@@ -466,5 +490,42 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
+  });
+  testWidgets('about source link is readable and opens the repository',
+      (tester) async {
+    const url = 'https://github.com/liuyi-htu/Mclash';
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final launches = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      launches.add(call);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    final about = find.text('关于 Mclash Root');
+    await tester.scrollUntilVisible(about, 120,
+        scrollable: find.byType(Scrollable).last);
+    await tester.tap(about);
+    await tester.pumpAndSettle();
+
+    final link = find.text(url);
+    expect(tester.widget<Text>(find.text('开源地址')).style?.fontSize, 15);
+    final style = tester.widget<Text>(link).style;
+    expect(style?.fontSize, 15);
+    expect(style?.decoration, TextDecoration.underline);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(launches.single.method, 'launch');
+    expect(launches.single.arguments['url'], url);
+    expect(launches.single.arguments['useWebView'], isFalse);
   });
 }

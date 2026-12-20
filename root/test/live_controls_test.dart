@@ -8,13 +8,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/main.dart';
 import 'package:mclash/pages/proxy_panel_page.dart';
+import 'package:mclash/shared/proxy_group_icon.dart';
 
 class _Controller extends HttpOverrides {
   final writes = <Map<String, Object>>[];
+  int proxyReads = 0;
   String mode = 'rule';
   int failedModeReads = 0;
   bool failPersistence = false;
   bool includeGlobalGroup = false;
+  String? configuredGroupIcon;
+  String runtimeConfig = '';
+  bool includeSiblingGroup = false;
   bool includeConfiguredGroup = true;
   Completer<Map<String, Object>>? pendingModeRead;
   Completer<Map<String, Object>>? pendingProxyRead;
@@ -39,6 +44,7 @@ class _Controller extends HttpOverrides {
       return {'mode': mode};
     }
     if (url.path == '/proxies') {
+      proxyReads++;
       return {
         'proxies': {
           'Node A': {
@@ -56,9 +62,18 @@ class _Controller extends HttpOverrides {
               'now': 'Node A',
               'all': ['Node A', 'Node B'],
             },
+          if (includeSiblingGroup)
+            'Other group': {
+              'type': 'Selector',
+              'now': 'Node B',
+              'all': ['Node A', 'Node B'],
+              'icon':
+                  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4oRHwHwAFPAJA8rL+IgAAAABJRU5ErkJggg==',
+            },
           if (includeConfiguredGroup)
             'Test group': {
               'type': 'Selector',
+              if (configuredGroupIcon case final icon?) 'icon': icon,
               'now': 'Node A',
               'all': ['Node A', 'Node B'],
             },
@@ -188,6 +203,7 @@ void main() {
         'getTrafficStats' => <String, int>{'rxBytes': 0, 'txBytes': 0},
         'getDelayResults' => '{}',
         'getProxyGroupOrder' => <String>[],
+        'getRuntimeConfigContent' => controller.runtimeConfig,
         _ => null,
       };
     });
@@ -621,15 +637,134 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('startup fetches the hidden panel once per proxy run',
+      (tester) async {
+    running = false;
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    expect(controller.proxyReads, 0);
+    expect(find.byType(ProxyPanelPage), findsNothing);
+
+    Future<void> pollStatus() async {
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    }
+
+    running = true;
+    await pollStatus();
+    expect(find.byType(ProxyPanelPage), findsNothing);
+    expect(controller.proxyReads, 1);
+
+    for (var i = 0; i < 2; i++) {
+      await tester.tap(find.text('代理'));
+      await tester.pumpAndSettle();
+      expect(find.text('Test group'), findsOneWidget);
+      expect(controller.proxyReads, 1);
+      await tester.tap(find.text('首页'));
+      await tester.pumpAndSettle();
+    }
+
+    running = false;
+    await pollStatus();
+    expect(controller.proxyReads, 1);
+    running = true;
+    await pollStatus();
+    expect(controller.proxyReads, 2);
+    await tester.tap(find.text('代理'));
+    await tester.pumpAndSettle();
+    expect(find.text('Test group'), findsOneWidget);
+    expect(controller.proxyReads, 2);
+    await tester
+        .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+        .onRefresh();
+    await tester.pumpAndSettle();
+    expect(controller.proxyReads, 3);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('group card follows the original light and dark border',
+      (tester) async {
+    for (final brightness in Brightness.values) {
+      final theme = ThemeData(
+          colorScheme: ColorScheme.fromSeed(
+              seedColor: Colors.teal, brightness: brightness));
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: const ProxyPanelPage(proxyRunning: true),
+      ));
+      await tester.pumpAndSettle();
+      final cardInk = tester.widget<Ink>(
+        find.ancestor(of: find.text('Test group'), matching: find.byType(Ink)),
+      );
+      final border = (cardInk.decoration! as BoxDecoration).border! as Border;
+      expect(
+        border.top,
+        brightness == Brightness.dark
+            ? BorderSide.none
+            : BorderSide(
+                color: theme.colorScheme.primary.withValues(alpha: .18)),
+      );
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('running proxy can select a node in a selector group',
       (tester) async {
+    const icon = 'data:image/png;base64,'
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a3ZsAAAAASUVORK5CYII=';
+    controller.configuredGroupIcon = icon;
+    controller.runtimeConfig = '''
+proxy-groups:
+  - {name: Test group, mclash-icon-position: left}
+  - {name: Other group, mclash-icon-position: right}
+''';
+    controller.includeSiblingGroup = true;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(600, 900);
     await tester.pumpWidget(
         const MaterialApp(home: ProxyPanelPage(proxyRunning: true)));
     await tester.pumpAndSettle();
+    final icons = find.byType(ProxyGroupIcon);
+    expect(
+        tester
+            .widgetList<ProxyGroupIcon>(icons)
+            .any((item) => item.source == icon),
+        isTrue);
+    expect(tester.widgetList<ProxyGroupIcon>(icons).map((item) => item.size),
+        everyElement(40));
+    expect(tester.widgetList<ProxyGroupIcon>(icons).map((item) => item.fit),
+        everyElement(BoxFit.cover));
+    final testIcon = find.byWidgetPredicate(
+        (widget) => widget is ProxyGroupIcon && widget.source == icon);
+    final otherIcon = find.byWidgetPredicate(
+        (widget) => widget is ProxyGroupIcon && widget.source != icon);
+    void expectPositions() {
+      expect(tester.getCenter(testIcon).dx,
+          lessThan(tester.getTopLeft(find.text('Test group').first).dx));
+      expect(tester.getCenter(otherIcon).dx,
+          greaterThan(tester.getCenter(find.text('Other group')).dx));
+    }
+
+    expectPositions();
+    final images = find.descendant(of: icons, matching: find.byType(Image));
+    final originalProviders =
+        tester.widgetList<Image>(images).map((image) => image.image).toList();
+    expect(originalProviders, hasLength(2));
     await tester.tap(find.text('Test group'));
     await tester.pumpAndSettle();
+    expect(tester.widgetList<Image>(images).map((image) => image.image),
+        orderedEquals(originalProviders));
     await tester.tap(find.text('Node B').last);
     await tester.pumpAndSettle();
+    expect(tester.widgetList<Image>(images).map((image) => image.image),
+        orderedEquals(originalProviders));
+    tester.view.physicalSize = const Size(1000, 900);
+    await tester.pumpAndSettle();
+    expect(tester.widgetList<ProxyGroupIcon>(icons).map((item) => item.size),
+        everyElement(24));
+    expectPositions();
     expect(controller.writes, [
       {
         'method': 'PUT',

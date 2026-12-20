@@ -330,8 +330,22 @@ internal object SubscriptionConfig {
                 if (setId.isNotEmpty()) numberedChains[setId] = ownChains
             }
         }
+        val iconKeys = listOf("icon", "mclash-inactive-icon", "mclash-icon-position")
+        val savedChainIcons = (config["proxy-groups"] as? List<*>).orEmpty()
+            .filterIsInstance<Map<*, *>>()
+            .mapNotNull { group ->
+                val name = group["name"] as? String
+                if (name != null && name in chainGroups) {
+                    name to iconKeys.mapNotNull { key -> (group[key] as? String)?.let { key to it } }.toMap()
+                } else null
+            }.toMap()
         val groups = baseGroups + chainGroups.map { (name, members) ->
-            mapOf("name" to name, "type" to "select", "proxies" to members.filter { it in names }.ifEmpty { listOf("DIRECT") })
+            buildMap {
+                put("name", name)
+                put("type", "select")
+                put("proxies", members.filter { it in names }.ifEmpty { listOf("DIRECT") })
+                savedChainIcons[name]?.let { putAll(it) }
+            }
         }
         val reserved = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL") +
             groups.map { (it as Map<*, *>)["name"] }

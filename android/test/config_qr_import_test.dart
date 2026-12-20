@@ -147,9 +147,24 @@ void main() {
               }),
         ));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('添加配置'));
-        await tester.pumpAndSettle();
-        final scan = tester.getCenter(find.text('扫描二维码'));
+        final addButton = find.byTooltip('添加配置');
+        final ink = tester.widget<InkWell>(
+            find.descendant(of: addButton, matching: find.byType(InkWell)));
+        expect(ink.borderRadius, BorderRadius.circular(16));
+        await tester.tap(addButton);
+        await tester.pump();
+        final scanItem = find.text('扫描二维码');
+        final menuMaterial = tester.widget<Material>(find.ancestor(
+            of: scanItem,
+            matching: find.byWidgetPredicate((widget) =>
+                widget is Material && widget.type == MaterialType.card)));
+        expect(menuMaterial.elevation, 0);
+        expect(menuMaterial.shadowColor, Colors.transparent);
+        final menu = ModalRoute.of(tester.element(scanItem))!;
+        expect(menu.transitionDuration, Duration.zero);
+        expect(menu.reverseTransitionDuration, Duration.zero);
+        expect(menu.animation!.status, AnimationStatus.completed);
+        final scan = tester.getCenter(scanItem);
         final clipboard = tester.getCenter(find.text('从粘贴板导入'));
         final local = tester.getCenter(find.text('添加本地配置'));
         expect(scan.dy, lessThan(clipboard.dy));
