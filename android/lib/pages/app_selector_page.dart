@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/models.dart';
 import '../services/native_proxy_service.dart';
 import '../shared/top_notice.dart';
+import '../shared/glass_style.dart';
 
 class AppSelectorPage extends StatefulWidget {
   const AppSelectorPage({super.key, this.proxyRunning = false});
@@ -105,12 +106,14 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
             padding: const EdgeInsets.only(right: 10),
             child: FilledButton.tonalIcon(
               onPressed: _saving || _loading ? null : _save,
-              style: FilledButton.styleFrom(
-                  textStyle: Theme.of(context)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontSize: 14),
-                  padding: const EdgeInsets.symmetric(horizontal: 12)),
+              style: MiuixTheme.saveButtonStyle(
+                  context,
+                  FilledButton.styleFrom(
+                      textStyle: Theme.of(context)
+                          .textTheme
+                          .bodyMedium
+                          ?.copyWith(fontSize: 14),
+                      padding: const EdgeInsets.symmetric(horizontal: 12))),
               icon: _saving
                   ? const SizedBox.square(
                       dimension: 17,

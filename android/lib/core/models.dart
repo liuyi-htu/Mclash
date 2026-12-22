@@ -143,6 +143,67 @@ class SubscriptionUrlTestResult {
   final String message;
 }
 
+enum AndroidProxyTransport {
+  vpn('VPN'),
+  mixed('TUN mixed'),
+  system('TUN system'),
+  gvisor('TUN gvisor'),
+  mips('TUN mips'),
+  tproxy('TProxy');
+
+  const AndroidProxyTransport(this.label);
+  final String label;
+  bool get requiresRoot => this != vpn;
+  String get serviceLabel => switch (this) {
+        vpn => 'VPN',
+        tproxy => 'TProxy',
+        _ => 'TUN',
+      };
+
+  static AndroidProxyTransport fromName(Object? name) => values.firstWhere(
+        (transport) => transport.name == name,
+        orElse: () => vpn,
+      );
+}
+
+class AndroidProxySettings {
+  const AndroidProxySettings(
+      {this.transport = AndroidProxyTransport.vpn,
+      this.bypassLan = true,
+      this.ipv6 = false});
+
+  factory AndroidProxySettings.fromMap(Map<Object?, Object?> map) =>
+      AndroidProxySettings(
+        transport: AndroidProxyTransport.fromName(map['transport']),
+        bypassLan: map['bypassLan'] as bool? ?? true,
+        ipv6: map['ipv6'] as bool? ?? false,
+      );
+
+  final AndroidProxyTransport transport;
+  final bool bypassLan;
+  final bool ipv6;
+}
+
+class NetworkSharingSettings {
+  const NetworkSharingSettings({
+    this.enabled = false,
+    this.interfaces = const [],
+    this.availableInterfaces = const [],
+  });
+
+  factory NetworkSharingSettings.fromMap(Map<Object?, Object?> map) =>
+      NetworkSharingSettings(
+        enabled: map['enabled'] as bool? ?? false,
+        interfaces: (map['interfaces'] as List?)?.cast<String>() ?? const [],
+        availableInterfaces:
+            (map['availableInterfaces'] as List?)?.cast<String>() ?? const [],
+      );
+
+  final bool enabled;
+  final List<String> interfaces;
+  final List<String> availableInterfaces;
+}
+
 class VpnTunnelSettings {
   const VpnTunnelSettings({
     required this.mtu,

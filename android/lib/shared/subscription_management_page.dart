@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'glass_style.dart';
 import 'top_notice.dart';
 import '../core/models.dart';
 import 'subscription_links.dart';
@@ -98,6 +99,7 @@ class _SubscriptionManagementPageState
     final links = subscriptionLinks(_profile.url ?? '');
     final editable = !_working;
     final colors = Theme.of(context).colorScheme;
+    final miuix = MiuixTheme.of(context);
     final cards = ReorderableListView(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -214,15 +216,19 @@ class _SubscriptionManagementPageState
                                       color: colors.onSurfaceVariant)))),
                       const SizedBox(height: 8),
                       if (subscriptionRemainingFraction(
-                              _profile.subscriptionInfoFor(links[i]))
+                              _profile.subscriptionInfoFor(links[i]),
+                              includeUnlimited: miuix)
                           case final fraction?)
-                        ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: LinearProgressIndicator(
-                                value: fraction,
-                                minHeight: 5,
-                                color: colors.primary,
-                                backgroundColor: colors.outlineVariant)),
+                        if (miuix)
+                          _SubscriptionTrafficBar(fraction: fraction)
+                        else
+                          ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: LinearProgressIndicator(
+                                  value: fraction,
+                                  minHeight: 5,
+                                  color: colors.primary,
+                                  backgroundColor: colors.outlineVariant)),
                     ]),
               ),
             )),
@@ -239,4 +245,56 @@ class _SubscriptionManagementPageState
       cards,
     ]);
   }
+}
+
+class _SubscriptionTrafficBar extends StatelessWidget {
+  const _SubscriptionTrafficBar({required this.fraction});
+
+  final double fraction;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = colors.brightness == Brightness.dark;
+    final Color fill;
+    if (fraction <= .2) {
+      fill = dark ? const Color(0xFFF56B70) : const Color(0xFFB72937);
+    } else if (fraction >= .8) {
+      fill = proxyLowLatencyGreen;
+    } else {
+      fill = dark ? const Color(0xFFF3A052) : const Color(0xFFA8540D);
+    }
+    final track =
+        !dark && fraction >= .8 ? colors.surface : colors.outlineVariant;
+    return Semantics(
+      label: '剩余流量',
+      value: '${(fraction * 100).round()}%',
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(4),
+        child: ColoredBox(
+          color: track,
+          child: ClipRRect(
+            clipper: _RemainingTrafficClipper(fraction),
+            child: SizedBox(height: 5, child: ColoredBox(color: fill)),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RemainingTrafficClipper extends CustomClipper<RRect> {
+  const _RemainingTrafficClipper(this.fraction);
+
+  final double fraction;
+
+  @override
+  RRect getClip(Size size) => RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, 0, size.width * fraction, size.height),
+        const Radius.circular(4),
+      );
+
+  @override
+  bool shouldReclip(covariant _RemainingTrafficClipper oldClipper) =>
+      fraction != oldClipper.fraction;
 }

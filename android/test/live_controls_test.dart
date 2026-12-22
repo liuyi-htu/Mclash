@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/main.dart';
 import 'package:mclash/pages/proxy_panel_page.dart';
+import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/proxy_group_icon.dart';
 
 class _Controller extends HttpOverrides {
@@ -15,6 +16,8 @@ class _Controller extends HttpOverrides {
   bool includeGlobalGroup = false;
   String? configuredGroupIcon;
   String runtimeConfig = '';
+  String savedDelays = '{}';
+  int measuredDelay = 50;
   bool includeSiblingGroup = false;
 
   @override
@@ -63,7 +66,7 @@ class _Controller extends HttpOverrides {
         },
       };
     }
-    if (url.path.endsWith('/delay')) return {'delay': 50};
+    if (url.path.endsWith('/delay')) return {'delay': measuredDelay};
     return {};
   }
 }
@@ -159,7 +162,7 @@ void main() {
         'isRunning' => running,
         'getDebugLoggingEnabled' => false,
         'getTrafficStats' => <String, int>{'rxBytes': 0, 'txBytes': 0},
-        'getDelayResults' => '{}',
+        'getDelayResults' => controller.savedDelays,
         'getProxyGroupOrder' => <String>[],
         'getRuntimeConfigContent' => controller.runtimeConfig,
         _ => null,
@@ -292,6 +295,39 @@ void main() {
     expect(controller.writes.single['body'], {'name': 'Node B'});
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Miuix node delays keep their latency color when selected',
+      (tester) async {
+    controller.savedDelays =
+        '{"version":1,"results":{"Node A":80,"Node B":450}}';
+    controller.measuredDelay = 450;
+    final grid = find.byType(GridView);
+    Color? delayColor(String delay) => tester
+        .widget<Text>(find.descendant(of: grid, matching: find.text(delay)))
+        .style!
+        .color;
+
+    for (final brightness in Brightness.values) {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(brightness, style: InterfaceStyle.miuix),
+        home: const ProxyPanelPage(proxyRunning: true),
+      ));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Test group'));
+      await tester.pumpAndSettle();
+      expect(find.text('SELECT · 1/2'), findsOneWidget);
+      expect(delayColor('80ms'), const Color(0xFF36A269));
+      expect(delayColor('450ms'), const Color(0xFFB78018));
+
+      await tester
+          .tap(find.descendant(of: grid, matching: find.text('Node B')));
+      await tester.pumpAndSettle();
+      expect(find.text('SELECT · 2/2'), findsOneWidget);
+      expect(delayColor('80ms'), const Color(0xFF36A269));
+      expect(delayColor('450ms'), const Color(0xFFB78018));
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('phone group and node cards stay in two columns at large text',
@@ -478,6 +514,39 @@ void main() {
     await tester.pumpAndSettle();
     expect(controller.proxyReads, 3);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Miuix group cards match node card edges', (tester) async {
+    RoundedRectangleBorder cardShape(Finder label) => tester
+        .widget<Material>(find
+            .ancestor(
+              of: label,
+              matching: find.byWidgetPredicate((widget) =>
+                  widget is Material && widget.shape is RoundedRectangleBorder),
+            )
+            .first)
+        .shape! as RoundedRectangleBorder;
+
+    for (final brightness in Brightness.values) {
+      await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(brightness, style: InterfaceStyle.miuix),
+        home: const ProxyPanelPage(proxyRunning: true),
+      ));
+      await tester.pumpAndSettle();
+      final group = find.text('Test group');
+      final groupShape = cardShape(group);
+      await tester.tap(group);
+      await tester.pumpAndSettle();
+
+      final nodes = find.byType(GridView);
+      for (final node in ['Node A', 'Node B']) {
+        final nodeShape =
+            cardShape(find.descendant(of: nodes, matching: find.text(node)));
+        expect(nodeShape.side.style, BorderStyle.solid);
+        expect(groupShape, nodeShape);
+      }
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('group card follows the original light and dark border',

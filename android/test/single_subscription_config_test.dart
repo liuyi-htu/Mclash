@@ -39,6 +39,8 @@ void main() {
           .pumpWidget(MaterialApp(home: const ConfigPage(proxyRunning: false)));
       await tester.pumpAndSettle();
       if (count == 2) {
+        expect(tester.widget<Text>(find.text('当前使用')).style?.color,
+            const Color(0xFF36A269));
         for (final label in ['配置2', '机场订阅', '机场2']) {
           final text = tester.widget<Text>(find.text(label));
           expect(text.style?.fontWeight, FontWeight.normal, reason: label);

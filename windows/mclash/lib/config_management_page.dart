@@ -14,6 +14,7 @@ import 'config_rule.dart';
 import 'proxy_chain.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
+import 'glass_style.dart';
 
 enum ConfigManagementMode { rules, groups }
 
@@ -692,6 +693,7 @@ Future<({String? text})?> _ruleDialog(
                             ),
                         ],
                         FilledButton(
+                            style: MiuixTheme.saveButtonStyle(context),
                             onPressed: !ProxyEditAccess.allowed(context)
                                 ? null
                                 : () {
@@ -948,6 +950,7 @@ Future<({String? content})?> _groupDialog(
                             child: const Text('删除'),
                           ),
                         FilledButton(
+                            style: MiuixTheme.saveButtonStyle(context),
                             onPressed: !ProxyEditAccess.allowed(context)
                                 ? null
                                 : () {

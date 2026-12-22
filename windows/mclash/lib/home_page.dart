@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'glass_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -521,29 +522,40 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _showDeveloperSettings() async {
-    if (!_canEditSettings) return;
     final openHiddenMenu = await showSettingsSheet<bool>(
         context: context,
-        builder: (sheetContext) => SettingsSheetContent(
-              title: Text('开发者选项',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600)),
-              content: Column(mainAxisSize: MainAxisSize.min, children: [
-                ListTile(
-                    leading: const Icon(Icons.settings_ethernet_rounded),
-                    title: Text('内核连接设置',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontSize: 14, fontWeight: FontWeight.w400)),
-                    subtitle: const Text('控制接口、密钥与代理端口'),
-                    onTap: _showCoreConnectionSettings),
-                ListTile(
-                    leading: const Icon(Icons.visibility_off_outlined),
-                    title: const Text('隐藏配置菜单项'),
-                    onTap: () => Navigator.of(sheetContext).pop(true)),
-              ]),
-            ));
+        builder: (sheetContext) => AnimatedBuilder(
+            animation:
+                Listenable.merge([_statusNotifier, _coreBusy, _settingsBusy]),
+            builder: (_, child) => SettingsSheetContent(
+                  title: Text('开发者选项',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                          fontSize: 18, fontWeight: FontWeight.w600)),
+                  content: Column(mainAxisSize: MainAxisSize.min, children: [
+                    ListTile(
+                        leading: const Icon(Icons.settings_ethernet_rounded),
+                        title: Text('内核连接设置',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                                    fontSize: 14, fontWeight: FontWeight.w400)),
+                        subtitle: const Text('控制接口、密钥与代理端口'),
+                        onTap: _canEditSettings
+                            ? _showCoreConnectionSettings
+                            : null),
+                    ListTile(
+                        leading: const Icon(Icons.visibility_off_outlined),
+                        title: const Text('隐藏配置菜单项'),
+                        onTap: _canEditSettings
+                            ? () => Navigator.of(sheetContext).pop(true)
+                            : null),
+                    ListTile(
+                        leading: const Icon(Icons.article_outlined),
+                        title: const Text('调试日志'),
+                        onTap: _showDebugLogSettings),
+                  ]),
+                )));
     if (!mounted || openHiddenMenu != true) return;
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => HiddenConfigMenuPage(preferences: _configMenuPreferences),
@@ -819,11 +831,18 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  Future<void> _showAbout() async {
+  late final Future<String> _workingVersion = _readAppVersion();
+
+  Future<String> _readAppVersion() async {
     final packageInfo = await PackageInfo.fromPlatform();
-    if (!mounted) return;
     final buildSuffix =
         packageInfo.buildNumber.isEmpty ? '' : '+${packageInfo.buildNumber}';
+    return '${packageInfo.version}$buildSuffix';
+  }
+
+  Future<void> _showAbout() async {
+    final version = await _readAppVersion();
+    if (!mounted) return;
     await showSettingsSheet<void>(
       context: context,
       builder: (dialogContext) => DialogTypography(
@@ -845,7 +864,7 @@ class _HomePageState extends State<HomePage> {
               ),
             ),
             const SizedBox(height: 8),
-            Text('版本：${packageInfo.version}$buildSuffix',
+            Text('版本：$version',
                 style: Theme.of(dialogContext).textTheme.bodyMedium),
             const SizedBox(height: 12),
             const Row(
@@ -1193,6 +1212,8 @@ class _HomePageState extends State<HomePage> {
             _status != ProxyStatus.failed);
     final running = _status == ProxyStatus.running;
 
+    final serviceMode = _networkMode == NetworkMode.proxy ? '系统代理' : 'TUN';
+    final dashboardBusy = busy || _changingProxyMode || _settingsBusy.value;
     final tab = _selectedHomeTab;
     final navIndex = const [0, 2, 3, 1][tab];
 
@@ -1219,11 +1240,15 @@ class _HomePageState extends State<HomePage> {
           index: tab,
           children: [
             PulseDashboard(
+              serviceMode: serviceMode,
+              appVersion: running && !dashboardBusy && MiuixTheme.of(context)
+                  ? _workingVersion
+                  : null,
               running: running,
-              busy: busy || _changingProxyMode || _settingsBusy.value,
+              busy: dashboardBusy,
               status: _statusText,
               detail: _statusError == null
-                  ? '${_networkMode == NetworkMode.proxy ? '系统代理' : 'TUN'} · ${_config.fileName ?? '未选择配置'}'
+                  ? '$serviceMode · ${_config.fileName ?? '未选择配置'}'
                   : '状态检测失败：$_statusError',
               download: _formatSpeed(_downloadBytesPerSecond),
               upload: _formatSpeed(_uploadBytesPerSecond),
@@ -1245,7 +1270,6 @@ class _HomePageState extends State<HomePage> {
                   MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
                   18),
               children: [
-                const PulseSectionLabel('代理接管'),
                 PulseSettingsGroup(children: [
                   SettingsCard(
                       icon: Icons.tune_rounded,
@@ -1258,25 +1282,23 @@ class _HomePageState extends State<HomePage> {
                           _networkMode == NetworkMode.proxy ? '系统代理' : 'TUN',
                       onTap: _canEditSettings ? _showRunModeDialog : null),
                 ]),
-                const PulseSectionLabel('工具'),
                 PulseSettingsGroup(children: [
-                  SettingsCard(
-                      icon: Icons.developer_mode_rounded,
-                      title: '开发者选项',
-                      onTap: _canEditSettings ? _showDeveloperSettings : null),
                   SettingsCard(
                       icon: Icons.system_update_alt_rounded,
                       title: '更新内核',
                       subtitle: 'Mihomo',
                       onTap: _showCoreUpdate),
-                  SettingsCard(
-                      icon: Icons.article_outlined,
-                      title: '调试日志',
-                      onTap: _showDebugLogSettings),
                 ]),
-                const PulseSectionLabel('外观与应用'),
                 PulseSettingsGroup(children: [
                   const AppearanceTile(),
+                ]),
+                PulseSettingsGroup(children: [
+                  SettingsCard(
+                      icon: Icons.developer_mode_rounded,
+                      title: '开发者选项',
+                      onTap: _showDeveloperSettings),
+                ]),
+                PulseSettingsGroup(children: [
                   SettingsCard(
                       icon: Icons.info_outline_rounded,
                       title: '关于 Mclash',

@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+import 'glass_style.dart';
+
 class AddActionIcon extends StatelessWidget {
   const AddActionIcon({super.key, this.enabled = true});
   final bool enabled;
@@ -9,16 +11,18 @@ class AddActionIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final miuix = MiuixTheme.of(context);
     return Opacity(
       opacity: enabled ? 1 : .4,
       child: Container(
         width: 48,
         height: 48,
         decoration: BoxDecoration(
-          color: colors.primaryContainer,
+          color: miuix ? MiuixTheme.addButtonBlue : colors.primaryContainer,
           borderRadius: borderRadius,
         ),
-        child: Icon(Icons.add_rounded, color: colors.primary, size: 24),
+        child: Icon(Icons.add_rounded,
+            color: miuix ? Colors.white : colors.primary, size: 24),
       ),
     );
   }

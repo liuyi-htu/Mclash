@@ -1,6 +1,7 @@
 import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'package:flutter/material.dart';
+import 'glass_style.dart';
 
 Future<bool> showSubscriptionHostDialog({
   required BuildContext context,
@@ -67,11 +68,13 @@ Future<bool> showSubscriptionHostDialog({
                     child: const Text('取消'),
                   ),
                   FilledButton(
-                    style: FilledButton.styleFrom(
-                      minimumSize: const Size(96, 48),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14)),
-                    ),
+                    style: MiuixTheme.saveButtonStyle(
+                        context,
+                        FilledButton.styleFrom(
+                          minimumSize: const Size(96, 48),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14)),
+                        )),
                     onPressed: saving
                         ? null
                         : () async {

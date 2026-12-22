@@ -24,4 +24,19 @@ internal object DebugLogLimits {
             output.setLength((bytes.size - start).toLong())
         }
     }
+    fun maintenanceScript(): String = """
+        umask 077
+        for log in ./mihomo.log ./supervisor.log; do
+            [ -f "${'$'}log" ] || continue
+            size=${'$'}(wc -c < "${'$'}log") || continue
+            [ "${'$'}size" -gt $MAX_BYTES ] || continue
+            temporary="${'$'}log.trim"
+            # Keep the original inode so open append descriptors remain valid.
+            if tail -c $KEEP_BYTES "${'$'}log" > "${'$'}temporary"; then
+                sed '1d' "${'$'}temporary" > "${'$'}log" || true
+            fi
+            rm -f "${'$'}temporary"
+        done
+    """.trimIndent() + "\n"
+
 }

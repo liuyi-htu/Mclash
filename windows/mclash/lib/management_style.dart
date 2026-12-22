@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'glass_style.dart';
+
 InputDecoration managementFieldDecoration(BuildContext context, String label) {
   final colors = Theme.of(context).colorScheme;
   OutlineInputBorder outline(Color color, {double width = 1}) =>
@@ -15,7 +17,9 @@ InputDecoration managementFieldDecoration(BuildContext context, String label) {
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     border: outline(colors.outline),
     enabledBorder: outline(colors.outline),
-    focusedBorder: outline(colors.primary, width: 2),
+    focusedBorder: outline(
+        MiuixTheme.of(context) ? MiuixTheme.controlBlue : colors.primary,
+        width: 2),
     disabledBorder: outline(colors.outline.withValues(alpha: 0.5)),
     errorBorder: outline(colors.error),
     focusedErrorBorder: outline(colors.error, width: 2),

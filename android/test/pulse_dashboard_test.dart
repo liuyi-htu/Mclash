@@ -43,6 +43,11 @@ void main() {
     await tester.tap(find.text('直连'));
     expect(selected, isNull);
     await tester.pumpWidget(dashboard(busy: true));
+    final busyCard = tester
+        .widget<Container>(find.byKey(const ValueKey('service-status-card')));
+    final busyDecoration = busyCard.decoration! as BoxDecoration;
+    expect(busyDecoration.border, isNull);
+    expect(busyDecoration.boxShadow, isEmpty);
     expect(find.byIcon(Icons.power_settings_new), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(

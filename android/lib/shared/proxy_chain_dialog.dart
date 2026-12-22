@@ -1,5 +1,6 @@
 import 'dialog_typography.dart';
 import 'package:flutter/material.dart';
+import 'glass_style.dart';
 
 Future<List<String>?> _selectNodes(BuildContext context, String title,
     List<String> nodes, List<String> initial, String clearLabel) async {
@@ -347,6 +348,7 @@ Future<bool> showProxyChainDialog({
                         saving ? null : () => Navigator.of(context).pop(false),
                     child: const Text('取消')),
                 FilledButton(
+                  style: MiuixTheme.saveButtonStyle(context),
                   onPressed: saving ||
                           (other.isEmpty && initialNodes.isEmpty) ||
                           (other.isNotEmpty && current.isEmpty) ||

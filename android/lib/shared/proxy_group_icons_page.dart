@@ -10,6 +10,7 @@ import 'management_style.dart';
 import 'proxy_group_icon.dart';
 import 'proxy_group_icon_config.dart';
 import 'top_notice.dart';
+import 'glass_style.dart';
 
 void _showNotice(BuildContext context, String message, {bool error = false}) {
   final colors = Theme.of(context).colorScheme;
@@ -193,9 +194,9 @@ class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
               tooltip: '新增图标',
               onPressed: _busy || !available ? null : () => _edit()),
       body: ManagementBody(
+        loading: _busy,
         child: Column(
           children: [
-            if (_busy) const LinearProgressIndicator(),
             if (_error case final error?)
               Padding(
                 padding: const EdgeInsets.all(12),
@@ -217,7 +218,8 @@ class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
             else
               Expanded(
                 child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                  padding: EdgeInsets.fromLTRB(
+                      16, 8, 16, floatingActionBottomPadding(context, 100)),
                   children: [
                     for (final group in _groups.entries)
                       if (group.value.source case final icon?)
@@ -465,7 +467,9 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                         )),
                 child: const Text('删除')),
           FilledButton(
-              onPressed: _picking ? null : _save, child: const Text('保存')),
+              style: MiuixTheme.saveButtonStyle(context),
+              onPressed: _picking ? null : _save,
+              child: const Text('保存')),
         ],
       ),
     );

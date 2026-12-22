@@ -4,4 +4,4 @@
 
 手机图标居中，最大宽高占衬底 3/5（60%）；自适应图标按可见 72dp 衬底计算。衬底为纯白 #FFFFFF。Windows 图标占衬底 70%。
 
-`tools/package_app_icons.py` 输出 Android、Root 普通及自适应图标、系统单色图标和 Windows ICO。应用主题颜色不再改变桌面图标。
+`tools/package_app_icons.py` 输出统一 Android 应用的普通图标、自适应图标和系统单色图标，以及 Windows ICO。应用主题颜色不再改变桌面图标。

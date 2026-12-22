@@ -25,6 +25,12 @@ void main() {
     expect(subscriptionUsageSummary('expire=$seconds'),
         '剩余流量：未提供\n到期时间：${date.year}-${pad(date.month)}-${pad(date.day)} ${pad(date.hour)}:${pad(date.minute)}');
   });
+  test('an explicit unlimited quota can fill the entire bar', () {
+    expect(subscriptionRemainingFraction('total=0', includeUnlimited: true), 1);
+    expect(subscriptionRemainingFraction(null, includeUnlimited: true), isNull);
+    expect(subscriptionRemainingFraction('total=20', includeUnlimited: true),
+        isNull);
+  });
   test('remaining fraction uses real quota and clamps provider overruns', () {
     expect(
         subscriptionRemainingFraction('upload=10;download=50;total=100'), .4);

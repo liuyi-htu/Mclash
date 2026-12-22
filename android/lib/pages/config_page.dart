@@ -1,3 +1,4 @@
+import '../shared/browser_loading_overlay.dart';
 import '../shared/config_menu_settings.dart';
 import '../shared/proxy_group_icons_page.dart';
 import '../shared/config_qr_scanner.dart';
@@ -27,6 +28,7 @@ import '../core/models.dart';
 import '../services/native_proxy_service.dart';
 import '../shared/top_notice.dart';
 import 'config_editor_page.dart';
+import '../shared/glass_style.dart';
 
 enum _AddConfigAction { scan, clipboard, local, subscription }
 
@@ -343,13 +345,13 @@ class _ConfigPageState extends State<ConfigPage> {
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color: colors.primaryContainer,
+                            color: proxyLowLatencyGreen.withValues(alpha: .1),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: Text(
                             '当前使用',
-                            style: TextStyle(
-                              color: colors.onPrimaryContainer,
+                            style: const TextStyle(
+                              color: proxyLowLatencyGreen,
                               fontWeight: FontWeight.normal,
                               fontSize: 12,
                             ),
@@ -423,6 +425,7 @@ class _ConfigPageState extends State<ConfigPage> {
                   child: const Text('取消'),
                 ),
                 FilledButton(
+                  style: MiuixTheme.saveButtonStyle(context),
                   onPressed: () {
                     if (controller.text.trim().isEmpty) {
                       setDialogState(() => validationMessage = '请输入配置名称');
@@ -886,13 +889,15 @@ class _ConfigPageState extends State<ConfigPage> {
                               : () => Navigator.of(dialogContext).pop(),
                           child: const Text('取消')),
                       FilledButton(
-                          style: FilledButton.styleFrom(
-                              textStyle: Theme.of(dialogContext)
-                                  .textTheme
-                                  .bodyMedium
-                                  ?.copyWith(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.normal)),
+                          style: MiuixTheme.saveButtonStyle(
+                              dialogContext,
+                              FilledButton.styleFrom(
+                                  textStyle: Theme.of(dialogContext)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.normal))),
                           onPressed: _loading
                               ? null
                               : () {
@@ -1254,13 +1259,9 @@ class _ConfigPageState extends State<ConfigPage> {
                   ),
                   if (profile.active) ...[
                     const SizedBox(width: 8),
-                    Text('当前使用',
+                    const Text('当前使用',
                         style: TextStyle(
-                            fontSize: 12,
-                            color:
-                                Theme.of(context).brightness == Brightness.dark
-                                    ? const Color(0xFFA6D7B8)
-                                    : const Color(0xFF367151))),
+                            fontSize: 12, color: proxyLowLatencyGreen)),
                   ],
                 ])),
           ]),
@@ -1305,59 +1306,56 @@ class _ConfigPageState extends State<ConfigPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Column(
-        children: [
-          if (_working && !_readingConfig)
-            const LinearProgressIndicator(minHeight: 3),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : RefreshIndicator(
-                    onRefresh: _load,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: EdgeInsets.fromLTRB(
-                          MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-                          0,
-                          MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-                          88),
-                      children: [
-                        if (_profiles.isEmpty)
-                          Card(
-                              child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 24),
-                            child: Column(children: [
-                              Text('尚未添加配置',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
-                                      ?.copyWith(
-                                          fontWeight: FontWeight.normal)),
-                              const SizedBox(height: 6),
-                              Text('点击右下角“＋”添加本地配置或机场配置',
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.bodySmall),
-                            ]),
-                          )),
-                        if (_profiles.isNotEmpty) ...[
-                          _configCards(),
-                          const SizedBox(height: 10),
-                        ],
-                        for (final profile in _profiles)
-                          if (profile.active &&
-                              profile.isSubscription &&
-                              _airportLinks(profile).isNotEmpty) ...[
-                            const PulseSectionLabel('机场订阅',
-                                fontWeight: FontWeight.normal),
-                            _subscriptionPanel(profile),
-                          ],
+      body: BrowserLoadingOverlay(
+        active: _working && !_readingConfig,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : RefreshIndicator(
+                onRefresh: _load,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                      MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
+                      0,
+                      MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
+                      floatingActionBottomPadding(context, 88,
+                              includeBottomBar: false) +
+                          MediaQuery.paddingOf(context).bottom),
+                  children: [
+                    if (_profiles.isEmpty)
+                      Card(
+                          child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 24),
+                        child: Column(children: [
+                          Text('尚未添加配置',
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleMedium
+                                  ?.copyWith(fontWeight: FontWeight.normal)),
+                          const SizedBox(height: 6),
+                          Text('点击右下角“＋”添加本地配置或机场配置',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall),
+                        ]),
+                      )),
+                    if (_profiles.isNotEmpty) ...[
+                      _configCards(),
+                      const SizedBox(height: 10),
+                    ],
+                    for (final profile in _profiles)
+                      if (profile.active &&
+                          profile.isSubscription &&
+                          _airportLinks(profile).isNotEmpty) ...[
+                        const PulseSectionLabel('机场订阅',
+                            fontWeight: FontWeight.normal),
+                        _subscriptionPanel(profile),
                       ],
-                    ),
-                  ),
-          ),
-        ],
+                  ],
+                ),
+              ),
       ),
+      floatingActionButtonLocation: floatingActionLocation(context),
       floatingActionButton: PopupMenuButton<_AddConfigAction>(
         popUpAnimationStyle: AnimationStyle.noAnimation,
         elevation: 0,

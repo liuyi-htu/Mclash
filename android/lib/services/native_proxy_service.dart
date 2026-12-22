@@ -25,6 +25,48 @@ class NativeProxyService {
         'saveCoreConnectionSettings', settings.toMap());
   }
 
+  Future<void> rememberProxyMode(String mode) =>
+      _channel.invokeMethod<void>('rememberProxyMode', {'mode': mode});
+
+  Future<NetworkSharingSettings> getNetworkSharing() async {
+    final result =
+        await _channel.invokeMapMethod<Object?, Object?>('getNetworkSharing');
+    return NetworkSharingSettings.fromMap(result ?? const {});
+  }
+
+  Future<NetworkSharingSettings> setNetworkSharing({
+    required bool enabled,
+    required List<String> interfaces,
+  }) async {
+    final result = await _channel.invokeMapMethod<Object?, Object?>(
+      'setNetworkSharing',
+      {'enabled': enabled, 'interfaces': interfaces},
+    );
+    return NetworkSharingSettings.fromMap(result ?? const {});
+  }
+
+  Future<Map<String, dynamic>> checkCoreUpdate() async =>
+      Map<String, dynamic>.from(
+        await _channel.invokeMapMethod<String, dynamic>('checkCoreUpdate') ??
+            {},
+      );
+
+  Future<Map<String, dynamic>> updateCore() async => Map<String, dynamic>.from(
+        await _channel.invokeMapMethod<String, dynamic>('updateCore') ?? {},
+      );
+
+  Future<bool> getBootAutoStartEnabled() async {
+    return await _channel.invokeMethod<bool>('getBootAutoStartEnabled') ??
+        false;
+  }
+
+  Future<void> setBootAutoStartEnabled(bool enabled) {
+    return _channel.invokeMethod<void>(
+      'setBootAutoStartEnabled',
+      <String, Object>{'enabled': enabled},
+    );
+  }
+
   Future<bool> getUsageNoticeAccepted() async {
     return await _channel.invokeMethod<bool>('getUsageNoticeAccepted') ?? false;
   }
@@ -260,6 +302,28 @@ class NativeProxyService {
         .toList(growable: false);
   }
 
+  Future<AndroidProxySettings> getAndroidProxySettings() async {
+    final result = await _channel
+        .invokeMapMethod<Object?, Object?>('getAndroidProxySettings');
+    return AndroidProxySettings.fromMap(result ?? const {});
+  }
+
+  Future<AndroidProxySettings> saveAndroidProxySettings({
+    AndroidProxyTransport? transport,
+    bool? bypassLan,
+    bool? ipv6,
+  }) async {
+    final result = await _channel.invokeMapMethod<Object?, Object?>(
+      'saveAndroidProxySettings',
+      <String, Object>{
+        if (transport != null) 'transport': transport.name,
+        if (bypassLan != null) 'bypassLan': bypassLan,
+        if (ipv6 != null) 'ipv6': ipv6,
+      },
+    );
+    return AndroidProxySettings.fromMap(result ?? const {});
+  }
+
   Future<VpnTunnelSettings> getVpnTunnelSettings() async {
     final result = await _channel.invokeMapMethod<Object?, Object?>(
       'getVpnTunnelSettings',
@@ -268,18 +332,18 @@ class NativeProxyService {
   }
 
   Future<VpnTunnelSettings> saveVpnTunnelSettings({
-    required int mtu,
-    required int tcpBufferSize,
-    required bool ipv6Enabled,
-    required bool bypassLan,
+    int? mtu,
+    int? tcpBufferSize,
+    bool? ipv6Enabled,
+    bool? bypassLan,
   }) async {
     final result = await _channel.invokeMapMethod<Object?, Object?>(
       'saveVpnTunnelSettings',
       <String, Object>{
-        'mtu': mtu,
-        'tcpBufferSize': tcpBufferSize,
-        'ipv6Enabled': ipv6Enabled,
-        'bypassLan': bypassLan,
+        if (mtu != null) 'mtu': mtu,
+        if (tcpBufferSize != null) 'tcpBufferSize': tcpBufferSize,
+        if (ipv6Enabled != null) 'ipv6Enabled': ipv6Enabled,
+        if (bypassLan != null) 'bypassLan': bypassLan,
       },
     );
     return VpnTunnelSettings.fromMap(result ?? const <Object?, Object?>{});

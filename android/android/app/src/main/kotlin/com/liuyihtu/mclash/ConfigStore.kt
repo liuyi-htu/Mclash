@@ -34,6 +34,7 @@ internal class ConfigStore(private val context: Context) {
     private val legacyConfigFile = File(mihomoDirectory, "config.yaml")
 
     init {
+        RootCoreProcess.initialize(context)
         migrateLegacyConfig()
         normalizeLocalProfileNames()
     }
@@ -51,20 +52,26 @@ internal class ConfigStore(private val context: Context) {
     fun exists(): Boolean = configFile.isFile && configFile.length() > 0
 
     /** Written only for a new service session, never by saved-profile edits. */
-    fun recordRuntimeProfile() {
+    fun recordRuntimeProfile(root: Boolean = false) {
         val profile = activeProfile() ?: return
-        writeAtomically(File(mihomoDirectory, "runtime-profile.json"),
-            JSONObject().put("id", profile.id).put("name", profile.name).toString().toByteArray(Charsets.UTF_8))
+        val snapshot = JSONObject().put("id", profile.id).put("name", profile.name)
+        if (root) snapshot.put("mode", preferences.rootProxyMode)
+        writeAtomically(UnifiedProxy.runtimeFile(context, "runtime-profile.json", root),
+            snapshot.toString().toByteArray(Charsets.UTF_8))
     }
 
     fun preserveRuntimeProfile() {
-        if (ProxyVpnService.running && !File(mihomoDirectory, "runtime-profile.json").isFile) recordRuntimeProfile()
+        val root = UnifiedProxy.rootActive
+        if ((root || ProxyVpnService.running) &&
+            !UnifiedProxy.runtimeFile(context, "runtime-profile.json", root).isFile) {
+            recordRuntimeProfile(root)
+        }
     }
 
     fun displayProfileName(): String? {
         preserveRuntimeProfile()
-        if (ProxyVpnService.running || ProxyVpnService.starting) {
-            val snapshot = File(mihomoDirectory, "runtime-profile.json")
+        if (UnifiedProxy.vpnActive || UnifiedProxy.rootActive) {
+            val snapshot = UnifiedProxy.runtimeFile(context, "runtime-profile.json", UnifiedProxy.rootActive)
             val name = runCatching { JSONObject(snapshot.readText()).getString("name") }.getOrNull()
             if (name != null) return name
         }
@@ -72,9 +79,18 @@ internal class ConfigStore(private val context: Context) {
     }
 
 
+    fun displayRuntimeMode(): String {
+        if (!UnifiedProxy.rootActive) return if (UnifiedProxy.vpnActive) "vpn" else preferences.transport
+        val snapshot = UnifiedProxy.runtimeFile(context, "runtime-profile.json", true)
+        return runCatching { JSONObject(snapshot.readText()).getString("mode") }
+            .getOrDefault(preferences.rootProxyMode)
+    }
+
     fun proxyGroupOrder(): List<String> {
         if (!exists()) return emptyList()
-        val source = if (ProxyVpnService.running || ProxyVpnService.starting) File(mihomoDirectory, "runtime.yaml") else configFile
+        val source = if (UnifiedProxy.vpnActive || UnifiedProxy.rootActive)
+            UnifiedProxy.runtimeFile(context, "runtime.yaml", UnifiedProxy.rootActive).takeIf(File::isFile) ?: configFile
+            else configFile
         return parseProxyGroupOrder(
             source.readText(Charsets.UTF_8).removePrefix("\uFEFF"),
         )
@@ -331,7 +347,8 @@ internal class ConfigStore(private val context: Context) {
         val candidate = File.createTempFile("edit-", ".yaml", configsDirectory)
         try {
             candidate.writeBytes(bytes)
-            MihomoProcess.validateConfig(context, candidate)
+            if (UnifiedProxy.rootSelectedOrActive(context)) RootCoreProcess.validateConfig(context, candidate)
+            else MihomoProcess.validateConfig(context, candidate)
         } finally {
             candidate.delete()
         }
@@ -414,9 +431,9 @@ internal class ConfigStore(private val context: Context) {
         val profile = readProfiles().firstOrNull { it.id == id }
             ?: error("找不到配置")
         require(profileFile(profile.id).isFile) { "配置文件不存在，请重新导入或更新订阅" }
-        check(!ProxyVpnService.running && !ProxyVpnService.starting) { "请先停止代理再修改配置" }
-        writeAtomically(File(mihomoDirectory, "runtime.yaml"),
-            MihomoProcess.previewConfig(context, profileFile(id)).toByteArray(Charsets.UTF_8))
+        check(!UnifiedProxy.vpnActive && !UnifiedProxy.rootActive) { "请先停止代理再修改配置" }
+        writeAtomically(UnifiedProxy.runtimeFile(context, "runtime.yaml", preferences.transport != "vpn"),
+            UnifiedProxy.previewConfig(context, profileFile(id)).toByteArray(Charsets.UTF_8))
         preferences.activeConfigId = profile.id
         preferences.configFileName = profile.name
         QuickSettingsTileUpdater.request(context)
@@ -427,14 +444,14 @@ internal class ConfigStore(private val context: Context) {
         val index = profiles.indexOfFirst { it.id == id }
         require(index >= 0) { "找不到配置" }
 
-        val runtime = File(mihomoDirectory, "runtime.yaml")
-        val runtimeProfile = File(mihomoDirectory, "runtime-profile.json")
         val deletingActive = preferences.activeConfigId == id
-        val runtimeOwner = runCatching { JSONObject(runtimeProfile.readText()).optString("id") }.getOrNull()
-        removeProfileFiles(
-            profileFile(id), subscriptionCacheFile(id), runtime, runtimeProfile,
-            removeRuntime = deletingActive || runtimeOwner == id,
-        )
+        for (root in listOf(false, true)) {
+            val runtime = UnifiedProxy.runtimeFile(context, "runtime.yaml", root)
+            val snapshot = UnifiedProxy.runtimeFile(context, "runtime-profile.json", root)
+            val runtimeOwner = runCatching { JSONObject(snapshot.readText()).optString("id") }.getOrNull()
+            removeRuntimeFiles(runtime, snapshot, deletingActive || runtimeOwner == id)
+        }
+        removeProfileFiles(profileFile(id), subscriptionCacheFile(id))
         profiles.removeAt(index)
         writeProfiles(profiles)
 
@@ -493,8 +510,8 @@ internal class ConfigStore(private val context: Context) {
     }
 
     private fun subscriptionRoute(): SubscriptionNetwork.Route? =
-        if (ProxyVpnService.running || MihomoProcess.isRunning()) {
-            SubscriptionNetwork.fromRuntime(File(mihomoDirectory, "runtime.yaml"))
+        if (ProxyVpnService.running || MihomoProcess.isRunning() || RootCoreProcess.probeRunning()) {
+            SubscriptionNetwork.fromRuntime(UnifiedProxy.runtimeFile(context, "runtime.yaml", UnifiedProxy.rootActive))
         } else null
 
     private fun downloadSubscriptionSource(rawUrl: String, route: SubscriptionNetwork.Route?): SubscriptionDownload {
@@ -550,13 +567,13 @@ internal class ConfigStore(private val context: Context) {
         val oldBytes = target.takeIf(File::isFile)?.readBytes()
         val cache = subscriptionCacheFile(id)
         val oldCache = if (sources != null) cache.takeIf(File::isFile)?.readBytes() else null
-        val runtime = File(mihomoDirectory, "runtime.yaml")
-        val syncRuntime = preferences.activeConfigId == id && !ProxyVpnService.running && !ProxyVpnService.starting
+        val runtime = UnifiedProxy.runtimeFile(context, "runtime.yaml", preferences.transport != "vpn")
+        val syncRuntime = preferences.activeConfigId == id && !UnifiedProxy.vpnActive && !UnifiedProxy.rootActive
         val oldRuntime = if (syncRuntime) runtime.takeIf(File::isFile)?.readBytes() else null
         writeAtomically(target, bytes)
         try {
             if (syncRuntime) {
-                val generated = MihomoProcess.previewConfig(context, target).toByteArray(Charsets.UTF_8)
+                val generated = UnifiedProxy.previewConfig(context, target).toByteArray(Charsets.UTF_8)
                 writeAtomically(runtime, generated)
             }
             if (sources != null) writeAtomically(cache, JSONObject(sources).toString().toByteArray(Charsets.UTF_8))
@@ -793,18 +810,30 @@ internal fun removeProfileFiles(
     runtimeProfile: File,
     removeRuntime: Boolean,
 ) {
-    fun remove(file: File) {
-        check(!file.exists() || file.delete()) { "无法删除配置文件：${file.name}" }
-    }
+    removeRuntimeFiles(runtime, runtimeProfile, removeRuntime)
+    removeProfileFiles(profile, subscriptionCache)
+}
 
-    for (file in listOf(profile, subscriptionCache, runtime, runtimeProfile)) {
-        remove(File(file.path + ".bak"))
-        remove(File(file.path + ".tmp"))
+private fun removeProfileFiles(profile: File, subscriptionCache: File) {
+    for (file in listOf(profile, subscriptionCache)) {
+        removeConfigFile(File(file.path + ".bak"))
+        removeConfigFile(File(file.path + ".tmp"))
+    }
+    removeConfigFile(subscriptionCache)
+    removeConfigFile(profile)
+}
+
+private fun removeRuntimeFiles(runtime: File, snapshot: File, removeRuntime: Boolean) {
+    for (file in listOf(runtime, snapshot)) {
+        removeConfigFile(File(file.path + ".bak"))
+        removeConfigFile(File(file.path + ".tmp"))
     }
     if (removeRuntime) {
-        remove(runtime)
-        remove(runtimeProfile)
+        removeConfigFile(runtime)
+        removeConfigFile(snapshot)
     }
-    remove(subscriptionCache)
-    remove(profile)
+}
+
+private fun removeConfigFile(file: File) {
+    check(!file.exists() || file.delete()) { "无法删除配置文件：${file.name}" }
 }

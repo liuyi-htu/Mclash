@@ -20,8 +20,11 @@ import '../shared/top_notice.dart';
 import '../shared/management_style.dart';
 import 'app_selector_page.dart';
 import 'config_page.dart';
+import 'core_update_page.dart';
+import 'network_sharing_dialog.dart';
 import 'device_registration_page.dart';
 import 'proxy_panel_page.dart';
+import '../shared/glass_style.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -34,6 +37,9 @@ class _HomePageState extends State<HomePage>
     with WidgetsBindingObserver, RouteAware {
   final _service = NativeProxyService.instance;
   final _configMenuPreferences = ConfigMenuPreferences();
+  static const _emptyTraffic =
+      (rxBytes: 0, txBytes: 0, download: 0.0, upload: 0.0);
+  final _traffic = ValueNotifier(_emptyTraffic);
 
   final _proxyStatus = ValueNotifier<ProxyStatus>(ProxyStatus.starting);
   ProxyStatus get _status => _proxyStatus.value;
@@ -42,8 +48,7 @@ class _HomePageState extends State<HomePage>
       _lastRxBytes = null;
       _lastTxBytes = null;
       _lastTrafficSample = null;
-      _downloadBytesPerSecond = 0;
-      _uploadBytesPerSecond = 0;
+      _traffic.value = _emptyTraffic;
     }
     _proxyStatus.value = value;
   }
@@ -55,6 +60,20 @@ class _HomePageState extends State<HomePage>
   bool _hideFromRecents = false;
   bool _recentsLoaded = false;
   bool _savingRecents = false;
+  VpnTunnelSettings? _vpnTunnelSettings;
+  AndroidProxySettings _androidProxySettings = const AndroidProxySettings();
+  bool _androidSettingsLoaded = false;
+  bool _savingAndroidSettings = false;
+  bool _bootAutoStart = false;
+  bool _savingBootAutoStart = false;
+  String? _activeServiceMode;
+
+  bool get _rootSelected => _androidProxySettings.transport.requiresRoot;
+  bool get _rootRunning =>
+      _status == ProxyStatus.running &&
+      _activeServiceMode != null &&
+      _activeServiceMode != 'VPN';
+  bool _savingTunnelSettings = false;
   int _aboutTitleTapCount = 0;
   DateTime? _lastAboutTitleTap;
   Timer? _trafficTimer;
@@ -65,8 +84,6 @@ class _HomePageState extends State<HomePage>
   int? _lastRxBytes;
   int? _lastTxBytes;
   DateTime? _lastTrafficSample;
-  double _downloadBytesPerSecond = 0;
-  double _uploadBytesPerSecond = 0;
   String _proxyMode = 'rule';
   bool _changingProxyMode = false;
   bool _toggling = false;
@@ -81,6 +98,8 @@ class _HomePageState extends State<HomePage>
       await _showUsageNoticeIfNeeded();
       await _loadDeveloperMode();
       await _loadRecentsVisibility();
+      await _loadVpnTunnelSettings();
+      await _loadAndroidProxySettings();
       await _refresh();
       _startTrafficUpdates();
     });
@@ -90,6 +109,7 @@ class _HomePageState extends State<HomePage>
   void dispose() {
     _trafficTimer?.cancel();
     vpnRouteObserver.unsubscribe(this);
+    _traffic.dispose();
     _proxyStatus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -159,10 +179,10 @@ class _HomePageState extends State<HomePage>
       final status =
           await _service.getProxyStatus().timeout(const Duration(seconds: 5));
       if (!_canPoll || _toggling || generation != _transitionGeneration) return;
-      final previous = _status;
+      if (status == _status) return;
       setState(() => _status = status);
-      if (status == ProxyStatus.running && previous != status) {
-        unawaited(_loadProxyMode());
+      if (status == ProxyStatus.running) {
+        unawaited(_refresh());
       }
     } catch (_) {
       // Retry on the next foreground sample. Native write guards remain authoritative.
@@ -203,13 +223,12 @@ class _HomePageState extends State<HomePage>
       _lastRxBytes = rx;
       _lastTxBytes = tx;
       _lastTrafficSample = now;
-      if (!mounted) return;
-      setState(() {
-        _downloadBytesPerSecond =
-            _status == ProxyStatus.running ? download.toDouble() : 0;
-        _uploadBytesPerSecond =
-            _status == ProxyStatus.running ? upload.toDouble() : 0;
-      });
+      _traffic.value = (
+        rxBytes: rx,
+        txBytes: tx,
+        download: download.toDouble(),
+        upload: upload.toDouble(),
+      );
     } catch (_) {
       // Keep the last displayed values if traffic statistics are unavailable.
     } finally {
@@ -251,6 +270,7 @@ class _HomePageState extends State<HomePage>
 
   Future<bool> _setHideFromRecents(bool hidden) async {
     if (!_recentsLoaded || _savingRecents) return false;
+    if (hidden == _hideFromRecents) return true;
     setState(() => _savingRecents = true);
     try {
       await _service.setHideFromRecents(hidden);
@@ -262,41 +282,6 @@ class _HomePageState extends State<HomePage>
     } finally {
       if (mounted) setState(() => _savingRecents = false);
     }
-  }
-
-  Future<void> _showRecentsSettings() async {
-    var hidden = _hideFromRecents;
-    var saving = false;
-    await showSettingsSheet<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => DialogTypography(
-          child: SettingsSheetContent(
-            title: const Text('隐藏多任务卡片'),
-            content: SizedBox(
-              width: 400,
-              child: SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('启用隐藏'),
-                value: hidden,
-                onChanged: saving
-                    ? null
-                    : (value) async {
-                        setDialogState(() => saving = true);
-                        final saved = await _setHideFromRecents(value);
-                        if (!dialogContext.mounted) return;
-                        setDialogState(() {
-                          if (saved) hidden = value;
-                          saving = false;
-                        });
-                      },
-                key: const ValueKey('hide-from-recents'),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Future<void> _showUsageNoticeIfNeeded() async {
@@ -445,6 +430,13 @@ class _HomePageState extends State<HomePage>
       if (!mounted) return;
       setState(() {
         _config = config;
+        if (status == ProxyStatus.running) {
+          _activeServiceMode = switch (config.runtimeMode) {
+            'tproxy' => 'TProxy',
+            'tun' => 'TUN',
+            _ => 'VPN',
+          };
+        }
         if (!_toggling && generation == _transitionGeneration) {
           _status = status;
         }
@@ -516,6 +508,10 @@ class _HomePageState extends State<HomePage>
       final mode = configs['mode']?.toString().toLowerCase();
       if (!mounted || mode == null) return;
       setState(() => _proxyMode = _normalProxyMode(mode));
+      if (_rootRunning) {
+        unawaited(
+            _service.rememberProxyMode(_proxyMode).catchError((Object _) {}));
+      }
     } catch (_) {
       // Keep the last known mode while mihomo is still becoming available.
     }
@@ -533,6 +529,9 @@ class _HomePageState extends State<HomePage>
         'PATCH',
         body: <String, Object>{'mode': mode},
       );
+      if (_rootRunning) {
+        unawaited(_service.rememberProxyMode(mode).catchError((Object _) {}));
+      }
     } catch (error) {
       if (!mounted) return;
       setState(() => _proxyMode = previous);
@@ -590,20 +589,17 @@ class _HomePageState extends State<HomePage>
               const SizedBox(height: 10),
               _settingsTile(
                 context: sheetContext,
-                icon: Icons.badge_outlined,
                 title: '设备登记',
                 subtitle: '生成并导出本设备登记文件',
                 onTap: _openDeviceRegistration,
               ),
               _settingsTile(
                   context: sheetContext,
-                  icon: Icons.settings_ethernet_rounded,
                   title: '内核连接设置',
                   subtitle: '控制接口、密钥与代理端口',
                   onTap: _showCoreConnectionSettings),
               _settingsTile(
                 context: sheetContext,
-                icon: Icons.visibility_off_outlined,
                 title: '隐藏配置菜单项',
                 onTap: () async {
                   if (!mounted) return;
@@ -613,8 +609,14 @@ class _HomePageState extends State<HomePage>
                   ));
                 },
               ),
+              _settingsTile(
+                context: sheetContext,
+                title: '调试日志',
+                onTap: _showDebugLogSettings,
+                dismissSheet: false,
+              ),
               const Divider(height: 20),
-              OutlinedButton.icon(
+              OutlinedButton(
                 style: OutlinedButton.styleFrom(
                     textStyle: Theme.of(sheetContext)
                         .textTheme
@@ -632,8 +634,7 @@ class _HomePageState extends State<HomePage>
                     const SnackBar(content: Text('开发者选项已关闭')),
                   );
                 },
-                icon: const Icon(Icons.developer_mode_outlined, size: 18),
-                label: const Text('关闭开发者选项'),
+                child: const Text('关闭开发者选项'),
               ),
             ],
           ),
@@ -650,22 +651,12 @@ class _HomePageState extends State<HomePage>
 
   Widget _settingsTile({
     required BuildContext context,
-    required IconData icon,
     required String title,
     String? subtitle,
+    bool dismissSheet = true,
     required Future<void> Function() onTap,
   }) {
-    final colors = Theme.of(context).colorScheme;
     return ListTile(
-      leading: Container(
-        width: 36,
-        height: 36,
-        decoration: BoxDecoration(
-          color: colors.primaryContainer.withValues(alpha: 0.65),
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Icon(icon, size: 20, color: colors.onPrimaryContainer),
-      ),
       title: Text(title,
           style: Theme.of(context)
               .textTheme
@@ -675,10 +666,102 @@ class _HomePageState extends State<HomePage>
           ? null
           : Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
       onTap: () async {
-        Navigator.of(context).pop();
+        if (dismissSheet) Navigator.of(context).pop();
         await onTap();
       },
     );
+  }
+
+  Future<void> _loadAndroidProxySettings() async {
+    try {
+      final settings = await _service.getAndroidProxySettings();
+      final bootEnabled = await _service.getBootAutoStartEnabled();
+      if (!mounted) return;
+      setState(() {
+        _androidProxySettings = settings;
+        _androidSettingsLoaded = true;
+        _bootAutoStart = bootEnabled;
+      });
+    } catch (error) {
+      if (mounted && error is! MissingPluginException) _showError(error);
+    }
+  }
+
+  Future<void> _saveAndroidProxySettings({
+    AndroidProxyTransport? transport,
+    bool? bypassLan,
+    bool? ipv6,
+  }) async {
+    if (!_androidSettingsLoaded ||
+        _savingAndroidSettings ||
+        !_settingsEditable) {
+      return;
+    }
+    setState(() => _savingAndroidSettings = true);
+    try {
+      final settings = await _service.saveAndroidProxySettings(
+        transport: transport,
+        bypassLan: bypassLan,
+        ipv6: ipv6,
+      );
+      if (!mounted) return;
+      setState(() => _androidProxySettings = settings);
+      _settingsSavedNotice();
+    } catch (error) {
+      if (mounted) _showError(error);
+    } finally {
+      if (mounted) setState(() => _savingAndroidSettings = false);
+    }
+  }
+
+  Future<void> _setBootAutoStart(bool enabled) async {
+    if (_savingBootAutoStart) return;
+    setState(() => _savingBootAutoStart = true);
+    try {
+      await _service.setBootAutoStartEnabled(enabled);
+      if (mounted) setState(() => _bootAutoStart = enabled);
+    } catch (error) {
+      if (mounted) _showError(error);
+    } finally {
+      if (mounted) setState(() => _savingBootAutoStart = false);
+    }
+  }
+
+  Future<void> _loadVpnTunnelSettings() async {
+    try {
+      final settings = await _service.getVpnTunnelSettings();
+      if (mounted) setState(() => _vpnTunnelSettings = settings);
+    } catch (error) {
+      if (mounted && error is! MissingPluginException) _showError(error);
+    }
+  }
+
+  Future<void> _saveVpnTunnelSettings({
+    int? mtu,
+    int? tcpBufferSize,
+    bool? ipv6Enabled,
+    bool? bypassLan,
+  }) async {
+    if (_savingTunnelSettings) return;
+    setState(() => _savingTunnelSettings = true);
+    try {
+      final settings = await _service.saveVpnTunnelSettings(
+        mtu: mtu,
+        tcpBufferSize: tcpBufferSize,
+        ipv6Enabled: ipv6Enabled,
+        bypassLan: bypassLan,
+      );
+      if (!mounted) return;
+      setState(() => _vpnTunnelSettings = settings);
+      showTopSnackBar(
+        context,
+        const SnackBar(content: Text('VPN 参数已保存，下次启动代理生效')),
+      );
+    } catch (error) {
+      if (mounted) _showError(error);
+    } finally {
+      if (mounted) setState(() => _savingTunnelSettings = false);
+    }
   }
 
   Future<void> _showVpnTunnelSettings() async {
@@ -690,8 +773,7 @@ class _HomePageState extends State<HomePage>
       final bufferController = TextEditingController(
         text: '${current.tcpBufferSize}',
       );
-      var ipv6Enabled = current.ipv6Enabled;
-      var bypassLan = current.bypassLan;
+      var reset = false;
       String? validationMessage;
 
       final save = await showSettingsSheet<bool>(
@@ -708,29 +790,6 @@ class _HomePageState extends State<HomePage>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('绕过局域网',
-                            style: Theme.of(dialogContext)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(fontSize: 14)),
-                        value: bypassLan,
-                        onChanged: (value) =>
-                            setDialogState(() => bypassLan = value),
-                      ),
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('IPv6',
-                            style: Theme.of(dialogContext)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(fontSize: 14)),
-                        value: ipv6Enabled,
-                        onChanged: (value) =>
-                            setDialogState(() => ipv6Enabled = value),
-                      ),
-                      const SizedBox(height: 10),
                       TextField(
                         style: Theme.of(dialogContext).textTheme.bodyMedium,
                         controller: mtuController,
@@ -778,19 +837,20 @@ class _HomePageState extends State<HomePage>
                       mtuController.text = '1500';
                       bufferController.text = '262144';
                       setDialogState(() {
-                        ipv6Enabled = false;
-                        bypassLan = true;
+                        reset = true;
                         validationMessage = null;
                       });
                     },
                     child: const Text('恢复默认'),
                   ),
                   FilledButton(
-                    style: FilledButton.styleFrom(
-                        textStyle: Theme.of(dialogContext)
-                            .textTheme
-                            .bodyMedium
-                            ?.copyWith(fontSize: 14)),
+                    style: MiuixTheme.saveButtonStyle(
+                        dialogContext,
+                        FilledButton.styleFrom(
+                            textStyle: Theme.of(dialogContext)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(fontSize: 14))),
                     onPressed: () {
                       final mtu = int.tryParse(mtuController.text.trim());
                       final tcpBuffer = int.tryParse(
@@ -829,16 +889,11 @@ class _HomePageState extends State<HomePage>
       if (!save || mtu == null || tcpBuffer == null) {
         return;
       }
-      await _service.saveVpnTunnelSettings(
+      await _saveVpnTunnelSettings(
         mtu: mtu,
         tcpBufferSize: tcpBuffer,
-        ipv6Enabled: ipv6Enabled,
-        bypassLan: bypassLan,
-      );
-      if (!mounted) return;
-      showTopSnackBar(
-        context,
-        SnackBar(content: const Text('VPN 参数已保存，下次启动代理生效')),
+        ipv6Enabled: reset ? false : null,
+        bypassLan: reset ? true : null,
       );
     } catch (error) {
       if (!mounted) return;
@@ -846,11 +901,18 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  Future<void> _showAbout() async {
+  late final Future<String> _workingVersion = _readAppVersion();
+
+  Future<String> _readAppVersion() async {
     final packageInfo = await PackageInfo.fromPlatform();
-    if (!mounted) return;
     final buildSuffix =
         packageInfo.buildNumber.isEmpty ? '' : '+${packageInfo.buildNumber}';
+    return '${packageInfo.version}$buildSuffix';
+  }
+
+  Future<void> _showAbout() async {
+    final version = await _readAppVersion();
+    if (!mounted) return;
     await showSettingsSheet<void>(
       context: context,
       builder: (dialogContext) => DialogTypography(
@@ -876,7 +938,7 @@ class _HomePageState extends State<HomePage>
               ),
             ),
             const SizedBox(height: 8),
-            Text('版本：${packageInfo.version}$buildSuffix',
+            Text('版本：$version',
                 style: Theme.of(dialogContext).textTheme.bodyMedium),
             const SizedBox(height: 12),
             const Row(
@@ -980,7 +1042,10 @@ class _HomePageState extends State<HomePage>
       }
       await _service.start();
       if (!mounted) return;
-      setState(() => _status = ProxyStatus.running);
+      setState(() {
+        _activeServiceMode = _androidProxySettings.transport.serviceLabel;
+        _status = ProxyStatus.running;
+      });
       await _loadProxyMode();
     } catch (error) {
       if (!mounted) return;
@@ -1068,16 +1133,28 @@ class _HomePageState extends State<HomePage>
                         style: Theme.of(dialogContext).textTheme.bodySmall),
                     onTap: () => Navigator.of(dialogContext).pop('mihomo.log'),
                   ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading:
-                        const Icon(Icons.swap_vert_circle_outlined, size: 20),
-                    title: Text('hev.log',
-                        style: Theme.of(dialogContext).textTheme.bodyMedium),
-                    subtitle: Text('IPv4/IPv6 TUN 转发日志',
-                        style: Theme.of(dialogContext).textTheme.bodySmall),
-                    onTap: () => Navigator.of(dialogContext).pop('hev.log'),
-                  ),
+                  if (!(_status == ProxyStatus.running
+                      ? _rootRunning
+                      : _rootSelected))
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading:
+                          const Icon(Icons.swap_vert_circle_outlined, size: 20),
+                      title: Text('hev.log',
+                          style: Theme.of(dialogContext).textTheme.bodyMedium),
+                      subtitle: Text('IPv4/IPv6 TUN 转发日志',
+                          style: Theme.of(dialogContext).textTheme.bodySmall),
+                      onTap: () => Navigator.of(dialogContext).pop('hev.log'),
+                    )
+                  else
+                    ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      leading: const Icon(Icons.memory_rounded, size: 20),
+                      title: const Text('supervisor.log'),
+                      subtitle: const Text('Root 代理守护进程日志'),
+                      onTap: () =>
+                          Navigator.of(dialogContext).pop('supervisor.log'),
+                    ),
                 ],
               ),
             ),
@@ -1250,52 +1327,110 @@ class _HomePageState extends State<HomePage>
     }
 
     return Scaffold(
+      extendBody: true,
       body: PulseNavigation(
-        appBar: tab == 3
-            ? null
-            : pulseAppBar(context,
-                title: tab == 1
-                    ? '配置与订阅'
-                    : tab == 2
-                        ? '设置'
-                        : 'Mclash'),
         index: navIndex,
         onSelected: (index) => handleDestination(const [0, 3, 1, 2][index]),
         child: IndexedStack(
           index: tab,
           children: [
-            PulseDashboard(
-              running: running,
-              busy: busy,
-              status: _statusText,
-              detail: 'VPN · ${_config.fileName ?? '未选择配置'}',
-              download: _formatSpeed(_downloadBytesPerSecond),
-              downloadTotal: _formatSpeed((_lastRxBytes ?? 0).toDouble())
-                  .replaceAll('/s', ''),
-              uploadTotal: _formatSpeed((_lastTxBytes ?? 0).toDouble())
-                  .replaceAll('/s', ''),
-              upload: _formatSpeed(_uploadBytesPerSecond),
-              mode: _proxyMode,
-              changingMode: _changingProxyMode,
-              onToggle: _toggle,
-              onMode: _setProxyMode,
-              onRefresh: _refresh,
+            PulseScrollingPage(
+              title: 'Mclash',
+              child: ValueListenableBuilder(
+                valueListenable: _traffic,
+                builder: (context, traffic, _) => PulseDashboard(
+                  serviceMode: running
+                      ? _activeServiceMode ?? 'VPN'
+                      : _androidProxySettings.transport.serviceLabel,
+                  appVersion: running && !busy && MiuixTheme.of(context)
+                      ? _workingVersion
+                      : null,
+                  running: running,
+                  busy: busy,
+                  status: _statusText,
+                  detail: running
+                      ? _activeServiceMode ?? 'VPN'
+                      : _androidProxySettings.transport.serviceLabel,
+                  download: _formatSpeed(traffic.download),
+                  downloadTotal: _formatSpeed(traffic.rxBytes.toDouble())
+                      .replaceAll('/s', ''),
+                  uploadTotal: _formatSpeed(traffic.txBytes.toDouble())
+                      .replaceAll('/s', ''),
+                  upload: _formatSpeed(traffic.upload),
+                  mode: _proxyMode,
+                  changingMode: _changingProxyMode,
+                  onToggle: _toggle,
+                  onMode: _setProxyMode,
+                  onRefresh: _refresh,
+                ),
+              ),
             ),
-            ConfigPage(
-              proxyRunning: _status != ProxyStatus.stopped,
-              menuPreferences: _configMenuPreferences,
+            PulseScrollingPage(
+              title: '配置与订阅',
+              child: ConfigPage(
+                proxyRunning: _status != ProxyStatus.stopped,
+                menuPreferences: _configMenuPreferences,
+              ),
             ),
-            _SettingsPage(
-              hideFromRecents: _hideFromRecents,
-              onRecentsSettings: _recentsLoaded && !_savingRecents
-                  ? _showRecentsSettings
-                  : null,
-              developerModeEnabled: _developerModeEnabled,
-              onVpnSettings: _showVpnTunnelSettings,
-              onAppSelector: _openAppSelector,
-              onDebugLogs: _showDebugLogSettings,
-              onDeveloperSettings: _showDeveloperSettings,
-              onAbout: _showAbout,
+            PulseScrollingPage(
+              title: '设置',
+              child: _SettingsPage(
+                hideFromRecents: _hideFromRecents,
+                onRecentsChanged: _recentsLoaded && !_savingRecents
+                    ? _setHideFromRecents
+                    : null,
+                developerModeEnabled: _developerModeEnabled,
+                androidSettings: _androidProxySettings,
+                bootAutoStart: _bootAutoStart,
+                onTransport: !_androidSettingsLoaded ||
+                        _savingAndroidSettings ||
+                        !_settingsEditable
+                    ? null
+                    : (value) => _saveAndroidProxySettings(transport: value),
+                onBootAutoStart: _androidSettingsLoaded && !_savingBootAutoStart
+                    ? _setBootAutoStart
+                    : null,
+                onNetworkSharing: _rootRunning
+                    ? () => showSettingsSheet<void>(
+                          context: context,
+                          builder: (_) =>
+                              NetworkSharingDialog(proxyStatus: _proxyStatus),
+                        )
+                    : null,
+                onCoreUpdate: () async {
+                  await showSettingsSheet<void>(
+                    context: context,
+                    builder: (_) => CoreUpdateDialog(proxyStatus: _proxyStatus),
+                  );
+                  await _refresh();
+                },
+                onVpnSettings: _showVpnTunnelSettings,
+                bypassLan: _rootSelected
+                    ? _androidProxySettings.bypassLan
+                    : _vpnTunnelSettings?.bypassLan ?? true,
+                ipv6: _rootSelected
+                    ? _androidProxySettings.ipv6
+                    : _vpnTunnelSettings?.ipv6Enabled ?? false,
+                onBypassLan: _rootSelected
+                    ? (_savingAndroidSettings || !_settingsEditable
+                        ? null
+                        : (value) =>
+                            _saveAndroidProxySettings(bypassLan: value))
+                    : (_savingTunnelSettings || _vpnTunnelSettings == null
+                        ? null
+                        : (value) => _saveVpnTunnelSettings(bypassLan: value)),
+                onIpv6: _rootSelected
+                    ? (_savingAndroidSettings || !_settingsEditable
+                        ? null
+                        : (value) => _saveAndroidProxySettings(ipv6: value))
+                    : (_savingTunnelSettings || _vpnTunnelSettings == null
+                        ? null
+                        : (value) =>
+                            _saveVpnTunnelSettings(ipv6Enabled: value)),
+                onAppSelector: _openAppSelector,
+                onDeveloperSettings: _showDeveloperSettings,
+                onAbout: _showAbout,
+              ),
             ),
             TickerMode(
               enabled: tab == 3,
@@ -1322,64 +1457,160 @@ class _HomePageState extends State<HomePage>
 class _SettingsPage extends StatelessWidget {
   const _SettingsPage({
     required this.hideFromRecents,
-    required this.onRecentsSettings,
+    required this.onRecentsChanged,
     required this.developerModeEnabled,
     required this.onVpnSettings,
+    required this.androidSettings,
+    required this.onTransport,
+    required this.bootAutoStart,
+    required this.onBootAutoStart,
+    required this.onNetworkSharing,
+    required this.onCoreUpdate,
+    required this.bypassLan,
+    required this.ipv6,
+    required this.onBypassLan,
+    required this.onIpv6,
     required this.onAppSelector,
-    required this.onDebugLogs,
     required this.onDeveloperSettings,
     required this.onAbout,
   });
 
   final bool hideFromRecents;
-  final VoidCallback? onRecentsSettings;
+  final Future<bool> Function(bool)? onRecentsChanged;
+  final AndroidProxySettings androidSettings;
+  final ValueChanged<AndroidProxyTransport>? onTransport;
+  final bool bootAutoStart;
+  final ValueChanged<bool>? onBootAutoStart;
+  final Future<void> Function()? onNetworkSharing;
+  final Future<void> Function() onCoreUpdate;
+  final bool bypassLan;
+  final bool ipv6;
+  final ValueChanged<bool>? onBypassLan;
+  final ValueChanged<bool>? onIpv6;
   final bool developerModeEnabled;
   final Future<void> Function() onVpnSettings;
   final Future<void> Function() onAppSelector;
-  final Future<void> Function() onDebugLogs;
   final Future<void> Function() onDeveloperSettings;
   final Future<void> Function() onAbout;
 
   @override
   Widget build(BuildContext context) {
+    final requiresRoot = androidSettings.transport.requiresRoot;
+    const switchPadding =
+        EdgeInsets.symmetric(horizontal: PulseSettingsGroup.rowInset);
+    final rowHeight = PulseSettingsGroup.rowHeightOf(context);
+    final settingLabelStyle =
+        TextStyle(fontSize: Theme.of(context).textTheme.bodyMedium?.fontSize);
+    Widget switchRow(String title, bool value, ValueChanged<bool>? onChanged) {
+      return SizedBox(
+        height: rowHeight,
+        child: SwitchListTile.adaptive(
+          contentPadding: switchPadding,
+          minTileHeight: rowHeight,
+          title: Text(title,
+              style: settingLabelStyle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis),
+          value: value,
+          onChanged: onChanged,
+        ),
+      );
+    }
+
     return ListView(
       padding: EdgeInsets.fromLTRB(
           MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
           0,
           MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-          18),
+          18 + MediaQuery.paddingOf(context).bottom),
       children: [
-        const PulseSectionLabel('代理接管'),
+        PulseSettingsGroup(children: [
+          SettingsDropdown<AndroidProxyTransport>(
+            label: '代理模式',
+            value: androidSettings.transport,
+            options: {
+              for (final mode in AndroidProxyTransport.values) mode: mode.label,
+            },
+            onSelected: onTransport,
+          ),
+        ]),
         PulseSettingsGroup(children: [
           SettingsCard(
-              icon: Icons.tune_rounded, title: 'VPN 参数', onTap: onVpnSettings),
+            icon: requiresRoot
+                ? Icons.wifi_tethering_rounded
+                : Icons.tune_rounded,
+            title: requiresRoot ? '网络共享' : 'VPN 参数',
+            onTap: requiresRoot ? onNetworkSharing : onVpnSettings,
+          ),
+          switchRow('绕过局域网', bypassLan, onBypassLan),
+          switchRow('IPv6', ipv6, onIpv6),
           SettingsCard(
               icon: Icons.apps_rounded, title: '分应用代理', onTap: onAppSelector),
         ]),
-        const PulseSectionLabel('工具'),
+        if (requiresRoot)
+          PulseSettingsGroup(children: [
+            switchRow('开机自启', bootAutoStart, onBootAutoStart),
+            SettingsCard(
+              icon: Icons.system_update_alt_rounded,
+              title: '更新内核',
+              onTap: onCoreUpdate,
+            ),
+          ]),
         PulseSettingsGroup(children: [
-          SettingsCard(
-              icon: Icons.article_outlined, title: '调试日志', onTap: onDebugLogs),
+          AppearanceTile(
+              extraThemeSetting: _RecentsSwitch(
+            initialValue: hideFromRecents,
+            onChanged: onRecentsChanged,
+          )),
+        ]),
+        PulseSettingsGroup(children: [
           if (developerModeEnabled)
             SettingsCard(
                 icon: Icons.developer_mode_rounded,
                 title: '开发者选项',
                 onTap: onDeveloperSettings),
-        ]),
-        const PulseSectionLabel('外观与应用'),
-        PulseSettingsGroup(children: [
-          const AppearanceTile(),
-          SettingsCard(
-              icon: Icons.hide_source_rounded,
-              title: '隐藏多任务卡片',
-              subtitle: hideFromRecents ? '已开启' : '已关闭',
-              onTap: onRecentsSettings),
           SettingsCard(
               icon: Icons.info_outline_rounded,
               title: '关于 Mclash',
               onTap: onAbout),
         ]),
       ],
+    );
+  }
+}
+
+class _RecentsSwitch extends StatefulWidget {
+  const _RecentsSwitch({required this.initialValue, required this.onChanged});
+
+  final bool initialValue;
+  final Future<bool> Function(bool)? onChanged;
+
+  @override
+  State<_RecentsSwitch> createState() => _RecentsSwitchState();
+}
+
+class _RecentsSwitchState extends State<_RecentsSwitch> {
+  late bool _hidden = widget.initialValue;
+  bool _saving = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile.adaptive(
+      key: const ValueKey('hide-from-recents'),
+      contentPadding: EdgeInsets.zero,
+      title: const Text('隐藏多任务卡片'),
+      value: _hidden,
+      onChanged: widget.onChanged == null || _saving
+          ? null
+          : (value) async {
+              setState(() => _saving = true);
+              final saved = await widget.onChanged!(value);
+              if (!mounted) return;
+              setState(() {
+                if (saved) _hidden = value;
+                _saving = false;
+              });
+            },
     );
   }
 }

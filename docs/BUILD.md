@@ -45,6 +45,10 @@ flutter test
 
 ## Android 构建
 
+Android 的 VPN、Root TUN 和 TProxy 共用 `android/` 工程，并打包为一个 APK。
+使用本项目工作区时，可从源码仓库根目录运行 `../03-build-local-app.sh`。
+此脚本沿用源码版本名，构建号使用源码构建号加 1，产物写入工作区的 `dist/03/`。
+
 准备好 Release 签名配置和下方运行资源后执行：
 
 ```bash
@@ -86,23 +90,13 @@ android/app/src/main/assets/geodata/country.mmdb
 缺少运行资源时 APK 可能仍能完成普通 Flutter 编译，但对应的代理模式无法
 正常启动。
 
-## Android Root 构建
+## Android 代理模式与升级
 
-### 本地构建
-
-需要 Flutter、Java 17、Android SDK/NDK、Python 3、unzip 和 sha256sum。
-
-```bash
-cd root
-./build-root-android.sh
-```
-
-默认下载官方 arm64 Mihomo 及 geodata，校验 GitHub Release 资产的 SHA-256，构建已签名的 release APK，执行 Flutter 分析、Flutter 测试及 Kotlin 单元测试。可通过 `MIHOMO_VERSION=v…` 固定内核版本；已准备资源时使用 `PREPARE_RUNTIME=0`。生成的资源、SDK 配置和 APK 不纳入 Git。
-
-产物位于 `root/dist/`，名称包含版本和构建号，旁边有 `.sha256`。默认复用仓库上级目录 `signing/key.properties` 和其中指定的 keystore；也可通过 `root/android/key.properties` 或 `MCLASH_SIGNING_PROPERTIES` 指定。签名材料不复制、不修改、不纳入 Git。签名配置缺失时正式版构建会失败；`BUILD_MODE=debug` 可构建调试版本。
-
-`.github/workflows/build-all.yml` 同时支持 Android VPN、Root 和 Windows 客户端。
-Root 客户端版本参与发布后的自动同步。
+普通版的 `android/` 工程同时提供 VPN、Root TUN 和 TProxy，沿用原普通版应用 ID
+`com.liuyihtu.mclash`。使用原签名证书和适当的构建号可原位升级普通版，
+沿用原配置、订阅和偏好目录。旧版独立 Root 应用 ID 为 `com.liuyihtu.mclash.root`，
+其私有数据不会随安装统一版自动迁移。已有 YAML 可以通过配置导入入口添加。
+在统一版启用 Root 代理前，先在旧版 Root 应用停止接管。
 
 ### 验证边界
 
@@ -129,15 +123,14 @@ TUN 与系统代理模式。
 GitHub Actions 不会因提交或修改文件自动构建。需要构建时，在仓库的
 **Actions → Build Mclash clients → Run workflow** 中手动启动。参数如下：
 
-- `target`：`all` 构建 Android VPN、Root 和 Windows；`android` 构建两个
-  安卓版，`windows` 只构建 Windows。
+- `target`：`all` 构建 Android 和 Windows，`android` 构建一个统一 APK，`windows` 只构建 Windows。
 - `version`：版本号，格式为 `x.y.z`；输入框预填最近成功发布的版本号。
 - `build_number`：输入框预填最近成功发布的构建号。保持两个默认值不变运行时，
   工作流会自动使用下一个构建号；切换为尚未发布的新版本时，
   默认构建号从 `1` 开始。
 
 工作流结合 `android/pubspec.yaml` 和所选版本已发布 Release 的最高构建号
-确定递增基准。成功发布 Release 后会同步三个客户端的版本和工作流默认值。
+确定递增基准。成功发布 Release 后会同步 Android 和 Windows的版本和工作流默认值。
 选择单个平台构建
 不会同步这些值，因此重复单端构建可能使用相同的构建号。同一分支的构建
 共用一个并发队列。
@@ -162,20 +155,17 @@ APK、Windows 安装程序及 SHA-256 文件会保存在对应的 Actions Artifa
 ## 签名与产物
 
 Debug APK 使用 Android 调试证书。分发 Release APK 前必须完成正式签名。
-Android VPN 客户端的签名配置为 `android/android/key.properties`，其
+Android 客户端的签名配置为 `android/android/key.properties`，其
 `storeFile` 可使用绝对路径，相对路径以该文件所在目录解析，必须指向存在的 JKS 或 keystore。
-缺少或不完整的签名配置会使 VPN 客户端生成未签名的 Release APK；Root
-客户端则会拒绝 Release 构建。Root 签名路径见上方本地构建说明。密钥和密码
+缺少或不完整的签名配置会生成未签名的 Release APK。密钥和密码
 不应上传或提交到公开仓库。
 
 `android/build-mclash-android.sh` 在成功或失败退出时，都会删除客户端目录下
 的 `build/`、`.dart_tool/`、`.pub/`、`android/.gradle/` 和 `android/.kotlin/`，
 最终产物默认保留在 `android/dist/`。预先准备的 mihomo、HevSocks5Tunnel
-和 geodata 文件也会在退出时删除。Root 构建脚本保留构建缓存和运行资源。
+和 geodata 文件也会在退出时删除。
 
 ## 版本信息
 
-三个客户端的版本分别在 `android/pubspec.yaml`、`root/pubspec.yaml` 和
-`windows/mclash/pubspec.yaml` 中维护。Android VPN 客户端的包名为
-`com.liuyihtu.mclash`，最低支持 Android 7.0（API 24）；Root 客户端的包名为
-`com.liuyihtu.mclash.root`，支持独立本地构建及 GitHub 手动构建。
+Android 和 Windows 的版本分别在 `android/pubspec.yaml` 和
+`windows/mclash/pubspec.yaml` 中维护。Android 最低支持 Android 7.0（API 24）。

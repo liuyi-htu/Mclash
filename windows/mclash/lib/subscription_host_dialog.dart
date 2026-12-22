@@ -3,6 +3,7 @@ import 'management_style.dart';
 import 'models.dart';
 import 'proxy_edit_access.dart';
 import 'package:flutter/material.dart';
+import 'glass_style.dart';
 
 Future<bool> showSubscriptionHostDialog({
   required BuildContext context,
@@ -71,11 +72,13 @@ Future<bool> showSubscriptionHostDialog({
                         ),
                         actions: [
                           FilledButton(
-                            style: FilledButton.styleFrom(
-                              minimumSize: const Size(96, 48),
-                              shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14)),
-                            ),
+                            style: MiuixTheme.saveButtonStyle(
+                                context,
+                                FilledButton.styleFrom(
+                                  minimumSize: const Size(96, 48),
+                                  shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14)),
+                                )),
                             onPressed:
                                 !ProxyEditAccess.allowed(context) || saving
                                     ? null

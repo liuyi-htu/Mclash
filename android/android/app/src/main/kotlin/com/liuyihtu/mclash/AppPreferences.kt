@@ -31,7 +31,7 @@ internal class AppPreferences(context: Context) {
     var coreConnectionSettings: CoreConnectionSettings
         get() = CoreConnectionSettings.fromJson(preferences.getString("core_connection_settings", "{}") ?: "{}")
         set(value) {
-            value.validate()
+            value.validate(root = transport != "vpn")
             check(preferences.edit().putString("core_connection_settings", value.toJson()).commit()) { "无法保存内核连接设置" }
         }
 
@@ -87,6 +87,59 @@ internal class AppPreferences(context: Context) {
         get() = preferences.getBoolean(KEY_VPN_BYPASS_LAN, DEFAULT_VPN_BYPASS_LAN)
         set(value) = preferences.edit().putBoolean(KEY_VPN_BYPASS_LAN, value).apply()
 
+    var coreMode: String?
+        get() = preferences.getString("core_mode", null)?.takeIf(RootRuntimeMode::valid)
+        set(value) {
+            if (value != null && RootRuntimeMode.valid(value) && value != coreMode) {
+                preferences.edit().putString("core_mode", value).commit()
+            }
+        }
+
+    var bootAutoStartEnabled: Boolean
+        get() = preferences.getBoolean("boot_auto_start_enabled", false)
+        set(value) = preferences.edit().putBoolean("boot_auto_start_enabled", value).apply()
+
+    var rootIpv6: Boolean
+        get() = preferences.getBoolean(KEY_ROOT_IPV6, false)
+        set(value) = preferences.edit().putBoolean(KEY_ROOT_IPV6, value).apply()
+
+    var rootBypassLan: Boolean
+        get() = preferences.getBoolean(KEY_ROOT_BYPASS_LAN, true)
+        set(value) = preferences.edit().putBoolean(KEY_ROOT_BYPASS_LAN, value).apply()
+
+    val sharedInterfaces: Set<String>
+        get() = preferences.getStringSet("shared_interfaces", emptySet())?.toSet() ?: emptySet()
+
+    val networkSharingEnabled: Boolean
+        get() = preferences.getBoolean("network_sharing_enabled", false)
+
+    fun saveNetworkSharing(enabled: Boolean, interfaces: Set<String>) {
+        check(preferences.edit()
+            .putBoolean("network_sharing_enabled", enabled)
+            .putStringSet("shared_interfaces", interfaces.toSet())
+            .commit()) {
+            "无法保存网络共享状态和接口记录"
+        }
+    }
+
+    val transport: String
+        get() = preferences.getString("android_proxy_transport", "vpn")
+            ?.takeIf { it == "tproxy" || it in RootRuntimeConfig.TUN_STACKS } ?: "vpn"
+
+    val rootProxyMode: String get() = if (transport == "tproxy") "tproxy" else "tun"
+    val rootTunStack: String get() = transport.takeIf { it in RootRuntimeConfig.TUN_STACKS }
+        ?: preferences.getString("root_tun_stack", RootRuntimeConfig.DEFAULT_TUN_STACK)
+            ?.takeIf { it in RootRuntimeConfig.TUN_STACKS } ?: RootRuntimeConfig.DEFAULT_TUN_STACK
+
+    fun saveRootTransport(mode: String) {
+        require(mode == "vpn" || mode == "tproxy" || mode in RootRuntimeConfig.TUN_STACKS) {
+            "代理模式无效"
+        }
+        val editor = preferences.edit().putString("android_proxy_transport", mode)
+        if (mode in RootRuntimeConfig.TUN_STACKS) editor.putString("root_tun_stack", mode)
+        check(editor.commit()) { "无法保存代理模式" }
+    }
+
     var acceptedUsageNoticeVersion: Int
         get() = preferences.getInt(KEY_ACCEPTED_USAGE_NOTICE_VERSION, 0)
         set(value) = preferences.edit()
@@ -129,6 +182,8 @@ internal class AppPreferences(context: Context) {
         private const val KEY_VPN_BYPASS_LAN = "vpn_bypass_lan"
         private const val KEY_ACCEPTED_USAGE_NOTICE_VERSION =
             "accepted_usage_notice_version"
+        private const val KEY_ROOT_IPV6 = "root_ipv6"
+        private const val KEY_ROOT_BYPASS_LAN = "root_bypass_lan"
         private const val KEY_DEVELOPER_MODE_ENABLED = "developer_mode_enabled"
     }
 

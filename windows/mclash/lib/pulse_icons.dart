@@ -1,4 +1,4 @@
-// Lucide icon geometry; licenses are reproduced in THIRD_PARTY_NOTICES/lucide.txt.
+// Lucide icon geometry; licenses are reproduced in docs/THIRD_PARTY_NOTICES.txt.
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 

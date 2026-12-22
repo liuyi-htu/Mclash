@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: all = VPN + Root + Windows; android = VPN + Root
+        description: all = Android + Windows; android = Mclash Android
         required: true
         default: all
         type: choice
@@ -149,25 +149,15 @@ jobs:
           PY
 
   android:
-    name: Android (${{ matrix.client.name }})
+    name: Android
     if: ${{ inputs.target == 'all' || inputs.target == 'android' }}
     needs: validate
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        client:
-          - name: VPN
-            directory: android
-            artifact: android
-          - name: Root
-            directory: root
-            artifact: root-android
     env:
       APP_VERSION: ${{ needs.validate.outputs.version }}
       BUILD_NUMBER: ${{ needs.validate.outputs.build_number }}
-      CLIENT_DIR: ${{ matrix.client.directory }}
+      CLIENT_DIR: android
       MIHOMO_VERSION: ${{ needs.validate.outputs.mihomo_version }}
     steps:
       - name: Checkout
@@ -243,7 +233,6 @@ jobs:
           chmod 600 "$CLIENT_DIR/android/key.properties"
 
       - name: Build HevSocks5Tunnel JNI library
-        if: ${{ matrix.client.directory == 'android' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -349,40 +338,30 @@ jobs:
 
       - name: Build Android APK
         shell: bash
-        working-directory: ${{ matrix.client.directory }}
+        working-directory: android
         env:
           BUILD_MODE: release
           PREPARE_RUNTIME: "0"
         run: |
           set -euo pipefail
-          if [[ "$CLIENT_DIR" == root ]]; then
-            flutter pub get
-            dart format lib test
-            ./build-root-android.sh
-          else
-            ./build-mclash-android.sh
-          fi
+          ./build-mclash-android.sh
 
       - name: Name Android artifacts
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$CLIENT_DIR" == root ]]; then
-            source_file="root/dist/Mclash-root-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a-release.apk"
-          else
-            source_file="android/dist/Mclash-android-arm64-v8a-release.apk"
-          fi
-          output_file="$CLIENT_DIR/dist/Mclash-${{ matrix.client.artifact }}-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk"
+          source_file="android/dist/Mclash-android-arm64-v8a-release.apk"
+          output_file="$CLIENT_DIR/dist/Mclash-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk"
           mv "$source_file" "$output_file"
           (cd "$CLIENT_DIR/dist" && sha256sum "$(basename "$output_file")" > "$(basename "$output_file").sha256")
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Mclash-${{ matrix.client.artifact }}-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}
+          name: Mclash-android-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}
           path: |
-            ${{ matrix.client.directory }}/dist/Mclash-${{ matrix.client.artifact }}-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-arm64-v8a.apk
-            ${{ matrix.client.directory }}/dist/Mclash-${{ matrix.client.artifact }}-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-arm64-v8a.apk.sha256
+            android/dist/Mclash-android-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-arm64-v8a.apk
+            android/dist/Mclash-android-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-arm64-v8a.apk.sha256
           if-no-files-found: error
 
   windows:
@@ -497,8 +476,6 @@ jobs:
           expected=(
             "Mclash-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk"
             "Mclash-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk.sha256"
-            "Mclash-root-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk"
-            "Mclash-root-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk.sha256"
             "Mclash-Windows-Setup-${APP_VERSION}+${BUILD_NUMBER}-x64.exe"
             "Mclash-Windows-Setup-${APP_VERSION}+${BUILD_NUMBER}-x64.exe.sha256"
           )
@@ -584,7 +561,6 @@ jobs:
           release_version = f"{values['version']}+{values['build_number']}"
           for pubspec_path in (
               pathlib.Path("android/pubspec.yaml"),
-              pathlib.Path("root/pubspec.yaml"),
               pathlib.Path("windows/mclash/pubspec.yaml"),
           ):
               text = pubspec_path.read_text(encoding="utf-8")
@@ -601,7 +577,6 @@ jobs:
           git config user.email "293212179+liuyi-htu@users.noreply.github.com"
           git add -- .github/workflows/build-all.yml \
             android/pubspec.yaml \
-            root/pubspec.yaml \
             windows/mclash/pubspec.yaml
           if git diff --cached --quiet; then
             echo "Workflow defaults and source versions already match ${APP_VERSION}+${BUILD_NUMBER}."

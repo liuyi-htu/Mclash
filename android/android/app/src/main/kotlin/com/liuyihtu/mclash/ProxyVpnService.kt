@@ -451,6 +451,8 @@ class ProxyVpnService : VpnService() {
 
         fun start(context: android.content.Context) {
             RuntimeEdits.start {
+                RootCoreProcess.initialize(context)
+                check(!UnifiedProxy.rootActive) { "请先停止 Root 代理并完成规则清理" }
                 if (!lifecycle.requestStart()) return@start
                 lastError = null
                 try {
