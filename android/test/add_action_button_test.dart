@@ -1,11 +1,39 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/shared/add_action_button.dart';
+import 'package:mclash/shared/app_appearance.dart';
 
 void main() {
-  testWidgets('management add buttons align with the configuration tab',
+  testWidgets('rebuilding at the same location does not shrink the add button',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Widget page(String label) => MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Text(label),
+              floatingActionButtonLocation: floatingActionLocation(context),
+              floatingActionButton: const AddActionIcon(),
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(page('首次显示'));
+    await tester.pumpAndSettle();
+    final button = find.byType(AddActionIcon);
+    final frame = tester.getRect(button);
+    await tester.pumpWidget(page('定时刷新'));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(tester.getRect(button), frame);
+  });
+
+  testWidgets('management add buttons reserve docked navigation space',
       (tester) async {
     addTearDown(tester.view.reset);
+    final appearance = AppearanceController()
+      ..preview(floatingBottomBar: false);
+    addTearDown(appearance.dispose);
     for (final size in [
       const Size(390, 844),
       const Size(1024, 1366),
@@ -41,15 +69,18 @@ void main() {
           ));
           await tester.pumpAndSettle();
           final expected = tester.getCenter(find.byType(AddActionIcon));
-          await tester.pumpWidget(MaterialApp(
-            theme: theme,
-            home: Builder(
-              builder: (context) => Scaffold(
-                floatingActionButtonLocation:
-                    managementAddButtonLocation(context),
-                floatingActionButton: AddActionButton(
-                  tooltip: '新增',
-                  onPressed: () {},
+          await tester.pumpWidget(AppearanceScope(
+            controller: appearance,
+            child: MaterialApp(
+              theme: theme,
+              home: Builder(
+                builder: (context) => Scaffold(
+                  floatingActionButtonLocation:
+                      managementAddButtonLocation(context),
+                  floatingActionButton: AddActionButton(
+                    tooltip: '新增',
+                    onPressed: () {},
+                  ),
                 ),
               ),
             ),

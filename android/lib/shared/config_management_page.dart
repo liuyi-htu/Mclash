@@ -13,6 +13,7 @@ import 'config_rule.dart';
 import 'proxy_chain.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
+import 'glass_style.dart';
 
 enum ConfigManagementMode { rules, groups }
 
@@ -198,100 +199,106 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
                   : () =>
                       mode == ConfigManagementMode.rules ? _rule() : _group()),
           body: ManagementBody(
+              loading: _saving,
               child: Column(children: [
-            if (_saving) const LinearProgressIndicator(),
-            if (_error != null)
-              Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(_error!,
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.error))),
-            if (mode == ConfigManagementMode.rules)
-              Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text(
-                  '${rules.length} 条规则 · ${rules.where((rule) => rule.enabled).length} 条启用 · 自上而下匹配',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ),
-            if (mode == ConfigManagementMode.groups)
-              Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  child: Text(
-                    '${groups.length} 个代理组 · ${groups.where(isConfigGroupEnabled).length} 个启用',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  )),
-            Expanded(
-                child: AbsorbPointer(
-                    absorbing: _saving,
-                    child: mode == ConfigManagementMode.rules
-                        ? ReorderableListView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 168),
-                            itemCount: rules.length,
-                            footer: _restoreFooter(editable: true),
-                            buildDefaultDragHandles: false,
-                            proxyDecorator: dragProxy,
-                            onReorder: (oldIndex, newIndex) {
-                              if (_saving || rules[oldIndex].isMatch) return;
-                              if (newIndex > oldIndex) newIndex--;
-                              if (rules.last.isMatch &&
-                                  newIndex == rules.length - 1) {
-                                newIndex--;
-                              }
-                              if (newIndex == oldIndex) return;
-                              final reordered = [...rules];
-                              reordered.insert(
-                                  newIndex, reordered.removeAt(oldIndex));
-                              _change(
-                                  () => updateConfigRules(_content, reordered));
-                            },
-                            itemBuilder: (context, index) => _RuleRow(
-                                  key: ValueKey('$index:${rules[index].text}'),
-                                  rule: rules[index],
-                                  index: index,
-                                  editable: !_saving,
-                                  onEdit: () => _rule(index),
-                                  onEnabledChanged: (enabled) =>
-                                      _setRuleEnabled(index, enabled),
-                                ))
-                        : ReorderableListView.builder(
-                            padding: const EdgeInsets.fromLTRB(16, 8, 16, 168),
-                            itemCount: groups.length,
-                            footer: _restoreFooter(editable: true),
-                            buildDefaultDragHandles: false,
-                            proxyDecorator: dragProxy,
-                            onReorder: (oldIndex, newIndex) {
-                              if (_saving) return;
-                              if (newIndex > oldIndex) newIndex--;
-                              if (newIndex == oldIndex) return;
-                              final names = [
-                                for (final group in groups)
-                                  group['name'] as String
-                              ];
-                              names.insert(newIndex, names.removeAt(oldIndex));
-                              _change(
-                                  () => reorderConfigGroups(_content, names));
-                            },
-                            itemBuilder: (context, index) {
-                              final group = groups[index];
-                              final name = group['name'] as String;
-                              return _GroupRow(
-                                key: ValueKey(name),
-                                group: group,
-                                index: index,
-                                editable: !_saving,
-                                managed: managed.containsKey(name),
-                                onEdit: () => _group(group),
-                                onEnabledChanged: (enabled) => _change(() =>
-                                    setConfigGroupEnabled(
-                                        _content, name, enabled)),
-                              );
-                            }))),
-          ])),
+                if (_error != null)
+                  Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(_error!,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error))),
+                if (mode == ConfigManagementMode.rules)
+                  Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Text(
+                      '${rules.length} 条规则 · ${rules.where((rule) => rule.enabled).length} 条启用 · 自上而下匹配',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                if (mode == ConfigManagementMode.groups)
+                  Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      child: Text(
+                        '${groups.length} 个代理组 · ${groups.where(isConfigGroupEnabled).length} 个启用',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      )),
+                Expanded(
+                    child: AbsorbPointer(
+                        absorbing: _saving,
+                        child: mode == ConfigManagementMode.rules
+                            ? ReorderableListView.builder(
+                                padding: EdgeInsets.fromLTRB(16, 8, 16,
+                                    floatingActionBottomPadding(context, 168)),
+                                itemCount: rules.length,
+                                footer: _restoreFooter(editable: true),
+                                buildDefaultDragHandles: false,
+                                proxyDecorator: dragProxy,
+                                onReorder: (oldIndex, newIndex) {
+                                  if (_saving || rules[oldIndex].isMatch) {
+                                    return;
+                                  }
+                                  if (newIndex > oldIndex) newIndex--;
+                                  if (rules.last.isMatch &&
+                                      newIndex == rules.length - 1) {
+                                    newIndex--;
+                                  }
+                                  if (newIndex == oldIndex) return;
+                                  final reordered = [...rules];
+                                  reordered.insert(
+                                      newIndex, reordered.removeAt(oldIndex));
+                                  _change(() =>
+                                      updateConfigRules(_content, reordered));
+                                },
+                                itemBuilder: (context, index) => _RuleRow(
+                                      key: ValueKey(
+                                          '$index:${rules[index].text}'),
+                                      rule: rules[index],
+                                      index: index,
+                                      editable: !_saving,
+                                      onEdit: () => _rule(index),
+                                      onEnabledChanged: (enabled) =>
+                                          _setRuleEnabled(index, enabled),
+                                    ))
+                            : ReorderableListView.builder(
+                                padding: EdgeInsets.fromLTRB(16, 8, 16,
+                                    floatingActionBottomPadding(context, 168)),
+                                itemCount: groups.length,
+                                footer: _restoreFooter(editable: true),
+                                buildDefaultDragHandles: false,
+                                proxyDecorator: dragProxy,
+                                onReorder: (oldIndex, newIndex) {
+                                  if (_saving) return;
+                                  if (newIndex > oldIndex) newIndex--;
+                                  if (newIndex == oldIndex) return;
+                                  final names = [
+                                    for (final group in groups)
+                                      group['name'] as String
+                                  ];
+                                  names.insert(
+                                      newIndex, names.removeAt(oldIndex));
+                                  _change(() =>
+                                      reorderConfigGroups(_content, names));
+                                },
+                                itemBuilder: (context, index) {
+                                  final group = groups[index];
+                                  final name = group['name'] as String;
+                                  return _GroupRow(
+                                    key: ValueKey(name),
+                                    group: group,
+                                    index: index,
+                                    editable: !_saving,
+                                    managed: managed.containsKey(name),
+                                    onEdit: () => _group(group),
+                                    onEnabledChanged: (enabled) => _change(() =>
+                                        setConfigGroupEnabled(
+                                            _content, name, enabled)),
+                                  );
+                                }))),
+              ])),
         ));
   }
 }
@@ -648,6 +655,7 @@ Future<({String? text})?> _ruleDialog(
                         child: const Text('删除'),
                       ),
                     FilledButton(
+                        style: MiuixTheme.saveButtonStyle(context),
                         onPressed: () {
                           if (!advanced &&
                               type != 'MATCH' &&
@@ -879,6 +887,7 @@ Future<({String? content})?> _groupDialog(
                         child: const Text('删除'),
                       ),
                     FilledButton(
+                        style: MiuixTheme.saveButtonStyle(context),
                         onPressed: () {
                           final healthError = health.validate(type);
                           if (name.text.trim().isEmpty) {

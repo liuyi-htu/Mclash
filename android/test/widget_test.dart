@@ -1,11 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/main.dart';
+import 'package:mclash/core/models.dart';
 import 'package:mclash/pages/config_page.dart';
+import 'package:mclash/shared/app_appearance.dart';
 
 void main() {
   const channel = MethodChannel('mclash/native');
@@ -16,6 +19,9 @@ void main() {
   var hideFromRecents = false;
   var rejectRecentsSave = false;
   var recentsSaves = 0;
+  var androidSettings = <String, Object>{};
+  var vpnSettings = <String, Object>{};
+  var bootAutoStart = false;
 
   setUp(() {
     running = false;
@@ -25,6 +31,14 @@ void main() {
     hideFromRecents = false;
     rejectRecentsSave = false;
     recentsSaves = 0;
+    androidSettings = {'transport': 'vpn', 'bypassLan': true, 'ipv6': false};
+    vpnSettings = {
+      'mtu': 1480,
+      'tcpBufferSize': 262144,
+      'bypassLan': true,
+      'ipv6Enabled': true
+    };
+    bootAutoStart = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       nativeCalls.add(call.method);
@@ -40,7 +54,22 @@ void main() {
         hideFromRecents = (call.arguments as Map)['enabled'] as bool;
         return null;
       }
+      if (call.method == 'saveAndroidProxySettings') {
+        androidSettings.addAll(Map<String, Object>.from(call.arguments as Map));
+        return androidSettings;
+      }
+      if (call.method == 'saveVpnTunnelSettings') {
+        vpnSettings.addAll(Map<String, Object>.from(call.arguments as Map));
+        return vpnSettings;
+      }
+      if (call.method == 'setBootAutoStartEnabled') {
+        bootAutoStart = (call.arguments as Map)['enabled'] as bool;
+        return null;
+      }
       return switch (call.method) {
+        'getAndroidProxySettings' => androidSettings,
+        'getVpnTunnelSettings' => vpnSettings,
+        'getBootAutoStartEnabled' => bootAutoStart,
         'getUsageNoticeAccepted' => true,
         'getDeveloperModeEnabled' => developerModeEnabled,
         'getConfigInfo' => <String, Object?>{},
@@ -65,6 +94,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
+    final developer = find.text('开发者选项');
+    final about = find.text('关于 Mclash');
+    final aboutCard = find.ancestor(of: about, matching: find.byType(Card));
+    expect(find.descendant(of: aboutCard, matching: developer), findsOneWidget);
+    expect(
+        tester.getTopLeft(developer).dy, lessThan(tester.getTopLeft(about).dy));
     await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     expect(find.text('代理组图标'), findsNothing);
@@ -117,6 +152,28 @@ void main() {
     await tester.pump(const Duration(seconds: 5));
   });
 
+  testWidgets('debug logs open from developer options and return there',
+      (tester) async {
+    developerModeEnabled = true;
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(find.text('调试日志'), findsNothing);
+    await tester.tap(find.text('开发者选项'));
+    await tester.pumpAndSettle();
+    final logEntry = find.widgetWithText(ListTile, '调试日志');
+    await tester.tap(logEntry);
+    await tester.pumpAndSettle();
+    expect(find.text('启用调试日志'), findsOneWidget);
+    expect(find.text('Mclash.log'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(logEntry.hitTestable(), findsOneWidget);
+    expect(find.text('启用调试日志'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('shows current home actions', (tester) async {
     await tester.pumpWidget(const MclashApp());
     await tester.pump();
@@ -130,43 +187,35 @@ void main() {
       'recents visibility can change while running and survives reopening',
       (tester) async {
     running = true;
-    final toggle = find.descendant(
-      of: find.byKey(const ValueKey('hide-from-recents')),
-      matching: find.byType(Switch),
-    );
+    final toggle = find.byKey(const ValueKey('hide-from-recents'));
+    bool enabled() => tester.widget<SwitchListTile>(toggle).value;
     Future<void> openSettings() async {
       await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
       expect(toggle, findsNothing);
-      await tester.ensureVisible(find.text('隐藏多任务卡片'));
-      await tester.tap(find.text('隐藏多任务卡片'));
+      await tester.tap(find.text('主题设置'));
       await tester.pumpAndSettle();
     }
 
     await tester.pumpWidget(const MclashApp());
     await tester.pumpAndSettle();
     await openSettings();
-    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(enabled(), isFalse);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(hideFromRecents, isTrue);
+    expect(enabled(), isTrue);
     expect(recentsSaves, 1);
-    expect(tester.widget<Switch>(toggle).value, isTrue);
-    expect(find.text('关闭'), findsNothing);
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pumpAndSettle();
-    expect(toggle, findsNothing);
-    expect(recentsSaves, 1);
+
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(const MclashApp());
     await tester.pumpAndSettle();
     await openSettings();
-    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(enabled(), isTrue);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
+    expect(enabled(), isFalse);
     expect(hideFromRecents, isFalse);
     expect(recentsSaves, 2);
-    expect(tester.widget<Switch>(toggle).value, isFalse);
     expect(running, isTrue);
     await tester.pumpWidget(const SizedBox());
   });
@@ -177,27 +226,177 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    final toggle = find.descendant(
-      of: find.byKey(const ValueKey('hide-from-recents')),
-      matching: find.byType(Switch),
-    );
-    expect(toggle, findsNothing);
-    await tester.ensureVisible(find.text('隐藏多任务卡片'));
-    await tester.tap(find.text('隐藏多任务卡片'));
+    await tester.tap(find.text('主题设置'));
     await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('hide-from-recents'));
+    bool enabled() => tester.widget<SwitchListTile>(toggle).value;
+
     rejectRecentsSave = true;
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(toggle).value, isFalse);
-    expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
+    expect(enabled(), isFalse);
     expect(find.textContaining('保存最近任务失败'), findsOneWidget);
     rejectRecentsSave = false;
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(enabled(), isTrue);
     expect(recentsSaves, 2);
     await tester.pump(const Duration(seconds: 7));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('Android transport menu preserves settings across all six modes',
+      (tester) async {
+    tester.view.physicalSize = const Size(430, 950);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const MclashApp());
     await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    final mode = find.text('代理模式');
+    final ipv6 = find.widgetWithText(SwitchListTile, 'IPv6');
+    final lan = find.widgetWithText(SwitchListTile, '绕过局域网');
+    final boot = find.widgetWithText(SwitchListTile, '开机自启');
+    List<Rect> settingsCardBounds(List<String> labels) => [
+          for (final label in labels)
+            tester.getRect(find.ancestor(
+                of: find.text(label), matching: find.byType(Card))),
+        ];
+    const vpnCardLabels = ['代理模式', 'VPN 参数', '界面风格', '关于 Mclash'];
+    const rootCardLabels = ['代理模式', '网络共享', '更新内核', '界面风格', '关于 Mclash'];
+    final miuixVpnCardBounds = settingsCardBounds(vpnCardLabels);
+    Rect entryBounds(String label) =>
+        tester.getRect(find.widgetWithText(SettingsCard, label));
+    final vpnEntryBounds = entryBounds('VPN 参数');
+    final modeRow = find.byType(SettingsDropdown<AndroidProxyTransport>);
+    final styleRow = find.byKey(const ValueKey('appearance-style-menu'));
+    const rowHeight = PulseSettingsGroup.rowHeight;
+    expect(vpnEntryBounds.height, rowHeight);
+    for (final row in [modeRow, styleRow, lan, ipv6]) {
+      expect(tester.getSize(row).height, rowHeight);
+    }
+    final vpnParameters = find.text('VPN 参数');
+    final vpnCard =
+        find.ancestor(of: vpnParameters, matching: find.byType(Card));
+    expect(find.descendant(of: vpnCard, matching: lan), findsOneWidget);
+    expect(find.descendant(of: vpnCard, matching: ipv6), findsOneWidget);
+    double? labelSize(String title) => tester
+        .renderObject<RenderParagraph>(find.text(title))
+        .text
+        .style
+        ?.fontSize;
+    expect(labelSize('绕过局域网'), labelSize('VPN 参数'));
+    expect(labelSize('IPv6'), labelSize('VPN 参数'));
+
+    expect(tester.getTopLeft(lan).dy,
+        greaterThan(tester.getBottomLeft(vpnParameters).dy));
+    expect(tester.getTopLeft(ipv6).dy, greaterThan(tester.getTopLeft(lan).dy));
+    expect(tester.widget<SwitchListTile>(ipv6).value, isTrue);
+    expect(boot, findsNothing);
+    await tester.tap(find.text('VPN 参数'));
+    await tester.pumpAndSettle();
+    expect(find.text('VPN MTU'), findsOneWidget);
+    expect(find.descendant(of: find.byType(BottomSheet), matching: ipv6),
+        findsNothing);
+    expect(find.descendant(of: find.byType(BottomSheet), matching: lan),
+        findsNothing);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    for (final transport in AndroidProxyTransport.values.skip(1)) {
+      await tester.tap(mode);
+      await tester.pumpAndSettle();
+      final options = [
+        for (final value in AndroidProxyTransport.values)
+          tester.getTopLeft(find.byKey(ValueKey(value))).dy,
+      ];
+      expect(options, orderedEquals([...options]..sort()));
+      await tester.tap(find.byKey(ValueKey(transport)));
+      await tester.pumpAndSettle();
+      expect(androidSettings['transport'], transport.name);
+      expect(boot, findsOneWidget);
+      expect(tester.getSize(boot).height, rowHeight);
+      expect(find.text('网络共享'), findsOneWidget);
+      expect(entryBounds('网络共享'), vpnEntryBounds);
+      expect(settingsCardBounds(['网络共享']).single, miuixVpnCardBounds[1]);
+      expect(find.text('更新内核'), findsOneWidget);
+      expect(find.text('Mihomo'), findsNothing);
+      expect(find.text('VPN 参数'), findsNothing);
+    }
+    expect(tester.widget<SwitchListTile>(boot).value, isFalse);
+    await tester.tap(boot);
+    await tester.tap(lan);
+    await tester.pumpAndSettle();
+    expect(bootAutoStart, isTrue);
+    expect(androidSettings['bypassLan'], isFalse);
+    expect(tester.widget<SwitchListTile>(ipv6).value, isFalse);
+    final miuixRootCardBounds = settingsCardBounds(rootCardLabels);
+    await tester.tap(mode);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey(AndroidProxyTransport.vpn)));
+    await tester.pumpAndSettle();
+    expect(boot, findsNothing);
+    expect(find.text('网络共享'), findsNothing);
+    expect(find.text('更新内核'), findsNothing);
+    expect(find.text('VPN 参数'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(lan).value, isTrue);
+    expect(tester.widget<SwitchListTile>(ipv6).value, isTrue);
+    expect(vpnSettings['mtu'], 1480);
+    expect(bootAutoStart, isTrue);
+
+    final appearance = AppearanceScope.maybeOf(tester.element(mode))!;
+    appearance.preview(style: InterfaceStyle.material);
+    await tester.pumpAndSettle();
+    expect(settingsCardBounds(vpnCardLabels), miuixVpnCardBounds);
+    expect(entryBounds('VPN 参数'), vpnEntryBounds);
+    for (final row in [modeRow, styleRow, lan, ipv6]) {
+      expect(tester.getSize(row).height, rowHeight);
+    }
+    double leftOf(String label) => tester.getTopLeft(find.text(label)).dx;
+    expect(leftOf('绕过局域网'), leftOf('VPN 参数'));
+    expect(leftOf('IPv6'), leftOf('VPN 参数'));
+    await tester.tap(mode);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey(AndroidProxyTransport.tproxy)));
+    await tester.pumpAndSettle();
+    expect(settingsCardBounds(rootCardLabels), miuixRootCardBounds);
+    expect(entryBounds('网络共享'), vpnEntryBounds);
+    expect(tester.getSize(boot).height, rowHeight);
+    expect(leftOf('开机自启'), leftOf('更新内核'));
+    expect(labelSize('开机自启'), labelSize('更新内核'));
+    expect(tester.widget<SwitchListTile>(boot).value, isTrue);
+    expect(find.text('Mihomo'), findsNothing);
+    expect(nativeCalls.where(['start', 'stop', 'restart'].contains), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('unauthorized Root never invokes start', (tester) async {
+    androidSettings['transport'] = 'tproxy';
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      nativeCalls.add(call.method);
+      return switch (call.method) {
+        'getUsageNoticeAccepted' => true,
+        'getConfigInfo' => {'exists': true, 'runtimeMode': 'tproxy'},
+        'getAndroidProxySettings' => androidSettings,
+        'getProxyStatus' => 'stopped',
+        'prepareVpn' => throw PlatformException(
+            code: 'native_error', message: '请授予 Mclash Root 权限'),
+        _ => null,
+      };
+    });
+    await tester.pumpWidget(const MclashApp());
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('未启动'));
+    await tester.pumpAndSettle();
+    expect(nativeCalls, contains('prepareVpn'));
+    expect(nativeCalls, isNot(contains('start')));
+    expect(find.textContaining('请授予 Mclash Root 权限'), findsOneWidget);
+    expect(find.text('未启动'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 7));
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -233,7 +432,7 @@ void main() {
     });
     await tester.pumpWidget(const MclashApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.power_settings_new));
+    await tester.tap(find.byTooltip('启动服务'));
     await tester.pump();
     await tester.tap(find.text('配置'));
     await tester.pump();
@@ -287,6 +486,7 @@ void main() {
   testWidgets('home uses core rates and totals and clears them when stopped',
       (tester) async {
     var running = true;
+    var received = 3 * 1024 * 1024;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       return switch (call.method) {
@@ -296,7 +496,7 @@ void main() {
         'getProxyStatus' => running ? 'running' : 'stopped',
         'getDebugLoggingEnabled' => false,
         'getTrafficStats' => <String, int>{
-            'rxBytes': running ? 3 * 1024 * 1024 : 0,
+            'rxBytes': running ? received : 0,
             'txBytes': running ? 4 * 1024 : 0,
             'rxBytesPerSecond': running ? 1024 * 1024 : 0,
             'txBytesPerSecond': running ? 2 * 1024 : 0,
@@ -313,6 +513,13 @@ void main() {
     expect(find.text('2.0 KB/s'), findsOneWidget);
     expect(find.text('本次 3.0 MB'), findsOneWidget);
     expect(find.text('本次 4.0 KB'), findsOneWidget);
+    final configs = find.byType(ConfigPage, skipOffstage: false);
+    final before = tester.widget<ConfigPage>(configs);
+    received = 5 * 1024 * 1024;
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump();
+    expect(find.text('本次 5.0 MB'), findsOneWidget);
+    expect(tester.widget<ConfigPage>(configs), same(before));
     running = false;
     developerModeEnabled = false;
     savedConnection = null;

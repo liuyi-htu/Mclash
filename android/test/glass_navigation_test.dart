@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mclash/shared/add_action_button.dart';
 import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/glass_bottom_bar.dart';
 import 'package:mclash/shared/glass_style.dart';
@@ -68,6 +69,11 @@ void main() {
               )),
     ));
     Finder destination(int i) => find.byKey(ValueKey('bottom-destination-$i'));
+    Color? labelColor(int i) => tester
+        .widget<Text>(
+            find.descendant(of: destination(i), matching: find.byType(Text)))
+        .style
+        ?.color;
     final first = tester.getCenter(destination(0));
     final last = tester.getCenter(destination(3));
     final gesture = await tester.startGesture(first);
@@ -75,6 +81,12 @@ void main() {
     await gesture.moveTo(last);
     await tester.pump();
     expect(changes, isEmpty);
+    expect(labelColor(3), MiuixTheme.controlBlue);
+    expect(labelColor(0), isNot(MiuixTheme.controlBlue));
+    await gesture.moveTo(tester.getCenter(destination(2)));
+    await tester.pump();
+    expect(labelColor(2), MiuixTheme.controlBlue);
+    expect(labelColor(3), isNot(MiuixTheme.controlBlue));
     final indicator = find.descendant(
         of: find.byKey(const ValueKey('bottom-glass-indicator')),
         matching: find.byType(GlassSurface));
@@ -82,6 +94,7 @@ void main() {
     await gesture.cancel();
     await tester.pumpAndSettle();
     expect(index, 0);
+    expect(labelColor(2), isNot(MiuixTheme.controlBlue));
     expect(tester.widget<GlassSurface>(indicator).lifted, isFalse);
     final drag = await tester.startGesture(first);
     await drag.moveTo(first + const Offset(25, 0));
@@ -137,7 +150,9 @@ void main() {
                   find.descendant(of: surface, matching: find.byType(Ink)))
               .decoration! as BoxDecoration)
           .color!;
-      final restingShadow = shadowDecoration().boxShadow!.single;
+      expect(shadowDecoration().boxShadow, isEmpty);
+      expect(find.byKey(const ValueKey('floating-bottom-shadow')),
+          floating ? findsOneWidget : findsNothing);
       final restingFill = fillColor();
       final normal = glassBounds();
       final frame = tester.getRect(find.byKey(ValueKey(
@@ -163,7 +178,7 @@ void main() {
           final progress = tester.widget<GlassSurface>(surface).dragProgress!;
           expect(progress, inExclusiveRange(0, 1));
           final shadow = shadowDecoration().boxShadow!.single;
-          expect(shadow.blurRadius, greaterThan(restingShadow.blurRadius));
+          expect(shadow.blurRadius, greaterThan(10));
           expect(shadow.blurRadius, lessThan(14));
           expect(fillColor().a, lessThan(restingFill.a));
         }
@@ -172,8 +187,8 @@ void main() {
           final shadow = shadowDecoration().boxShadow!.single;
           expect(shadow.blurRadius, 14);
           expect(shadow.spreadRadius, 0);
-          expect(shadow.color.a, lessThan(restingShadow.color.a));
-          expect(shadow.offset.dy, lessThan(restingShadow.offset.dy));
+          expect(shadow.color.a, lessThan(.2));
+          expect(shadow.offset.dy, lessThan(3));
           expect(fillColor().a, closeTo(restingFill.a * .35, .001));
           expect(
               find.descendant(
@@ -220,7 +235,7 @@ void main() {
         }
         await tester.pumpAndSettle();
         expect(fillColor(), restingFill);
-        expect(shadowDecoration().boxShadow!.single, restingShadow);
+        expect(shadowDecoration().boxShadow, isEmpty);
         expect(glassBounds().size, normal.size);
         expect(tester.widget<GlassSurface>(surface).borderRadius, isNull);
         expect(tester.takeException(), isNull);
@@ -246,10 +261,19 @@ void main() {
                 data: MediaQueryData(
                     size: Size(width, 850),
                     padding: const EdgeInsets.only(bottom: 34),
+                    viewPadding: const EdgeInsets.only(bottom: 34),
                     textScaler: const TextScaler.linear(1.8)),
-                child: Scaffold(
+                child: Builder(
+                  builder: (context) => Scaffold(
+                    extendBody: true,
+                    floatingActionButtonLocation:
+                        floatingActionLocation(context),
+                    floatingActionButton: FloatingActionButton(
+                        onPressed: () {}, child: const Icon(Icons.add)),
                     bottomNavigationBar:
-                        PulseBottomBar(index: 1, onSelected: (_) {})),
+                        PulseBottomBar(index: 1, onSelected: (_) {}),
+                  ),
+                ),
               )),
         ));
         await tester.pumpAndSettle();
@@ -268,6 +292,8 @@ void main() {
           final frameFinder =
               find.byKey(const ValueKey('floating-bottom-surface'));
           final frame = tester.getRect(frameFinder);
+          final button = tester.getRect(find.byType(FloatingActionButton));
+          expect(frame.top - button.bottom, closeTo(frame.height, .001));
           final outer = tester.widget<GlassSurface>(frameFinder);
           final selectionFinder = find.descendant(
               of: find.byKey(const ValueKey('bottom-glass-indicator')),
@@ -285,34 +311,31 @@ void main() {
     }
   });
 
-  testWidgets('theme toggle persists, restores default and retries failed save',
+  testWidgets('floating bar switch defaults on and retries failed save',
       (tester) async {
     final controller = _SheetController();
     addTearDown(controller.dispose);
-    await tester.pumpWidget(ListenableBuilder(
-        listenable: controller,
-        builder: (_, child) => AppearanceScope(
-            controller: controller,
-            child: MaterialApp(
-                theme: buildPulseTheme(Brightness.light),
-                home: const Scaffold(body: AppearanceTile())))));
-    await tester.tap(find.text('主题'));
+    await tester.pumpWidget(AppearanceScope(
+        controller: controller,
+        child: MaterialApp(
+            theme: buildPulseTheme(Brightness.light),
+            home: const Scaffold(body: AppearanceTile()))));
+    final menu = find.byKey(const ValueKey('floating-bottom-bar'));
+    await tester.tap(find.text('主题设置'));
     await tester.pumpAndSettle();
-    final toggle = find.byKey(const ValueKey('floating-bottom-bar'));
-    await tester.ensureVisible(toggle);
-    await tester.tap(toggle);
+    bool enabled() => tester.widget<SwitchListTile>(menu).value;
+    expect(enabled(), isTrue);
+    await tester.tap(menu);
     await tester.pumpAndSettle();
-    expect(controller.floatingBottomBar, isTrue);
+    expect(enabled(), isTrue);
     expect(find.text('主题设置保存失败，请重试'), findsOneWidget);
     controller.fail = false;
-    await tester.tap(toggle);
+    await tester.tap(menu);
     await tester.pumpAndSettle();
-    expect(controller.floatingBottomBar, isFalse);
-    final reset = find.text('恢复默认');
-    await tester.ensureVisible(reset);
-    await tester.tap(reset);
+    expect(enabled(), isFalse);
+    expect(controller.savedFloating, isFalse);
+    await tester.tap(menu);
     await tester.pumpAndSettle();
-    expect(controller.floatingBottomBar, isTrue);
     expect(controller.savedFloating, isTrue);
   });
 

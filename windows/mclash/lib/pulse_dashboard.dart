@@ -9,12 +9,14 @@ PreferredSizeWidget pulseAppBar(BuildContext context,
     PreferredSizeWidget? bottom,
     bool? hideTitle}) {
   final colors = Theme.of(context).colorScheme;
+  final miuix = MiuixTheme.of(context);
   final landscape = MediaQuery.orientationOf(context) == Orientation.landscape;
   final compact = hideTitle ?? true;
   final showTitle = !compact || (landscape && title == '代理面板');
+  const titleSize = 23.0;
   final showBadge = title == 'Mclash' && badge.isNotEmpty && !landscape;
   final hasHeader = showTitle || showBadge || actions.isNotEmpty;
-  final textHeight = MediaQuery.textScalerOf(context).scale(23) * 1.45;
+  final textHeight = MediaQuery.textScalerOf(context).scale(titleSize) * 1.45;
   final compactHeight = actions.isNotEmpty
       ? 48.0
       : (MediaQuery.textScalerOf(context).scale(11) * 1.45 + 8)
@@ -53,10 +55,12 @@ PreferredSizeWidget pulseAppBar(BuildContext context,
                                           .textTheme
                                           .titleMedium
                                           ?.fontFamily,
-                                      fontSize: 23,
+                                      fontSize: titleSize,
                                       height: 1.45,
-                                      fontWeight: FontWeight.lerp(
-                                          FontWeight.w600, FontWeight.w700, .5),
+                                      fontWeight: miuix
+                                          ? FontWeight.w700
+                                          : FontWeight.lerp(FontWeight.w600,
+                                              FontWeight.w700, .5),
                                       letterSpacing: -.5,
                                       color: colors.onSurface))),
                         if (showBadge) ...[
@@ -103,6 +107,8 @@ class PulseDashboard extends StatelessWidget {
       required this.busy,
       required this.status,
       this.detail,
+      this.appVersion,
+      this.serviceMode,
       this.downloadTotal,
       this.uploadTotal,
       required this.download,
@@ -114,13 +120,75 @@ class PulseDashboard extends StatelessWidget {
       required this.onRefresh});
   final bool running, busy, changingMode;
   final String status, download, upload;
-  final String? mode, detail, downloadTotal, uploadTotal;
+  final String? mode, detail, downloadTotal, uploadTotal, serviceMode;
+  final Future<String>? appVersion;
   final VoidCallback? onToggle;
   final ValueChanged<String> onMode;
   final Future<void> Function() onRefresh;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final miuix = MiuixTheme.of(context);
+    final dark = colors.brightness == Brightness.dark;
+    final miuixLight = miuix && !dark;
+    final working = miuix && running && !busy;
+    final stopped = miuix && !running && !busy && status == '未启动';
+    final statusLabel = working
+        ? '工作中'
+        : switch (status) {
+            '运行中' => '服务运行中',
+            '未启动' => stopped ? '未启动' : '服务已停止',
+            _ => status,
+          };
+    final toggle = busy ? null : onToggle;
+    final showStartHint = miuix && !running && toggle != null;
+    final actionLabel = busy
+        ? '处理中'
+        : running
+            ? '停止服务'
+            : '启动服务';
+    final radius = BorderRadius.circular(20);
+    final progress = SizedBox.square(
+      dimension: 20,
+      child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
+    );
+    final statusDetails = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(statusLabel,
+            style: TextStyle(
+                fontSize: stopped ? 16 : 19,
+                height: 1.45,
+                fontWeight: FontWeight.w600,
+                color: colors.primary)),
+        if (working) ...[
+          FutureBuilder<String>(
+            future: appVersion,
+            builder: (context, snapshot) => Text(
+              '版本：${snapshot.data ?? '—'}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          if (serviceMode != null) ...[
+            const SizedBox(height: 10),
+            Text(serviceMode!,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.w600)),
+          ],
+        ] else
+          Text(stopped && showStartHint ? '点按启动' : (detail ?? 'Mihomo'),
+              style: Theme.of(context).textTheme.bodySmall,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis),
+        if (!stopped && showStartHint) ...[
+          const SizedBox(height: 4),
+          Text('点按启动', style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ],
+    );
     return RefreshIndicator(
         onRefresh: onRefresh,
         child: ListView(
@@ -132,71 +200,119 @@ class PulseDashboard extends StatelessWidget {
                 18),
             children: [
               Container(
-                padding: const EdgeInsets.all(16),
+                key: const ValueKey('service-status-card'),
+                padding: miuix ? null : const EdgeInsets.all(16),
                 decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
-                    border: Border.all(color: colors.outlineVariant),
+                    color: working
+                        ? (dark
+                            ? const Color(0xFF1A3825)
+                            : const Color(0xFFDFFAE4))
+                        : colors.surfaceContainerLow,
+                    border: working || stopped
+                        ? null
+                        : Border.all(color: colors.outlineVariant),
                     boxShadow: [
-                      BoxShadow(
-                          color: const Color(0xFF828282).withValues(alpha: .2),
-                          blurRadius: 14,
-                          offset: const Offset(0, 3))
+                      if (!miuixLight && !working && !stopped)
+                        BoxShadow(
+                            color:
+                                const Color(0xFF828282).withValues(alpha: .2),
+                            blurRadius: 14,
+                            offset: const Offset(0, 3))
                     ],
-                    borderRadius: BorderRadius.circular(20)),
-                child: Row(children: [
-                  Expanded(
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                        Text(
-                            status == '运行中'
-                                ? '服务运行中'
-                                : status == '未启动'
-                                    ? '服务已停止'
-                                    : status,
-                            style: TextStyle(
-                                fontSize: 19,
-                                height: 1.45,
-                                fontWeight: FontWeight.w600,
-                                color: colors.primary)),
-                        Text(detail ?? 'Mihomo',
-                            style: Theme.of(context).textTheme.bodySmall,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis),
-                      ])),
-                  const SizedBox(width: 10),
-                  Semantics(
-                    toggled: running,
-                    child: Material(
-                        key: const ValueKey('service-toggle'),
-                        elevation: running && !busy ? 3 : 0,
-                        shadowColor:
-                            const Color(0xFF828282).withValues(alpha: .2),
-                        color: running && !busy
-                            ? pulseGlassFill(context)
-                            : colors.surfaceContainerLow,
-                        borderRadius: BorderRadius.circular(16),
-                        child: IconButton(
-                            onPressed: busy ? null : onToggle,
-                            tooltip: busy
-                                ? '处理中'
-                                : running
-                                    ? '停止服务'
-                                    : '启动服务',
-                            constraints: const BoxConstraints.tightFor(
-                                width: 48, height: 48),
-                            padding: EdgeInsets.zero,
-                            icon: busy
-                                ? SizedBox.square(
-                                    dimension: 20,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2, color: colors.primary))
-                                : PulseIcon(Icons.power_settings_new,
-                                    color: running
-                                        ? colors.primary
-                                        : colors.onSurfaceVariant))),
-                  ),
-                ]),
+                    borderRadius: radius),
+                child: miuix
+                    ? ClipRRect(
+                        borderRadius: radius,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: Tooltip(
+                            message: actionLabel,
+                            child: Semantics(
+                              button: true,
+                              toggled: running,
+                              enabled: toggle != null,
+                              child: InkWell(
+                                onTap: toggle,
+                                child: Stack(
+                                  children: [
+                                    if (working)
+                                      PositionedDirectional(
+                                        end: -27,
+                                        bottom: -31,
+                                        child: const ExcludeSemantics(
+                                          child: Icon(
+                                            Icons.check_circle_outline_rounded,
+                                            size: 110,
+                                            color: MiuixTheme.successGreen,
+                                          ),
+                                        ),
+                                      ),
+                                    ConstrainedBox(
+                                      constraints: BoxConstraints(
+                                          minHeight: stopped
+                                              ? 68
+                                              : (working ? 116 : 104)),
+                                      child: Padding(
+                                        padding: EdgeInsetsDirectional.fromSTEB(
+                                            16,
+                                            stopped ? 12 : 16,
+                                            working ? 88 : 16,
+                                            stopped ? 12 : 16),
+                                        child: Row(children: [
+                                          if (stopped) ...[
+                                            ExcludeSemantics(
+                                              child: Icon(
+                                                  Icons.error_outline_rounded,
+                                                  size: 24,
+                                                  color: colors.onSurface),
+                                            ),
+                                            const SizedBox(width: 12),
+                                          ],
+                                          Expanded(child: statusDetails),
+                                          if (busy) ...[
+                                            const SizedBox(width: 10),
+                                            progress,
+                                          ],
+                                        ]),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      )
+                    : Row(children: [
+                        Expanded(child: statusDetails),
+                        const SizedBox(width: 10),
+                        Semantics(
+                          toggled: running,
+                          child: Material(
+                            key: const ValueKey('service-toggle'),
+                            elevation: running && !busy ? 3 : 0,
+                            shadowColor:
+                                const Color(0xFF828282).withValues(alpha: .2),
+                            color: running && !busy
+                                ? pulseGlassFill(context)
+                                : colors.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(16),
+                            child: IconButton(
+                              onPressed: toggle,
+                              tooltip: actionLabel,
+                              constraints: const BoxConstraints.tightFor(
+                                  width: 48, height: 48),
+                              padding: EdgeInsets.zero,
+                              icon: busy
+                                  ? progress
+                                  : PulseIcon(Icons.power_settings_new,
+                                      color: running
+                                          ? colors.primary
+                                          : colors.onSurfaceVariant),
+                            ),
+                          ),
+                        ),
+                      ]),
               ),
               const SizedBox(height: 14),
               Padding(
@@ -235,54 +351,77 @@ class PulseModeControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final miuix = MiuixTheme.of(context);
+
+    Widget option(String value, String label) {
+      final selected = mode == value;
+      final radius = BorderRadius.circular(11);
+      final button = InkWell(
+        borderRadius: radius,
+        onTap: onChanged == null ? null : () => onChanged!(value),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44),
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Text(label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    color: selected && !miuix
+                        ? colors.primary
+                        : (selected
+                            ? colors.onSurface
+                            : colors.onSurfaceVariant),
+                  )),
+            ),
+          ),
+        ),
+      );
+      return Expanded(
+        child: Semantics(
+          selected: selected,
+          button: true,
+          enabled: onChanged != null,
+          child: Opacity(
+            opacity: onChanged == null ? .4 : 1,
+            child: miuix && selected
+                ? GlassSurface(
+                    key: const ValueKey('selected-mode-glass'),
+                    blur: true,
+                    selected: true,
+                    radius: 11,
+                    child: button,
+                  )
+                : Material(
+                    elevation: selected ? 3 : 0,
+                    shadowColor: const Color(0xFF828282).withValues(alpha: .2),
+                    color:
+                        selected ? pulseGlassFill(context) : Colors.transparent,
+                    borderRadius: radius,
+                    child: button,
+                  ),
+          ),
+        ),
+      );
+    }
+
     return Material(
-        color: colors.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(14),
-        child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: Row(children: [
-              for (final item in const [
-                ('rule', '规则'),
-                ('global', '全局'),
-                ('direct', '直连')
-              ]) ...[
-                if (item.$1 != 'rule') const SizedBox(width: 4),
-                Expanded(
-                    child: Semantics(
-                        selected: mode == item.$1,
-                        button: true,
-                        enabled: onChanged != null,
-                        child: Opacity(
-                            opacity: onChanged == null ? .4 : 1,
-                            child: Material(
-                                elevation: mode == item.$1 ? 3 : 0,
-                                shadowColor: const Color(0xFF828282)
-                                    .withValues(alpha: .2),
-                                color: mode == item.$1
-                                    ? pulseGlassFill(context)
-                                    : Colors.transparent,
-                                borderRadius: BorderRadius.circular(11),
-                                child: InkWell(
-                                    borderRadius: BorderRadius.circular(11),
-                                    onTap: onChanged == null
-                                        ? null
-                                        : () => onChanged!(item.$1),
-                                    child: ConstrainedBox(
-                                        constraints:
-                                            const BoxConstraints(minHeight: 44),
-                                        child: Center(
-                                            child: Padding(
-                                                padding: const EdgeInsets.symmetric(
-                                                    vertical: 4),
-                                                child: Text(item.$2,
-                                                    style: TextStyle(
-                                                        fontSize: 13,
-                                                        height: 1.45,
-                                                        fontWeight:
-                                                            mode == item.$1 ? FontWeight.w600 : FontWeight.w400,
-                                                        color: mode == item.$1 ? colors.primary : colors.onSurfaceVariant)))))))))),
-              ],
-            ])));
+      color:
+          miuix ? colors.surfaceContainerHighest : colors.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Row(children: [
+          option('rule', '规则'),
+          const SizedBox(width: 4),
+          option('global', '全局'),
+          const SizedBox(width: 4),
+          option('direct', '直连'),
+        ]),
+      ),
+    );
   }
 }
 
@@ -355,10 +494,14 @@ class PulseBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    return Container(
+    final miuix = MiuixTheme.of(context);
+    final navigationInk = MiuixTheme.navigationInk(colors.brightness);
+    final content = Container(
         decoration: BoxDecoration(
-            color: colors.surfaceContainerLow,
-            border: Border(top: BorderSide(color: colors.outlineVariant))),
+            color: miuix ? Colors.transparent : colors.surfaceContainerLow,
+            border: miuix
+                ? null
+                : Border(top: BorderSide(color: colors.outlineVariant))),
         child: SafeArea(
             top: false,
             child: Padding(
@@ -383,29 +526,48 @@ class PulseBottomBar extends StatelessWidget {
                                               alignment: Alignment.center,
                                               decoration: BoxDecoration(
                                                   color: index == i
-                                                      ? colors.primaryContainer
+                                                      ? (miuix
+                                                          ? colors.primary
+                                                              .withValues(
+                                                                  alpha: .18)
+                                                          : colors
+                                                              .primaryContainer)
                                                       : Colors.transparent,
                                                   borderRadius:
                                                       BorderRadius.circular(
                                                           15)),
                                               child: PulseIcon(icons[i],
-                                                  color: index == i
-                                                      ? colors.primary
-                                                      : colors
-                                                          .onSurfaceVariant)),
+                                                  color: miuix
+                                                      ? (index == i
+                                                          ? MiuixTheme
+                                                              .controlBlue
+                                                          : navigationInk)
+                                                      : index == i
+                                                          ? colors.primary
+                                                          : colors
+                                                              .onSurfaceVariant)),
                                           const SizedBox(height: 3),
                                           Text(labels[i],
                                               style: TextStyle(
                                                   fontSize: 11,
                                                   height: 1.45,
-                                                  color: index == i
-                                                      ? colors.primary
-                                                      : colors.onSurfaceVariant,
+                                                  color: miuix
+                                                      ? (index == i
+                                                          ? MiuixTheme
+                                                              .controlBlue
+                                                          : navigationInk)
+                                                      : index == i
+                                                          ? colors.primary
+                                                          : colors
+                                                              .onSurfaceVariant,
                                                   fontWeight: index == i
                                                       ? FontWeight.w600
                                                       : FontWeight.w400)),
                                         ])))))
                 ]))));
+    return miuix
+        ? GlassSurface(blur: true, navigation: true, radius: 0, child: content)
+        : content;
   }
 }
 

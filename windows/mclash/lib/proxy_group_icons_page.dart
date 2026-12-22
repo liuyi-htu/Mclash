@@ -10,6 +10,7 @@ import 'management_style.dart';
 import 'proxy_group_icon.dart';
 import 'proxy_group_icon_config.dart';
 import 'app_notice.dart';
+import 'glass_style.dart';
 
 void _showNotice(BuildContext context, String message, {bool error = false}) =>
     AppNotice.show(context, message, error: error);
@@ -449,7 +450,9 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                         )),
                 child: const Text('删除')),
           FilledButton(
-              onPressed: _picking ? null : _save, child: const Text('保存')),
+              style: MiuixTheme.saveButtonStyle(context),
+              onPressed: _picking ? null : _save,
+              child: const Text('保存')),
         ],
       ),
     );

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import 'browser_loading_overlay.dart';
+import 'glass_style.dart';
+
 InputDecoration managementFieldDecoration(BuildContext context, String label) {
   final colors = Theme.of(context).colorScheme;
   OutlineInputBorder outline(Color color, {double width = 1}) =>
@@ -15,7 +18,9 @@ InputDecoration managementFieldDecoration(BuildContext context, String label) {
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     border: outline(colors.outline),
     enabledBorder: outline(colors.outline),
-    focusedBorder: outline(colors.primary, width: 2),
+    focusedBorder: outline(
+        MiuixTheme.of(context) ? MiuixTheme.controlBlue : colors.primary,
+        width: 2),
     disabledBorder: outline(colors.outline.withValues(alpha: 0.5)),
     errorBorder: outline(colors.error),
     focusedErrorBorder: outline(colors.error, width: 2),
@@ -23,17 +28,24 @@ InputDecoration managementFieldDecoration(BuildContext context, String label) {
 }
 
 class ManagementBody extends StatelessWidget {
-  const ManagementBody({super.key, required this.child});
+  const ManagementBody({super.key, required this.child, this.loading});
   final Widget child;
+  final bool? loading;
 
   @override
-  Widget build(BuildContext context) => Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 840),
-          child: SizedBox(width: double.infinity, child: child),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final content = Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    );
+    final active = loading;
+    return active == null
+        ? content
+        : BrowserLoadingOverlay(active: active, child: content);
+  }
 }
 
 class ManagementCard extends StatelessWidget {

@@ -17,18 +17,32 @@ class MclashApp extends StatefulWidget {
   State<MclashApp> createState() => _MclashAppState();
 }
 
-class _MclashAppState extends State<MclashApp> {
+class _MclashAppState extends State<MclashApp> with WidgetsBindingObserver {
   final _appearance = AppearanceController();
   @override
   void initState() {
     super.initState();
+    AppearanceController.systemColorChannel.setMethodCallHandler((call) async {
+      if (call.method == 'systemAccentChanged') {
+        await _appearance.refreshSystemColor();
+      }
+    });
+    WidgetsBinding.instance.addObserver(this);
     _appearance.load();
+    _appearance.refreshSystemColor();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    AppearanceController.systemColorChannel.setMethodCallHandler(null);
     _appearance.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _appearance.refreshSystemColor();
   }
 
   @override
@@ -43,15 +57,12 @@ class _MclashAppState extends State<MclashApp> {
               localizationsDelegates: GlobalMaterialLocalizations.delegates,
               debugShowCheckedModeBanner: false,
               themeMode: _appearance.themeMode,
-              theme: buildPulseTheme(Brightness.light,
-                  seedColor: _appearance.color),
-              darkTheme: buildPulseTheme(Brightness.dark,
-                  seedColor: _appearance.color),
+              theme: _appearance.themeFor(Brightness.light),
+              darkTheme: _appearance.themeFor(Brightness.dark),
               builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context).copyWith(
-                    textScaler: AppearanceTextScaler(
-                        MediaQuery.textScalerOf(context),
-                        _appearance.effectiveFontScale)),
+                    textScaler:
+                        AppearanceTextScaler(MediaQuery.textScalerOf(context))),
                 child: child!,
               ),
               home: const HomePage(),

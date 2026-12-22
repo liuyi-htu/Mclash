@@ -21,6 +21,7 @@ import java.net.InetAddress
 
 class MainActivity : FlutterActivity() {
     private var windowChannel: MethodChannel? = null
+    private var appearanceChannel: MethodChannel? = null
     private var lastWindowTopInset: Double? = null
     private val windowLayoutListener = ViewTreeObserver.OnGlobalLayoutListener {
         val inset = smallWindowTopInset()
@@ -42,6 +43,20 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        appearanceChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mclash/appearance").apply {
+            setMethodCallHandler { call, result ->
+                if (call.method != "getSystemAccentColor") {
+                    result.notImplemented()
+                } else {
+                    val accent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        getColor(android.R.color.system_accent1_500).toLong() and 0xFFFFFFFFL
+                    } else {
+                        null
+                    }
+                    result.success(accent)
+                }
+            }
+        }
         windowChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mclash/window").apply {
             setMethodCallHandler { call, result ->
                 if (call.method == "getTopInset") result.success(smallWindowTopInset())
@@ -51,6 +66,7 @@ class MainActivity : FlutterActivity() {
         window.decorView.viewTreeObserver.addOnGlobalLayoutListener(windowLayoutListener)
         preferences = AppPreferences(this)
         configStore = ConfigStore(this)
+        ProxyTProxyService.restore(this)
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler(
             ::handleMethodCall,
@@ -61,12 +77,17 @@ class MainActivity : FlutterActivity() {
         window.decorView.viewTreeObserver.removeOnGlobalLayoutListener(windowLayoutListener)
         windowChannel?.setMethodCallHandler(null)
         windowChannel = null
+        appearanceChannel?.setMethodCallHandler(null)
+        appearanceChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
 
     override fun onResume() {
         super.onResume()
         if (::preferences.isInitialized) {
+            if (RootCoreProcess.hasPendingRuntime()) {
+                Thread({ runCatching { RootCoreProcess.attach(this) } }, "root-resume-probe").start()
+            }
             runCatching { applyRecentsVisibility(preferences.hideFromRecents) }
                 .onFailure { StartupLog.append(this, "恢复最近任务设置失败：${it.message}") }
         }
@@ -76,6 +97,11 @@ class MainActivity : FlutterActivity() {
         val tasks = getSystemService(ActivityManager::class.java).appTasks
         check(tasks.isNotEmpty()) { "未找到当前应用任务" }
         tasks.forEach { it.setExcludeFromRecents(hidden) }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        appearanceChannel?.invokeMethod("systemAccentChanged", null)
     }
 
     override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
@@ -106,7 +132,10 @@ class MainActivity : FlutterActivity() {
                 }
                 "getAppDataDirectory" -> result.success(filesDir.absolutePath)
                 "getCoreConnectionSettings" -> result.success(preferences.coreConnectionSettings.toMap())
-                "getRunningCoreConnectionSettings" -> runAsync(result, "mclash-running-connection") { MihomoProcess.runningConnection(this).toMap() }
+                "getRunningCoreConnectionSettings" -> runAsync(result, "mclash-running-connection") {
+                    if (UnifiedProxy.rootActive) RootCoreProcess.runningConnection(this).toMap()
+                    else MihomoProcess.runningConnection(this).toMap()
+                }
                 "saveCoreConnectionSettings" -> runAsync(result, "mclash-save-core-settings") {
                     val settings = CoreConnectionSettings(call.argument<String>("controller") ?: error("缺少控制接口地址"), call.argument<String>("secret") ?: "", call.argument<Int>("mixedPort") ?: error("缺少代理端口"))
                     preferences.coreConnectionSettings = settings
@@ -156,14 +185,14 @@ class MainActivity : FlutterActivity() {
                 "editSubscriptionAirport" -> editSubscriptionAirport(call, result)
                 "refreshSubscription" -> refreshSubscription(call, result)
                 "getRuntimeConfigContent" -> runAsync(result, "mclash-runtime-config") {
-                    val runtime = File(filesDir, "mihomo/runtime.yaml")
-                    if (ProxyVpnService.running || ProxyVpnService.starting || ProxyVpnService.stopping) {
+                    val runtime = UnifiedProxy.runtimeFile(this, "runtime.yaml", UnifiedProxy.rootActive)
+                    if (UnifiedProxy.vpnActive || UnifiedProxy.rootActive) {
                         check(runtime.isFile) { "运行配置尚未生成" }
                         runtime.readText(Charsets.UTF_8)
                     } else {
                         val name = configStore.activeProfile()?.name ?: "未选择配置"
                         "# 运行配置预览（当前启用：$name）\n" +
-                            MihomoProcess.previewConfig(this, configStore.configFile)
+                            UnifiedProxy.previewConfig(this, configStore.configFile)
                     }
                 }
                 "getConfigContent" -> getConfigContent(call, result)
@@ -188,18 +217,40 @@ class MainActivity : FlutterActivity() {
                 "start" -> startProxy(result)
                 "stop" -> stopProxy(result)
                 "restart" -> restartProxy(result)
-                "isRunning" -> result.success(ProxyVpnService.running)
-                "getProxyStatus" -> result.success(
-                    when {
-                        ProxyVpnService.stopping -> "stopping"
-                        ProxyVpnService.running -> "running"
-                        ProxyVpnService.starting || ProxyVpnService.startRequested -> "starting"
-                        else -> "stopped"
-                    },
-                )
+                "isRunning" -> runAsync(result, "mclash-status") { UnifiedProxy.status() == "running" }
+                "getProxyStatus" -> runAsync(result, "mclash-status") { UnifiedProxy.status() }
                 "getTrafficStats" -> runAsync(result, "mclash-traffic") {
-                    if (!ProxyVpnService.running) MihomoTrafficStats.decode(emptyMap())
-                    else MihomoTrafficStats.read(MihomoProcess.runningConnection(this))
+                    when {
+                        ProxyVpnService.running -> MihomoTrafficStats.read(MihomoProcess.runningConnection(this))
+                        RootCoreProcess.probeRunning() -> MihomoTrafficStats.read(RootCoreProcess.runningConnection(this))
+                        else -> MihomoTrafficStats.decode(emptyMap())
+                    }
+                }
+                "getAndroidProxySettings" -> result.success(androidProxySettings())
+                "saveAndroidProxySettings" -> saveAndroidProxySettings(call, result)
+                "getBootAutoStartEnabled" -> result.success(preferences.bootAutoStartEnabled)
+                "setBootAutoStartEnabled" -> runAsync(result, "root-boot-setting") {
+                    val enabled = call.argument<Boolean>("enabled") ?: error("缺少开机自启开关")
+                    check(preferences.transport != "vpn") { "仅 Root 代理支持开机自启" }
+                    if (enabled) requireRootAccess()
+                    preferences.bootAutoStartEnabled = enabled
+                    null
+                }
+                "getNetworkSharing" -> runAsync(result, "root-sharing-info") {
+                    RootCoreProcess.networkSharing(this)
+                }
+                "setNetworkSharing" -> runAsync(result, "root-sharing-update") {
+                    val enabled = call.argument<Boolean>("enabled") ?: error("缺少网络共享开关")
+                    val interfaces = call.argument<List<String>>("interfaces")?.toSet() ?: emptySet()
+                    RootCoreProcess.setNetworkSharing(this, enabled, interfaces)
+                }
+                "checkCoreUpdate" -> runAsync(result, "root-core-check") { CoreUpdater.checkUpdate(this) }
+                "updateCore" -> updateCore(result)
+                "rememberProxyMode" -> {
+                    val mode = call.argument<String>("mode") ?: error("缺少运行模式")
+                    require(RootRuntimeMode.valid(mode)) { "无效运行模式" }
+                    if (UnifiedProxy.rootActive) preferences.coreMode = mode
+                    result.success(null)
                 }
                 "getStartupLog" -> result.success(startupDiagnostics())
                 "getDebugLog" -> result.success(readDebugLog(call))
@@ -219,6 +270,9 @@ class MainActivity : FlutterActivity() {
                     MihomoProcess.clearDebugLog(this)
                     runCatching { File(filesDir, "runtime/hev.log").takeIf { it.isFile }?.writeText("") }
                     ProxyVpnService.clearLastError()
+                    File(filesDir, "mihomo-root/mihomo.log").takeIf(File::isFile)?.writeText("")
+                    File(filesDir, "mihomo-root/supervisor.log").takeIf(File::isFile)?.writeText("")
+                    ProxyTProxyService.clearLastError()
                     result.success(null)
                 }
                 else -> result.notImplemented()
@@ -233,7 +287,31 @@ class MainActivity : FlutterActivity() {
         return mapOf(
             "exists" to configStore.exists(),
             "fileName" to configStore.displayProfileName(),
+            "runtimeMode" to configStore.displayRuntimeMode(),
         )
+    }
+
+    private fun androidProxySettings(): Map<String, Any> = mapOf(
+        "transport" to preferences.transport,
+        "bypassLan" to preferences.rootBypassLan,
+        "ipv6" to preferences.rootIpv6,
+    )
+
+    private fun saveAndroidProxySettings(call: MethodCall, result: MethodChannel.Result) {
+        RuntimeEdits.edit(::requireConfigEditable) {
+            call.argument<String>("transport")?.let(preferences::saveRootTransport)
+            call.argument<Boolean>("bypassLan")?.let { preferences.rootBypassLan = it }
+            call.argument<Boolean>("ipv6")?.let { preferences.rootIpv6 = it }
+        }
+        result.success(androidProxySettings())
+    }
+
+    private fun requireRootAccess() {
+        try {
+            RootShell.requireRoot()
+        } catch (error: Exception) {
+            throw IllegalStateException("请授予 Mclash Root 权限：${error.message}", error)
+        }
     }
 
     private fun vpnTunnelSettings(): Map<String, Any> = mapOf(
@@ -419,31 +497,26 @@ class MainActivity : FlutterActivity() {
         call: MethodCall,
         result: MethodChannel.Result,
     ) {
-        val mtu = call.argument<Int>("mtu") ?: error("MTU 不能为空")
+        val mtu = call.argument<Int>("mtu")
         val tcpBufferSize = call.argument<Int>("tcpBufferSize")
-            ?: error("TCP 缓冲不能为空")
-        val ipv6Enabled = call.argument<Boolean>("ipv6Enabled") ?: false
-        val bypassLan = call.argument<Boolean>("bypassLan") ?: true
-
-        require(mtu in 576..9000) { "MTU 必须在 576 到 9000 之间" }
-        require(tcpBufferSize in 4096..1048576) {
+        require(mtu == null || mtu in 576..9000) { "MTU 必须在 576 到 9000 之间" }
+        require(tcpBufferSize == null || tcpBufferSize in 4096..1048576) {
             "TCP 缓冲必须在 4096 到 1048576 之间"
         }
-        preferences.vpnMtu = mtu
-        preferences.tcpBufferSize = tcpBufferSize
-        preferences.vpnIpv6Enabled = ipv6Enabled
-        preferences.vpnBypassLan = bypassLan
+        mtu?.let { preferences.vpnMtu = it }
+        tcpBufferSize?.let { preferences.tcpBufferSize = it }
+        call.argument<Boolean>("ipv6Enabled")?.let { preferences.vpnIpv6Enabled = it }
+        call.argument<Boolean>("bypassLan")?.let { preferences.vpnBypassLan = it }
         result.success(vpnTunnelSettings())
     }
 
     private fun requireConfigEditable() {
-        check(!ProxyVpnService.starting && !ProxyVpnService.startRequested && !ProxyVpnService.stopping) { "代理正在启动或停止，请稍后保存配置" }
+        check(!UnifiedProxy.transitioning && !RootCoreProcess.hasCleanupFailure()) { "代理正在启动、停止或清理规则，请稍后保存配置" }
         configStore.preserveRuntimeProfile()
     }
 
     private fun requireProxyStopped() {
-        require(!ProxyVpnService.running && !ProxyVpnService.starting &&
-            !ProxyVpnService.startRequested && !ProxyVpnService.stopping && !MihomoProcess.isRunning()) {
+        require(!UnifiedProxy.vpnActive && !UnifiedProxy.rootActive && !MihomoProcess.isRunning()) {
             "请先停止代理再修改配置"
         }
     }
@@ -472,6 +545,10 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun prepareVpn(result: MethodChannel.Result) {
+        if (preferences.transport != "vpn") {
+            runAsync(result, "root-authorization") { requireRootAccess(); true }
+            return
+        }
         val intent = VpnService.prepare(this)
         if (intent == null) {
             result.success(true)
@@ -484,6 +561,21 @@ class MainActivity : FlutterActivity() {
 
     private fun startProxy(result: MethodChannel.Result) {
         require(configStore.exists()) { "请先选择有效的配置文件" }
+        if (preferences.transport != "vpn") {
+            runAsync(result, "root-start-waiter") {
+                requireRootAccess()
+                check(preferences.transport != "vpn") { "代理模式已变更，请重新启动" }
+                ProxyTProxyService.start(this)
+                val deadline = System.currentTimeMillis() + START_TIMEOUT_MS
+                while (!ProxyTProxyService.running && System.currentTimeMillis() < deadline) {
+                    ProxyTProxyService.lastError?.let { error(it) }
+                    Thread.sleep(100)
+                }
+                check(ProxyTProxyService.running) { "Root 代理启动超时" }
+                null
+            }
+            return
+        }
         ProxyVpnService.start(this)
 
         Thread({
@@ -506,6 +598,14 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun stopProxy(result: MethodChannel.Result) {
+        if (UnifiedProxy.rootActive) {
+            runAsync(result, "root-stop-waiter") {
+                requireRootAccess()
+                stopRootProxyAndWait()
+                null
+            }
+            return
+        }
         ProxyVpnService.stop(this)
         Thread({
             val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
@@ -518,6 +618,18 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun restartProxy(result: MethodChannel.Result) {
+        if (UnifiedProxy.rootActive) {
+            Thread({
+                try {
+                    requireRootAccess()
+                    stopRootProxyAndWait()
+                    runOnUiThread { runCatching { startProxy(result) }.onFailure { result.error("start_failed", it.message, null) } }
+                } catch (error: Throwable) {
+                    runOnUiThread { result.error("restart_failed", error.message, null) }
+                }
+            }, "root-restart-waiter").start()
+            return
+        }
         ProxyVpnService.stop(this)
         Thread({
             val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
@@ -533,15 +645,90 @@ class MainActivity : FlutterActivity() {
                 }
                 return@Thread
             }
-            runOnUiThread { startProxy(result) }
+            runOnUiThread { runCatching { startProxy(result) }.onFailure { result.error("start_failed", it.message, null) } }
         }, "mclash-restart-waiter").start()
+    }
+
+    private fun stopRootProxyAndWait() {
+        ProxyTProxyService.stop(this)
+        val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
+        while (UnifiedProxy.rootActive && System.currentTimeMillis() < deadline) {
+            ProxyTProxyService.lastError?.let { error(it) }
+            Thread.sleep(100)
+        }
+        ProxyTProxyService.lastError?.let { error(it) }
+        check(!UnifiedProxy.rootActive) { "Root 规则清理未完成，请查看日志" }
+    }
+
+    private fun updateCore(result: MethodChannel.Result) = runAsync(result, "root-core-update") {
+        var resume = false
+        var switchedVersion: String? = null
+        var previous: String? = null
+        try {
+            RuntimeEdits.edit({
+                check(!ProxyTProxyService.starting && RootCoreProcess.verifiedRunning(this) && RootCoreProcess.probeRunning()) { "请先开启代理再更新内核" }
+                resume = true
+                previous = CoreUpdater.selectionName(this)
+            }) {
+                val info = CoreUpdater.update(this, configStore.configFile.takeIf { configStore.exists() }, ::pauseForCoreUpdate)
+                if (info["updated"] == true) switchedVersion = info.getValue("version") as String
+                info
+            }
+        } finally {
+            val expectedVersion = switchedVersion
+            if (resume && (expectedVersion != null || !ProxyTProxyService.running)) {
+                try {
+                    resumeAfterCoreUpdate(expectedVersion)
+                } catch (failure: Exception) {
+                    if (expectedVersion == null) throw failure
+                    RuntimeEdits.edit({}) {
+                        pauseForCoreUpdate()
+                        CoreUpdater.restoreSelection(this, previous)
+                    }
+                    try { resumeAfterCoreUpdate() }
+                    catch (restoreFailure: Exception) {
+                        throw IllegalStateException("新内核启动失败，已恢复原内核，但恢复代理失败：${restoreFailure.message}", failure)
+                    }
+                    throw IllegalStateException("新内核启动失败，已恢复原内核并重新启动代理", failure)
+                }
+            }
+        }
+    }
+
+    private fun pauseForCoreUpdate() {
+        if (ProxyTProxyService.running || ProxyTProxyService.starting || RootCoreProcess.isRunning()) {
+            ProxyTProxyService.stop(this)
+            val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
+            while ((ProxyTProxyService.running || ProxyTProxyService.starting || ProxyTProxyService.tileStopPending) &&
+                System.currentTimeMillis() < deadline) Thread.sleep(100)
+        }
+        check(!UnifiedProxy.rootActive) { "Root 代理或规则清理仍在运行" }
+    }
+
+    private fun resumeAfterCoreUpdate(expectedVersion: String? = null) {
+        if (!ProxyTProxyService.starting) {
+            ProxyTProxyService.clearLastError()
+            ProxyTProxyService.start(this)
+        }
+        val deadline = System.currentTimeMillis() + START_TIMEOUT_MS
+        while (!ProxyTProxyService.running && System.currentTimeMillis() < deadline) {
+            ProxyTProxyService.lastError?.let { error("恢复代理失败：$it") }
+            Thread.sleep(100)
+        }
+        check(ProxyTProxyService.running) { "内核处理完成，但恢复代理超时" }
+        if (expectedVersion != null) {
+            val runningVersion = CoreUpdater.controllerVersion(RootCoreProcess.runningConnection(this))
+            check(runningVersion == expectedVersion) {
+                "代理已启动，但运行内核为 $runningVersion，预期为 $expectedVersion"
+            }
+        }
     }
 
     private fun startupDiagnostics(): String {
         val binary = File(applicationInfo.nativeLibraryDir, "libmihomo.so")
         val config = configStore.configFile
         val active = configStore.activeProfile()
-        val home = File(filesDir, "mihomo")
+        val home = UnifiedProxy.runtimeFile(this, "runtime.yaml", UnifiedProxy.rootSelectedOrActive(this)).parentFile!!
         val runtime = File(home, "runtime.yaml")
         val mihomoLog = File(home, "mihomo.log")
         val hevLog = File(filesDir, "runtime/hev.log")
@@ -647,7 +834,8 @@ class MainActivity : FlutterActivity() {
         val name = call.argument<String>("name") ?: error("缺少日志名称")
         val file = when (name) {
             "Mclash.log" -> File(filesDir, "runtime/startup.log")
-            "mihomo.log" -> File(filesDir, "mihomo/mihomo.log")
+            "mihomo.log" -> UnifiedProxy.runtimeFile(this, "mihomo.log", UnifiedProxy.rootSelectedOrActive(this))
+            "supervisor.log" -> File(filesDir, "mihomo-root/supervisor.log")
             "hev.log" -> File(filesDir, "runtime/hev.log")
             else -> error("未知日志：$name")
         }
@@ -694,7 +882,7 @@ class MainActivity : FlutterActivity() {
         if (!intent.getBooleanExtra(EXTRA_START_FROM_TILE, false)) return
         intent.removeExtra(EXTRA_START_FROM_TILE)
 
-        if (ProxyVpnService.running || ProxyVpnService.starting || ProxyVpnService.stopping) {
+        if (UnifiedProxy.vpnActive || UnifiedProxy.rootActive) {
             QuickSettingsTileUpdater.request(this)
             return
         }
@@ -705,6 +893,18 @@ class MainActivity : FlutterActivity() {
                 .apply { setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96) }
                 .show()
             QuickSettingsTileUpdater.request(this)
+            return
+        }
+
+        if (preferences.transport != "vpn") {
+            Thread({
+                runCatching {
+                    requireRootAccess()
+                    ProxyTProxyService.start(this)
+                }.onFailure { error ->
+                    runOnUiThread { Toast.makeText(this, error.message, Toast.LENGTH_LONG).show() }
+                }
+            }, "root-tile-start").start()
             return
         }
 

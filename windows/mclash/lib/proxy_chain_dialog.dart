@@ -1,6 +1,7 @@
 import 'dialog_typography.dart';
 import 'proxy_edit_access.dart';
 import 'package:flutter/material.dart';
+import 'glass_style.dart';
 
 Future<List<String>?> _selectNodes(BuildContext context, String title,
     List<String> nodes, List<String> initial, String clearLabel) async {
@@ -384,6 +385,7 @@ Future<bool> showProxyChainDialog({
                       ),
                       actions: [
                         FilledButton(
+                          style: MiuixTheme.saveButtonStyle(context),
                           onPressed: !ProxyEditAccess.allowed(context) ||
                                   saving ||
                                   (other.isEmpty && initialNodes.isEmpty) ||

@@ -11,6 +11,7 @@ import '../core/models.dart';
 import '../services/native_proxy_service.dart';
 import '../shared/top_notice.dart';
 import '../shared/config_text_editor.dart';
+import '../shared/glass_style.dart';
 
 class ConfigEditorPage extends StatefulWidget {
   const ConfigEditorPage({
@@ -450,6 +451,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
               Padding(
                 padding: const EdgeInsets.only(right: 10),
                 child: FilledButton.icon(
+                  style: MiuixTheme.saveButtonStyle(context),
                   onPressed: _loading || _saving ? null : _save,
                   icon: _saving
                       ? const SizedBox.square(

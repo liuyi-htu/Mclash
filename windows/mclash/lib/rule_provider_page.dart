@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'add_action_button.dart';
 import 'management_style.dart';
 import 'rule_provider_management.dart';
+import 'glass_style.dart';
 
 class RuleProviderPage extends StatefulWidget {
   const RuleProviderPage(
@@ -255,6 +256,7 @@ Future<void> _providerDialog(
                                   ]))),
                           actions: [
                             FilledButton(
+                                style: MiuixTheme.saveButtonStyle(context),
                                 onPressed: !editable
                                     ? null
                                     : () async {

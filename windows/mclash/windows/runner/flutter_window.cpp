@@ -1,8 +1,30 @@
 #include "flutter_window.h"
 
+#include <cstdint>
 #include <optional>
 
+#include <dwmapi.h>
+#include <winrt/Windows.UI.ViewManagement.h>
+
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+std::optional<int64_t> GetSystemAccentColor() {
+  try {
+    using namespace winrt::Windows::UI::ViewManagement;
+    const auto color = UISettings().GetColorValue(UIColorType::Accent);
+    return 0xFF000000LL | (static_cast<int64_t>(color.R) << 16) |
+           (static_cast<int64_t>(color.G) << 8) | color.B;
+  } catch (const winrt::hresult_error&) {
+    DWORD color = 0;
+    BOOL opaque = FALSE;
+    if (SUCCEEDED(DwmGetColorizationColor(&color, &opaque))) {
+      return 0xFF000000LL | (color & 0x00FFFFFF);
+    }
+    return std::nullopt;
+  }
+}
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +47,22 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  appearance_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "mclash/appearance",
+          &flutter::StandardMethodCodec::GetInstance());
+  appearance_channel_->SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() != "getSystemAccentColor") {
+      result->NotImplemented();
+      return;
+    }
+    const auto color = GetSystemAccentColor();
+    if (color) {
+      result->Success(flutter::EncodableValue(*color));
+    } else {
+      result->Success();
+    }
+  });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -40,6 +78,10 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  if (appearance_channel_) {
+    appearance_channel_->SetMethodCallHandler(nullptr);
+    appearance_channel_.reset();
+  }
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -51,6 +93,11 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (appearance_channel_ &&
+      (message == WM_DWMCOLORIZATIONCOLORCHANGED ||
+       message == WM_SETTINGCHANGE)) {
+    appearance_channel_->InvokeMethod("systemAccentChanged", nullptr);
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =

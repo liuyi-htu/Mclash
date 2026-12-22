@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -832,6 +833,7 @@ rules: ["MATCH,DIRECT"]
 
   testWidgets('successful airport refresh reports changes and failure does not',
       (tester) async {
+    final pendingRefresh = Completer<void>();
     var updated = false;
     var fail = false;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -846,14 +848,32 @@ rules: ["MATCH,DIRECT"]
       }
       if (call.method == 'editSubscriptionAirport') {
         if (fail) throw PlatformException(code: 'failed', message: '更新失败');
+        await pendingRefresh.future;
         updated = true;
         return [multiProfile];
       }
       throw StateError('Unexpected call: ${call.method}');
     });
     await openAirports(tester);
+    final airport = find.text('第二机场');
+    final airportPosition = tester.getTopLeft(airport);
+    final loading = find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '正在加载');
+    final line =
+        find.descendant(of: loading, matching: find.byType(ColoredBox));
     await tester.tap(find.byTooltip('更新机场').last);
+    await tester.pump();
+    final initialWidth = tester.getSize(line).width;
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(tester.getSize(line).width, greaterThan(initialWidth));
+    expect(tester.getSize(line).height, 2);
+    expect(tester.getTopLeft(line), tester.getTopLeft(find.byType(ConfigPage)));
+    expect(tester.getTopLeft(airport), airportPosition);
+    pendingRefresh.complete();
     await tester.pumpAndSettle();
+    final opacity =
+        find.ancestor(of: loading, matching: find.byType(AnimatedOpacity));
+    expect(tester.widget<AnimatedOpacity>(opacity).opacity, 0);
     expect(find.text('新增（1）'), findsOneWidget);
     expect(find.text('New'), findsOneWidget);
     expect(find.text('变动（1）'), findsOneWidget);

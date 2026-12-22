@@ -29,7 +29,15 @@ class MclashTileService : TileService() {
         super.onClick()
 
         val action = Runnable {
-            if (ProxyVpnService.stopping) return@Runnable
+            RootCoreProcess.initialize(this)
+            if (ProxyVpnService.stopping || ProxyTProxyService.tileStopPending) return@Runnable
+            if (UnifiedProxy.rootActive) {
+                runCatching { ProxyTProxyService.stop(this) }.onFailure { error ->
+                    Toast.makeText(this, error.message, Toast.LENGTH_SHORT).show()
+                }
+                updateTileState()
+                return@Runnable
+            }
             val store = ConfigStore(this)
             if (!store.exists()) {
                 Toast.makeText(
@@ -51,6 +59,10 @@ class MclashTileService : TileService() {
                 return@Runnable
             }
 
+            if (AppPreferences(this).transport != "vpn") {
+                openMainActivity(requestStart = true)
+                return@Runnable
+            }
             if (VpnService.prepare(this) == null) {
                 runCatching { ProxyVpnService.start(this) }.onFailure { error ->
                     Toast.makeText(this, error.message, Toast.LENGTH_SHORT)
@@ -83,7 +95,8 @@ class MclashTileService : TileService() {
         val store = ConfigStore(this)
         val profile = store.activeProfile()
         val hasConfig = profile != null && store.exists()
-        val active = ProxyVpnService.running || ProxyVpnService.starting
+        val active = UnifiedProxy.vpnActive || UnifiedProxy.rootActive
+        val stopping = ProxyVpnService.stopping || ProxyTProxyService.tileStopPending
         val label = profile?.name
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
@@ -94,13 +107,13 @@ class MclashTileService : TileService() {
         tile.label = label
         tile.contentDescription = when {
             !hasConfig -> "$label，未配置"
-            ProxyVpnService.stopping -> "$label，正在停止"
-            ProxyVpnService.starting -> "$label，正在启动"
+            stopping -> "$label，正在停止"
+            ProxyVpnService.starting || ProxyTProxyService.starting -> "$label，正在启动"
             active -> "$label，已启动"
             else -> "$label，已停止"
         }
         tile.state = when {
-            !hasConfig || ProxyVpnService.stopping -> Tile.STATE_UNAVAILABLE
+            !hasConfig || stopping -> Tile.STATE_UNAVAILABLE
             active -> Tile.STATE_ACTIVE
             else -> Tile.STATE_INACTIVE
         }

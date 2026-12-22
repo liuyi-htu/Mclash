@@ -29,6 +29,7 @@ import 'models.dart';
 import 'native_proxy_service.dart';
 import 'proxy_platform_service.dart';
 import 'config_editor_page.dart';
+import 'glass_style.dart';
 
 enum _AddConfigAction { scan, clipboard, local, subscription }
 
@@ -451,6 +452,7 @@ class _ConfigPageState extends State<ConfigPage> {
                       ),
                       actions: [
                         FilledButton(
+                          style: MiuixTheme.saveButtonStyle(context),
                           onPressed: _locked
                               ? null
                               : () {
@@ -917,13 +919,15 @@ class _ConfigPageState extends State<ConfigPage> {
                                 ]))),
                         actions: [
                           FilledButton(
-                              style: FilledButton.styleFrom(
-                                  textStyle: Theme.of(dialogContext)
-                                      .textTheme
-                                      .bodyMedium
-                                      ?.copyWith(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.normal)),
+                              style: MiuixTheme.saveButtonStyle(
+                                  dialogContext,
+                                  FilledButton.styleFrom(
+                                      textStyle: Theme.of(dialogContext)
+                                          .textTheme
+                                          .bodyMedium
+                                          ?.copyWith(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.normal))),
                               onPressed: _locked
                                   ? null
                                   : () {

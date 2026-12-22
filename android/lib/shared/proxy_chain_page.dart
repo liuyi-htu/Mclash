@@ -102,55 +102,56 @@ class _ProxyChainPageState extends State<ProxyChainPage> {
           onPressed: _saving ? null : () => _edit(),
         ),
         body: ManagementBody(
+            loading: _saving,
             child: Column(
-          children: [
-            if (_saving) const LinearProgressIndicator(),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 168),
-                children: [
-                  for (final entry in existing)
-                    ManagementCard(
-                        compact: true,
-                        child: ListTile(
-                          minTileHeight: 64,
-                          title: Text('链式节点 ${entry.key}'),
-                          subtitle: ScrollConfiguration(
-                            behavior: ScrollConfiguration.of(context)
-                                .copyWith(scrollbars: false),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Text(
-                                  '前置节点：${entry.value['front']!.join(' → ')}    作用节点：${(entry.value['frontTargets'] ?? []).join('、')}',
-                                  maxLines: 1,
-                                  softWrap: false),
-                            ),
-                          ),
-                          trailing: ManagementDeleteButton(
-                            tooltip: '删除链式节点',
-                            onPressed:
-                                _saving ? null : () => _delete(entry.key),
-                          ),
-                          enabled: !_saving,
-                          onTap: () => _edit(entry.key),
-                        )),
-                  if (existing.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text('暂无链式节点，点击右下角加号添加。'),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        )),
+              children: [
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Text(_error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+                Expanded(
+                  child: ListView(
+                    padding: EdgeInsets.fromLTRB(
+                        16, 12, 16, floatingActionBottomPadding(context, 168)),
+                    children: [
+                      for (final entry in existing)
+                        ManagementCard(
+                            compact: true,
+                            child: ListTile(
+                              minTileHeight: 64,
+                              title: Text('链式节点 ${entry.key}'),
+                              subtitle: ScrollConfiguration(
+                                behavior: ScrollConfiguration.of(context)
+                                    .copyWith(scrollbars: false),
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Text(
+                                      '前置节点：${entry.value['front']!.join(' → ')}    作用节点：${(entry.value['frontTargets'] ?? []).join('、')}',
+                                      maxLines: 1,
+                                      softWrap: false),
+                                ),
+                              ),
+                              trailing: ManagementDeleteButton(
+                                tooltip: '删除链式节点',
+                                onPressed:
+                                    _saving ? null : () => _delete(entry.key),
+                              ),
+                              enabled: !_saving,
+                              onTap: () => _edit(entry.key),
+                            )),
+                      if (existing.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: Text('暂无链式节点，点击右下角加号添加。'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            )),
       ),
     );
   }

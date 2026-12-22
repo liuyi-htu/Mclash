@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'add_action_button.dart';
 import 'management_style.dart';
 import 'rule_provider_management.dart';
+import 'glass_style.dart';
 
 class RuleProviderPage extends StatefulWidget {
   const RuleProviderPage(
@@ -79,44 +80,46 @@ class _RuleProviderPageState extends State<RuleProviderPage> {
           floatingActionButton: AddActionButton(
               tooltip: '新增规则集', onPressed: _saving ? null : () => _edit()),
           body: ManagementBody(
+              loading: _saving,
               child: Column(children: [
-            if (_saving) const LinearProgressIndicator(),
-            if (_error != null)
-              Padding(
-                  padding: const EdgeInsets.all(12),
-                  child: Text(_error!,
-                      style: TextStyle(
-                          color: Theme.of(context).colorScheme.error))),
-            Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                child: Text('在规则管理中使用 RULE-SET 引用规则集。每次修改自动保存。',
-                    style: Theme.of(context).textTheme.bodySmall)),
-            Expanded(
-                child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 168),
-                    children: [
-                  if (providers.isEmpty)
-                    const Padding(
-                        padding: EdgeInsets.all(24),
-                        child: Text('暂无规则集，点击右下角加号添加。')),
-                  for (final entry in providers.entries)
-                    ManagementCard(
-                        compact: true,
-                        child: ListTile(
-                          minTileHeight: 64,
-                          title: Text(entry.key),
-                          subtitle: Text(
-                              '${entry.value['type']} · ${entry.value['behavior']} · ${entry.value['format'] ?? 'yaml'}'),
-                          enabled: !_saving,
-                          onTap: _saving ? null : () => _edit(entry.key),
-                          trailing: ManagementDeleteButton(
-                              tooltip: '删除规则集 ${entry.key}',
-                              onPressed:
-                                  _saving ? null : () => _delete(entry.key)),
-                        )),
-                ])),
-          ])),
+                if (_error != null)
+                  Padding(
+                      padding: const EdgeInsets.all(12),
+                      child: Text(_error!,
+                          style: TextStyle(
+                              color: Theme.of(context).colorScheme.error))),
+                Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Text('在规则管理中使用 RULE-SET 引用规则集。每次修改自动保存。',
+                        style: Theme.of(context).textTheme.bodySmall)),
+                Expanded(
+                    child: ListView(
+                        padding: EdgeInsets.fromLTRB(16, 8, 16,
+                            floatingActionBottomPadding(context, 168)),
+                        children: [
+                      if (providers.isEmpty)
+                        const Padding(
+                            padding: EdgeInsets.all(24),
+                            child: Text('暂无规则集，点击右下角加号添加。')),
+                      for (final entry in providers.entries)
+                        ManagementCard(
+                            compact: true,
+                            child: ListTile(
+                              minTileHeight: 64,
+                              title: Text(entry.key),
+                              subtitle: Text(
+                                  '${entry.value['type']} · ${entry.value['behavior']} · ${entry.value['format'] ?? 'yaml'}'),
+                              enabled: !_saving,
+                              onTap: _saving ? null : () => _edit(entry.key),
+                              trailing: ManagementDeleteButton(
+                                  tooltip: '删除规则集 ${entry.key}',
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _delete(entry.key)),
+                            )),
+                    ])),
+              ])),
         ));
   }
 }
@@ -243,6 +246,7 @@ Future<void> _providerDialog(
                                 saving ? null : () => Navigator.pop(context),
                             child: const Text('取消')),
                         FilledButton(
+                            style: MiuixTheme.saveButtonStyle(context),
                             onPressed: !editable
                                 ? null
                                 : () async {

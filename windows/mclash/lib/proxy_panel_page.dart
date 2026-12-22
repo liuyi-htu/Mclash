@@ -976,7 +976,8 @@ class _ProxyGroupButton extends StatelessWidget {
 
     return GlassSurface(
       proxy: true,
-      borderSide: pulsePanelCardShape(context).side,
+      borderSide:
+          MiuixTheme.of(context) ? null : pulsePanelCardShape(context).side,
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTapDown: (details) => tapOrigin = details.globalPosition,
@@ -1222,7 +1223,9 @@ class _DelayText extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: selected ? colors.primary : _delayColor(colors, delay),
+        color: selected && !MiuixTheme.of(context)
+            ? colors.primary
+            : _delayColor(colors, delay),
         fontSize: 12,
         fontWeight: FontWeight.normal,
       ),

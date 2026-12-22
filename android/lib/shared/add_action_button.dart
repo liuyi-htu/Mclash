@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
+import 'glass_style.dart';
+import 'glass_bottom_bar.dart';
+
 class AddActionIcon extends StatelessWidget {
   const AddActionIcon({super.key, this.enabled = true});
   final bool enabled;
@@ -9,16 +12,18 @@ class AddActionIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final miuix = MiuixTheme.of(context);
     return Opacity(
       opacity: enabled ? 1 : .4,
       child: Container(
         width: 48,
         height: 48,
         decoration: BoxDecoration(
-          color: colors.primaryContainer,
+          color: miuix ? MiuixTheme.actionBlue : colors.primaryContainer,
           borderRadius: borderRadius,
         ),
-        child: Icon(Icons.add_rounded, color: colors.primary, size: 24),
+        child: Icon(Icons.add_rounded,
+            color: miuix ? Colors.white : colors.primary, size: 24),
       ),
     );
   }
@@ -55,22 +60,63 @@ class AddActionButton extends StatelessWidget {
 
 FloatingActionButtonLocation managementAddButtonLocation(
         BuildContext context) =>
-    _ConfigAlignedAddButtonLocation(
-        NavigationBarTheme.of(context).height ?? 80);
+    floatingActionLocation(context, reserveDockedSpace: true);
 
-class _ConfigAlignedAddButtonLocation extends FloatingActionButtonLocation {
-  const _ConfigAlignedAddButtonLocation(this.navigationBarHeight);
-  final double navigationBarHeight;
+FloatingActionButtonLocation floatingActionLocation(BuildContext context,
+    {bool reserveDockedSpace = false}) {
+  final barHeight = PulseBottomBar.floatingHeightOf(context);
+  if (barHeight != null) {
+    final view = View.of(context);
+    return _BottomAlignedActionLocation(
+        PulseBottomBar.floatingBottomInset + 2 * barHeight,
+        systemBottomInset: view.viewPadding.bottom / view.devicePixelRatio);
+  }
+  if (reserveDockedSpace) {
+    return _BottomAlignedActionLocation(
+        (NavigationBarTheme.of(context).height ?? 80) +
+            kFloatingActionButtonMargin);
+  }
+  return FloatingActionButtonLocation.endFloat;
+}
+
+double floatingActionBottomPadding(BuildContext context, double minimum,
+    {bool includeBottomBar = true}) {
+  final barHeight = PulseBottomBar.floatingHeightOf(context);
+  if (barHeight == null) return minimum;
+  final bottomBarSpace = includeBottomBar
+      ? barHeight +
+          PulseBottomBar.floatingBottomInset +
+          MediaQuery.viewPaddingOf(context).bottom
+      : 0.0;
+  return math.max(
+      minimum, bottomBarSpace + barHeight + 56 + kFloatingActionButtonMargin);
+}
+
+class _BottomAlignedActionLocation extends FloatingActionButtonLocation {
+  const _BottomAlignedActionLocation(this.bottomClearance,
+      {this.systemBottomInset = 0});
+  final double bottomClearance;
+  final double systemBottomInset;
+
+  // Scaffold animates when the location changes, even on a rebuild.
+  @override
+  bool operator ==(Object other) =>
+      other is _BottomAlignedActionLocation &&
+      bottomClearance == other.bottomClearance &&
+      systemBottomInset == other.systemBottomInset;
+
+  @override
+  int get hashCode => Object.hash(bottomClearance, systemBottomInset);
 
   @override
   Offset getOffset(ScaffoldPrelayoutGeometry geometry) {
     final offset = FloatingActionButtonLocation.endFloat.getOffset(geometry);
     if (geometry.minInsets.bottom > 0) return offset;
     final alignedTop = geometry.scaffoldSize.height -
-        geometry.minViewPadding.bottom -
-        navigationBarHeight -
-        kFloatingActionButtonMargin -
+        math.max(geometry.minViewPadding.bottom, systemBottomInset) -
+        bottomClearance -
         geometry.floatingActionButtonSize.height;
-    return Offset(offset.dx, math.min(offset.dy, math.max(0, alignedTop)));
+    return Offset(offset.dx,
+        math.min(offset.dy, math.max(geometry.contentTop, alignedTop)));
   }
 }

@@ -744,41 +744,38 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   Widget build(BuildContext context) {
     final busy = _loading || _testingAllNodes;
 
-    return Scaffold(
-      appBar: pulseAppBar(
-        context,
-        title: '代理面板',
-        bottom: widget.proxyRunning && _testingAllNodes
-            ? PreferredSize(
-                preferredSize: const Size.fromHeight(30),
-                child: Column(children: [
-                  Text('测速进度 $_testedCount / $_testCount'),
-                  const SizedBox(height: 6),
-                  LinearProgressIndicator(
-                    value: _testCount == 0 ? 0 : _testedCount / _testCount,
-                  ),
-                ]),
-              )
-            : null,
-        actions: [
-          IconButton(
-            tooltip: '全部测速',
-            iconSize: 28,
-            style: IconButton.styleFrom(
-              fixedSize: const Size(48, 48),
-              padding: EdgeInsets.zero,
-            ),
-            onPressed: widget.proxyRunning && !busy ? _refreshAndTestAll : null,
-            icon: widget.proxyRunning && _testingAllNodes
-                ? const SizedBox.square(
-                    dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.speed_rounded),
+    return PulseScrollingPage(
+      title: '代理面板',
+      bottom: widget.proxyRunning && _testingAllNodes
+          ? PreferredSize(
+              preferredSize: const Size.fromHeight(30),
+              child: Column(children: [
+                Text('测速进度 $_testedCount / $_testCount'),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: _testCount == 0 ? 0 : _testedCount / _testCount,
+                ),
+              ]),
+            )
+          : null,
+      actions: [
+        IconButton(
+          tooltip: '全部测速',
+          iconSize: 28,
+          style: IconButton.styleFrom(
+            fixedSize: const Size(48, 48),
+            padding: EdgeInsets.zero,
           ),
-        ],
-      ),
-      body: !widget.proxyRunning
+          onPressed: widget.proxyRunning && !busy ? _refreshAndTestAll : null,
+          icon: widget.proxyRunning && _testingAllNodes
+              ? const SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : const Icon(Icons.speed_rounded),
+        ),
+      ],
+      child: !widget.proxyRunning
           ? const _StoppedHint()
           : _ProxyTab(
               groups: [
@@ -893,7 +890,8 @@ class _ProxyTab extends StatelessWidget {
             )
           else
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+              padding: EdgeInsets.fromLTRB(
+                  18, 10, 18, 24 + MediaQuery.paddingOf(context).bottom),
               sliver: SliverLayoutBuilder(
                 builder: (context, constraints) => SliverGrid.builder(
                   itemCount: groups.length,
@@ -973,7 +971,8 @@ class _ProxyGroupButton extends StatelessWidget {
 
     return GlassSurface(
       proxy: true,
-      borderSide: pulsePanelCardShape(context).side,
+      borderSide:
+          MiuixTheme.of(context) ? null : pulsePanelCardShape(context).side,
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTapDown: (details) => tapOrigin = details.globalPosition,
@@ -1221,7 +1220,9 @@ class _DelayText extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: selected ? colors.primary : _delayColor(colors, delay),
+        color: selected && !MiuixTheme.of(context)
+            ? colors.primary
+            : _delayColor(colors, delay),
         fontSize: 12,
         fontWeight: FontWeight.normal,
       ),
@@ -1403,7 +1404,7 @@ Color _delayColor(ColorScheme colors, _DelayResult? delay) {
   if (delay == null || delay.testing) return colors.onSurfaceVariant;
   if (delay.failed) return colors.error;
   final ms = delay.ms ?? 9999;
-  if (ms <= 250) return const Color(0xFF36A269);
+  if (ms <= 250) return proxyLowLatencyGreen;
   if (ms <= 800) return const Color(0xFFB78018);
   return colors.error;
 }

@@ -168,10 +168,15 @@ void main() {
           status == ProxyStatus.stopped || status == ProxyStatus.running;
       expect(settingsEntry(tester, '常规设置').onTap != null, editable);
       expect(settingsEntry(tester, '运行模式').onTap != null, editable);
-      expect(settingsEntry(tester, '调试日志').onTap, isNotNull);
+      expect(find.text('调试日志'), findsNothing);
+      expect(settingsEntry(tester, '开发者选项').onTap, isNotNull);
       expect(settingsEntry(tester, '更新内核').onTap, isNotNull);
       expect(settingsEntry(tester, '关于 Mclash').onTap, isNotNull);
-      await tester.tap(find.text('调试日志'));
+      await tester.tap(find.text('开发者选项'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      final logEntry = find.widgetWithText(ListTile, '调试日志');
+      await tester.tap(logEntry);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
       expect(
@@ -186,7 +191,11 @@ void main() {
                   .onPressed !=
               null,
           editable);
-      await tester.tapAt(const Offset(5, 5));
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(logEntry.hitTestable(), findsOneWidget);
+      await tester.binding.handlePopRoute();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
     }

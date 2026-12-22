@@ -6,6 +6,7 @@ import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'add_action_button.dart';
 import 'package:flutter/material.dart';
+import 'glass_style.dart';
 
 class AddNodePage extends StatefulWidget {
   const AddNodePage({
@@ -216,16 +217,19 @@ class _AddNodePageState extends State<AddNodePage> {
                             _saving ? null : () => Navigator.of(context).pop(),
                         child: const Text('取消')),
                     FilledButton(
-                        style: FilledButton.styleFrom(
-                            minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                            textStyle: Theme.of(context)
-                                .textTheme
-                                .labelLarge
-                                ?.copyWith(
-                                    fontSize: 14,
-                                    height: 1.45,
-                                    fontWeight: FontWeight.normal)),
+                        style: MiuixTheme.saveButtonStyle(
+                            context,
+                            FilledButton.styleFrom(
+                                minimumSize: const Size(0, 44),
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 2),
+                                textStyle: Theme.of(context)
+                                    .textTheme
+                                    .labelLarge
+                                    ?.copyWith(
+                                        fontSize: 14,
+                                        height: 1.45,
+                                        fontWeight: FontWeight.normal))),
                         onPressed: _saving
                             ? null
                             : () async {
@@ -269,8 +273,8 @@ class _AddNodePageState extends State<AddNodePage> {
           floatingActionButton: AddActionButton(
               tooltip: '添加节点', onPressed: _saving ? null : _add),
           body: ManagementBody(
+            loading: _saving,
             child: Column(children: [
-              if (_saving) const LinearProgressIndicator(),
               if (_error != null)
                 Text(_error!,
                     style:
@@ -278,7 +282,8 @@ class _AddNodePageState extends State<AddNodePage> {
               if (_nodes.isEmpty) const Text('暂无手动节点'),
               Expanded(
                   child: ReorderableListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 168),
+                padding: EdgeInsets.fromLTRB(
+                    16, 16, 16, floatingActionBottomPadding(context, 168)),
                 buildDefaultDragHandles: false,
                 // Keep compatibility with Flutter 3.32 CI.
                 // ignore: deprecated_member_use

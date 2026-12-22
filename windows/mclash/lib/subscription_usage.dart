@@ -10,10 +10,12 @@ Map<String, int> _usageValues(String? header) {
   return values;
 }
 
-/// Null means the provider did not publish a usable quota.
-double? subscriptionRemainingFraction(String? header) {
+/// Null means there is no progress bar to display.
+double? subscriptionRemainingFraction(String? header,
+    {bool includeUnlimited = false}) {
   final values = _usageValues(header);
   final total = values['total'];
+  if (includeUnlimited && total == 0) return 1;
   final upload = values['upload'];
   final download = values['download'];
   if (total == null || total <= 0 || upload == null || download == null) {

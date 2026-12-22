@@ -17,6 +17,25 @@ class PulseBottomBar extends StatefulWidget {
     Icons.settings_outlined
   ];
   static const labels = ['首页', '代理', '配置', '设置'];
+  static const floatingBottomInset = 16.0;
+  static const _floatingPanelPadding = 6.0;
+
+  static double? floatingHeightOf(BuildContext context) {
+    if (MediaQuery.sizeOf(context).width >= 720 || !_isFloating(context)) {
+      return null;
+    }
+    return _destinationHeight(context, floating: true) +
+        2 * _floatingPanelPadding;
+  }
+
+  static bool _isFloating(BuildContext context) =>
+      AppearanceScope.maybeOf(context)?.floatingBottomBar ?? true;
+
+  static double _destinationHeight(BuildContext context,
+          {required bool floating}) =>
+      math.max(floating ? 54.0 : 44.0,
+          26 + MediaQuery.textScalerOf(context).scale(11) * 1.45);
+
   @override
   State<PulseBottomBar> createState() => _PulseBottomBarState();
 }
@@ -47,10 +66,25 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final floating =
-        AppearanceScope.maybeOf(context)?.floatingBottomBar ?? true;
-    final height = math.max(floating ? 54.0 : 44.0,
-        26 + MediaQuery.textScalerOf(context).scale(11) * 1.45);
+    final miuix = MiuixTheme.of(context);
+    final floating = PulseBottomBar._isFloating(context);
+    Color destinationColor(int destination, bool selected) {
+      final inactive = miuix
+          ? MiuixTheme.navigationInk(colors.brightness)
+          : colors.onSurfaceVariant;
+      if (floating && _dragPosition != null) {
+        return selected ? MiuixTheme.controlBlue : inactive;
+      }
+      final active = miuix ? destination == widget.index : selected;
+      return active
+          ? (miuix ? MiuixTheme.controlBlue : colors.primary)
+          : inactive;
+    }
+
+    final height =
+        PulseBottomBar._destinationHeight(context, floating: floating);
+    final floatingVerticalPadding = PulseBottomBar._floatingPanelPadding;
+    final floatingRadius = height / 2 + floatingVerticalPadding;
     final duration =
         _dragPosition != null || MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
@@ -58,15 +92,17 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding:
-            EdgeInsets.only(top: floating ? 8 : 0, bottom: floating ? 16 : 0),
+        padding: EdgeInsets.only(
+            top: floating ? 8 : 0,
+            bottom: floating ? PulseBottomBar.floatingBottomInset : 0),
         child: LayoutBuilder(builder: (context, constraints) {
           final width = floating
               ? math.min(440.0, constraints.maxWidth - 32)
               : constraints.maxWidth;
           Widget bar = Padding(
             padding: EdgeInsets.symmetric(
-                horizontal: 6, vertical: floating ? 6 : 10),
+                horizontal: 6,
+                vertical: floating ? floatingVerticalPadding : 10),
             child: LayoutBuilder(builder: (context, inner) {
               final cellWidth = inner.maxWidth / 4;
               final position = _dragPosition ?? widget.index.toDouble();
@@ -125,7 +161,9 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                                               scaleY: 1 + .6 * progress,
                                               child: GlassSurface(
                                                   lifted: _dragPosition != null,
+                                                  showShadow: progress > 0,
                                                   selected: true,
+                                                  navigation: miuix,
                                                   radius: floating ? height / 2 : 15,
                                                   dragProgress: floating ? progress : null,
                                                   borderRadius: floating && progress > 0 ? BorderRadius.lerp(BorderRadius.circular(height / 2), BorderRadius.circular(height * .44), progress) : null,
@@ -177,20 +215,16 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                                             children: [
                                               PulseIcon(PulseBottomBar.icons[i],
                                                   size: 18,
-                                                  color: selected == i
-                                                      ? colors.primary
-                                                      : colors
-                                                          .onSurfaceVariant),
+                                                  color: destinationColor(
+                                                      i, selected == i)),
                                               const SizedBox(height: 2),
                                               Text(PulseBottomBar.labels[i],
                                                   maxLines: 1,
                                                   style: TextStyle(
                                                       fontSize: 11,
                                                       height: 1.45,
-                                                      color: selected == i
-                                                          ? colors.primary
-                                                          : colors
-                                                              .onSurfaceVariant,
+                                                      color: destinationColor(
+                                                          i, selected == i),
                                                       fontWeight: selected == i
                                                           ? FontWeight.w600
                                                           : FontWeight.w400)),
@@ -205,14 +239,31 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                   ));
             }),
           );
-          bar = floating
+          final dockedOutline =
+              BorderSide(color: colors.outlineVariant.withValues(alpha: .65));
+          bar = floating || miuix
               ? Stack(clipBehavior: Clip.none, children: [
                   Positioned.fill(
                       child: GlassSurface(
-                          key: const ValueKey('floating-bottom-surface'),
+                          key: ValueKey(floating
+                              ? 'floating-bottom-surface'
+                              : 'docked-bottom-surface'),
                           blur: true,
-                          radius: (height + 12) / 2,
-                          child: const SizedBox.shrink())),
+                          navigation: miuix,
+                          showShadow: false,
+                          radius: floating ? floatingRadius : 0,
+                          borderSide: floating ? null : BorderSide.none,
+                          child: floating
+                              ? const SizedBox.shrink()
+                              : DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    border: Border(
+                                      top: dockedOutline,
+                                      left: dockedOutline,
+                                      right: dockedOutline,
+                                    ),
+                                  ),
+                                ))),
                   Material(type: MaterialType.transparency, child: bar),
                 ])
               : Material(
@@ -223,6 +274,23 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                           border: Border(
                               top: BorderSide(color: colors.outlineVariant))),
                       child: bar));
+          if (floating) {
+            bar = DecoratedBox(
+              key: const ValueKey('floating-bottom-shadow'),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(floatingRadius),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(
+                        alpha: colors.brightness == Brightness.dark ? .2 : .1),
+                    blurRadius: 10,
+                    offset: const Offset(0, 3),
+                  ),
+                ],
+              ),
+              child: bar,
+            );
+          }
           return Align(
               heightFactor: 1, child: SizedBox(width: width, child: bar));
         }),

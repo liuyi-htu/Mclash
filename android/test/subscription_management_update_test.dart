@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/core/models.dart';
+import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/subscription_management_page.dart';
 
 const profile = ConfigProfile(
@@ -20,6 +21,113 @@ const profile = ConfigProfile(
 );
 
 void main() {
+  testWidgets('only Miuix uses per-quota colors and fills unlimited quota',
+      (tester) async {
+    tester.view.physicalSize = const Size(600, 950);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    const trafficProfile = ConfigProfile(
+      id: 'traffic',
+      name: '流量',
+      type: 'subscription',
+      active: false,
+      exists: true,
+      updatedAt: 0,
+      url: 'https://example.org/empty\nhttps://example.org/low\n'
+          'https://example.org/medium\nhttps://example.org/high\n'
+          'https://example.org/unlimited\nhttps://example.org/unknown',
+      subscriptionInfos: {
+        'https://example.org/empty': 'upload=0;download=100;total=100',
+        'https://example.org/low': 'upload=0;download=80;total=100',
+        'https://example.org/medium': 'upload=0;download=50;total=100',
+        'https://example.org/high': 'upload=0;download=20;total=100',
+        'https://example.org/unlimited': 'total=0',
+      },
+    );
+
+    Future<void> show(ThemeData theme) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: Scaffold(
+          body: SubscriptionManagementPage(
+            profile: trafficProfile,
+            proxyRunning: false,
+            onEdit: (current, _) async => current,
+            onReorder: (current, _) async => current,
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    final bars = find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '剩余流量');
+    for (final brightness in Brightness.values) {
+      final theme = buildPulseTheme(brightness, style: InterfaceStyle.miuix);
+      await show(theme);
+      expect(find.byType(LinearProgressIndicator), findsNothing);
+      expect(bars, findsNWidgets(5));
+      expect(
+          tester.widgetList<Semantics>(bars).map((bar) => bar.properties.value),
+          ['0%', '20%', '50%', '80%', '100%']);
+      expect(find.textContaining('剩余流量：不限量'), findsOneWidget);
+      expect(find.textContaining('剩余流量：未提供'), findsOneWidget);
+
+      const fractions = [0.0, .2, .5, .8, 1.0];
+      for (var index = 0; index < fractions.length; index++) {
+        final bar = bars.at(index);
+        final clip = find.descendant(
+          of: bar,
+          matching: find.byWidgetPredicate(
+              (widget) => widget is ClipRRect && widget.clipper != null),
+        );
+        final size = tester.getSize(clip);
+        final bounds = tester.widget<ClipRRect>(clip).clipper!.getClip(size);
+        expect(bounds.width / size.width, closeTo(fractions[index], .001));
+
+        final fill = tester
+            .widget<ColoredBox>(find.descendant(
+              of: clip,
+              matching: find.byType(ColoredBox),
+            ))
+            .color;
+        final red = brightness == Brightness.dark
+            ? const Color(0xFFF56B70)
+            : const Color(0xFFB72937);
+        final orange = brightness == Brightness.dark
+            ? const Color(0xFFF3A052)
+            : const Color(0xFFA8540D);
+        const green = Color(0xFF36A269);
+        expect(fill, [red, red, orange, green, green][index]);
+        final track = tester
+            .widget<ColoredBox>(find
+                .descendant(
+                  of: bar,
+                  matching: find.byType(ColoredBox),
+                )
+                .first)
+            .color
+            .computeLuminance();
+        final luminance = fill.computeLuminance();
+        final ratio = luminance > track
+            ? (luminance + .05) / (track + .05)
+            : (track + .05) / (luminance + .05);
+        expect(ratio, greaterThanOrEqualTo(3));
+      }
+    }
+
+    await show(buildPulseTheme(Brightness.light));
+    expect(bars, findsNothing);
+    expect(
+        tester
+            .widgetList<LinearProgressIndicator>(
+                find.byType(LinearProgressIndicator))
+            .map((bar) => bar.value),
+        [0, .2, .5, .8]);
+  });
+
   testWidgets('airport link opens the website for its card', (tester) async {
     const channel = MethodChannel('plugins.flutter.io/url_launcher');
     final launches = <MethodCall>[];

@@ -64,23 +64,22 @@ def vector(color, secondary, monochrome=False):
     return f'<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="{size}" android:viewportHeight="{size}"><group android:scaleX="{factor}" android:scaleY="{factor}" android:translateX="{x}" android:translateY="{y}"><path android:fillColor="{color}" android:fillType="evenOdd" android:pathData="{outline}"/>{accents}</group></vector>\n'
 
 
-for client in ('android', 'root'):
-    res = ROOT / client / 'android/app/src/main/res'
-    (res / 'drawable/ic_launcher_monochrome.xml').write_text(vector('#000000', '#000000', True))
-    (res / 'drawable/ic_launcher_foreground.xml').write_text(vector(PRIMARY, SECONDARY))
-    (res / 'values/colors.xml').write_text('<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n')
-    for version in (26, 33):
-        mono = '<monochrome android:drawable="@drawable/ic_launcher_monochrome"/>' if version == 33 else ''
-        for suffix in ('', '_round'):
-            (res / f'mipmap-anydpi-v{version}/ic_launcher{suffix}.xml').write_text(f'<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ic_launcher_background"/><foreground android:drawable="@drawable/ic_launcher_foreground"/>{mono}</adaptive-icon>\n')
-    cairosvg.svg2png(bytestring=svg(PRIMARY, SECONDARY).encode(), write_to=str(res / 'drawable-nodpi/ic_launcher_brand.png'), output_width=1024, output_height=1024)
-    cairosvg.svg2png(bytestring=svg('#000000', '#000000').encode(), write_to=str(res / 'drawable-nodpi/ic_launcher_brand_monochrome.png'), output_width=1024, output_height=1024)
-    for density, pixels in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
-        for suffix in ('', '_round'):
-            cairosvg.svg2png(bytestring=svg(PRIMARY, SECONDARY, BACKGROUND, ANDROID_OCCUPANCY).encode(), write_to=str(res / f'mipmap-{density}/ic_launcher{suffix}.png'), output_width=pixels, output_height=pixels)
+res = ROOT / 'android/android/app/src/main/res'
+(res / 'drawable/ic_launcher_monochrome.xml').write_text(vector('#000000', '#000000', True))
+(res / 'drawable/ic_launcher_foreground.xml').write_text(vector(PRIMARY, SECONDARY))
+(res / 'values/colors.xml').write_text('<resources>\n    <color name="ic_launcher_background">#FFFFFF</color>\n</resources>\n')
+for version in (26, 33):
+    mono = '<monochrome android:drawable="@drawable/ic_launcher_monochrome"/>' if version == 33 else ''
+    for suffix in ('', '_round'):
+        (res / f'mipmap-anydpi-v{version}/ic_launcher{suffix}.xml').write_text(f'<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ic_launcher_background"/><foreground android:drawable="@drawable/ic_launcher_foreground"/>{mono}</adaptive-icon>\n')
+cairosvg.svg2png(bytestring=svg(PRIMARY, SECONDARY).encode(), write_to=str(res / 'drawable-nodpi/ic_launcher_brand.png'), output_width=1024, output_height=1024)
+cairosvg.svg2png(bytestring=svg('#000000', '#000000').encode(), write_to=str(res / 'drawable-nodpi/ic_launcher_brand_monochrome.png'), output_width=1024, output_height=1024)
+for density, pixels in [('mdpi', 48), ('hdpi', 72), ('xhdpi', 96), ('xxhdpi', 144), ('xxxhdpi', 192)]:
+    for suffix in ('', '_round'):
+        cairosvg.svg2png(bytestring=svg(PRIMARY, SECONDARY, BACKGROUND, ANDROID_OCCUPANCY).encode(), write_to=str(res / f'mipmap-{density}/ic_launcher{suffix}.png'), output_width=pixels, output_height=pixels)
 
 # Render the same fixed tile for the Windows launcher.
 image = Image.open(BytesIO(cairosvg.svg2png(bytestring=svg(PRIMARY, SECONDARY, BACKGROUND, .7).encode()))).convert('RGBA')
 image.save(ROOT / 'windows/mclash/windows/runner/resources/app_icon.ico', sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)])
 (ROOT / 'assets/app-icon.svg').write_text(svg(PRIMARY, SECONDARY))
-print('Packaged Android, Root and Windows app icons.')
+print('Packaged Android and Windows app icons.')
