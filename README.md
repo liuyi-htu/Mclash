@@ -4,9 +4,10 @@
 
 ## 支持平台
 
-| 版本 | 运行方式 | <br> 
-| --- | --- |裸内核| <br>
-| Android | VPN 无需 Root，授权 Root 后可使用 TUN / TProxy 和热点共享，Root版裸内核运行 | <br> 
+| 版本 | 运行方式 |裸内核|
+
+| Android | VPN 无需 Root，授权 Root 后可使用 TUN / TProxy 和热点共享，Root版裸内核运行 |
+
 | Windows | 支持系统代理和 TUN，裸内核运行 |
 
 ## 下载
