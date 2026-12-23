@@ -446,8 +446,7 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                         )),
                 child: const Text('删除')),
           FilledButton(
-              onPressed: _picking ? null : _save,
-              child: const Text('保存')),
+              onPressed: _picking ? null : _save, child: const Text('保存')),
         ],
       ),
     );

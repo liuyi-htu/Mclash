@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mclash/app_appearance.dart';
 import 'package:mclash/config_page.dart';
 import 'package:mclash/config_qr_value.dart';
 import 'package:mclash/models.dart';
@@ -180,6 +181,8 @@ void main() {
             : null);
 
         await tester.pumpWidget(MaterialApp(
+          theme:
+              buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
           home: ConfigPage(
               proxyRunning: false,
               service: service,

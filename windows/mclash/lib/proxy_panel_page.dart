@@ -620,19 +620,19 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                                               group.name,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style:
-                                                  InterfaceTheme.isStandard(context)
-                                                      ? Theme.of(context)
-                                                          .textTheme
-                                                          .titleLarge
-                                                      : Theme.of(context)
-                                                          .textTheme
-                                                          .titleLarge
-                                                          ?.copyWith(
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            fontSize: 18,
-                                                          ),
+                                              style: InterfaceTheme.isStandard(
+                                                      context)
+                                                  ? Theme.of(context)
+                                                      .textTheme
+                                                      .titleLarge
+                                                  : Theme.of(context)
+                                                      .textTheme
+                                                      .titleLarge
+                                                      ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        fontSize: 18,
+                                                      ),
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
@@ -984,9 +984,7 @@ class _ProxyGroupButton extends StatelessWidget {
 
     return GlassSurface(
       proxy: true,
-      borderSide: standard
-          ? null
-          : pulsePanelCardShape(context).side,
+      borderSide: standard ? null : pulsePanelCardShape(context).side,
       child: InkWell(
         borderRadius: cardRadius,
         onTapDown: (details) => tapOrigin = details.globalPosition,

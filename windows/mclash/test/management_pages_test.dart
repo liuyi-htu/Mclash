@@ -2,13 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/add_action_button.dart';
 import 'package:mclash/add_node_page.dart';
+import 'package:mclash/app_appearance.dart';
 import 'package:mclash/dialog_typography.dart';
 import 'package:mclash/management_style.dart';
 
 void main() {
   testWidgets('shared dialogs and management cards use Root control weights',
       (tester) async {
-    final theme = ThemeData(useMaterial3: true);
+    final theme =
+        buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash);
     await tester.pumpWidget(MaterialApp(
       theme: theme.copyWith(
         textTheme: theme.textTheme.copyWith(
@@ -52,6 +54,7 @@ void main() {
     ]) {
       tester.view.physicalSize = scenario.$1;
       await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(scenario.$2),

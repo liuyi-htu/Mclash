@@ -336,7 +336,7 @@ void main() {
       await tester.pumpAndSettle();
       final title =
           tester.widget<Text>(find.byKey(const ValueKey('pulse-page-title')));
-      expect(title.style!.fontSize, 23);
+      expect(title.style!.fontSize, style == InterfaceStyle.material ? 22 : 23);
     }
   });
 }
