@@ -125,7 +125,7 @@ class CoreUpdateDialogContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DialogTypography(
           child: SettingsSheetContent(
-        title: const Text('更新内核', style: TextStyle(fontSize: 18)),
+        title: Text('更新内核', style: pulseDialogTitleStyle(context)),
         content:
             SizedBox(width: 400, child: SingleChildScrollView(child: panel)),
       ));

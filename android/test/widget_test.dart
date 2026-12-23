@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/main.dart';
 import 'package:mclash/core/models.dart';
 import 'package:mclash/pages/config_page.dart';
+import 'package:mclash/shared/add_action_button.dart';
 import 'package:mclash/shared/app_appearance.dart';
 
 void main() {
@@ -96,6 +97,8 @@ void main() {
     await tester.pumpAndSettle();
     final developer = find.text('开发者选项');
     final about = find.text('关于 Mclash');
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -240));
+    await tester.pumpAndSettle();
     final aboutCard = find.ancestor(of: about, matching: find.byType(Card));
     expect(find.descendant(of: aboutCard, matching: developer), findsOneWidget);
     expect(
@@ -108,6 +111,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
+    final settingsButton = find.byType(AddActionIcon);
+    expect(settingsButton, findsOneWidget);
+    expect(tester.getSize(settingsButton), const Size(48, 48));
 
     expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();
@@ -125,6 +131,8 @@ void main() {
     await tester.pumpWidget(const MclashApp());
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -240));
     await tester.pumpAndSettle();
     expect(find.text('内核连接设置'), findsNothing);
     await tester.tap(find.text('开发者选项'));
@@ -159,6 +167,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -240));
+    await tester.pumpAndSettle();
     expect(find.text('调试日志'), findsNothing);
     await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
@@ -192,9 +202,7 @@ void main() {
     Future<void> openSettings() async {
       await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
-      expect(toggle, findsNothing);
-      await tester.tap(find.text('主题设置'));
-      await tester.pumpAndSettle();
+      expect(toggle, findsOneWidget);
     }
 
     await tester.pumpWidget(const MclashApp());
@@ -225,8 +233,6 @@ void main() {
     await tester.pumpWidget(const MclashApp());
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('主题设置'));
     await tester.pumpAndSettle();
     final toggle = find.byKey(const ValueKey('hide-from-recents'));
     bool enabled() => tester.widget<SwitchListTile>(toggle).value;
@@ -266,8 +272,8 @@ void main() {
                 of: find.text(label), matching: find.byType(Card))),
         ];
     const vpnCardLabels = ['代理模式', 'VPN 参数', '界面风格', '关于 Mclash'];
-    const rootCardLabels = ['代理模式', '网络共享', '更新内核', '界面风格', '关于 Mclash'];
-    final miuixVpnCardBounds = settingsCardBounds(vpnCardLabels);
+    final vpnCardBounds = settingsCardBounds(vpnCardLabels);
+    expect(vpnCardBounds[0], vpnCardBounds[1]);
     Rect entryBounds(String label) =>
         tester.getRect(find.widgetWithText(SettingsCard, label));
     final vpnEntryBounds = entryBounds('VPN 参数');
@@ -281,6 +287,7 @@ void main() {
     final vpnParameters = find.text('VPN 参数');
     final vpnCard =
         find.ancestor(of: vpnParameters, matching: find.byType(Card));
+    expect(find.descendant(of: vpnCard, matching: modeRow), findsOneWidget);
     expect(find.descendant(of: vpnCard, matching: lan), findsOneWidget);
     expect(find.descendant(of: vpnCard, matching: ipv6), findsOneWidget);
     double? labelSize(String title) => tester
@@ -321,7 +328,7 @@ void main() {
       expect(tester.getSize(boot).height, rowHeight);
       expect(find.text('网络共享'), findsOneWidget);
       expect(entryBounds('网络共享'), vpnEntryBounds);
-      expect(settingsCardBounds(['网络共享']).single, miuixVpnCardBounds[1]);
+      expect(settingsCardBounds(['网络共享']).single, vpnCardBounds[1]);
       expect(find.text('更新内核'), findsOneWidget);
       expect(find.text('Mihomo'), findsNothing);
       expect(find.text('VPN 参数'), findsNothing);
@@ -333,7 +340,6 @@ void main() {
     expect(bootAutoStart, isTrue);
     expect(androidSettings['bypassLan'], isFalse);
     expect(tester.widget<SwitchListTile>(ipv6).value, isFalse);
-    final miuixRootCardBounds = settingsCardBounds(rootCardLabels);
     await tester.tap(mode);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey(AndroidProxyTransport.vpn)));
@@ -350,23 +356,10 @@ void main() {
     final appearance = AppearanceScope.maybeOf(tester.element(mode))!;
     appearance.preview(style: InterfaceStyle.material);
     await tester.pumpAndSettle();
-    expect(settingsCardBounds(vpnCardLabels), miuixVpnCardBounds);
-    expect(entryBounds('VPN 参数'), vpnEntryBounds);
-    for (final row in [modeRow, styleRow, lan, ipv6]) {
-      expect(tester.getSize(row).height, rowHeight);
-    }
-    double leftOf(String label) => tester.getTopLeft(find.text(label)).dx;
-    expect(leftOf('绕过局域网'), leftOf('VPN 参数'));
-    expect(leftOf('IPv6'), leftOf('VPN 参数'));
     await tester.tap(mode);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey(AndroidProxyTransport.tproxy)));
     await tester.pumpAndSettle();
-    expect(settingsCardBounds(rootCardLabels), miuixRootCardBounds);
-    expect(entryBounds('网络共享'), vpnEntryBounds);
-    expect(tester.getSize(boot).height, rowHeight);
-    expect(leftOf('开机自启'), leftOf('更新内核'));
-    expect(labelSize('开机自启'), labelSize('更新内核'));
     expect(tester.widget<SwitchListTile>(boot).value, isTrue);
     expect(find.text('Mihomo'), findsNothing);
     expect(nativeCalls.where(['start', 'stop', 'restart'].contains), isEmpty);
@@ -390,7 +383,7 @@ void main() {
     });
     await tester.pumpWidget(const MclashApp());
     await tester.pumpAndSettle();
-    await tester.tap(find.text('未启动'));
+    await tester.tap(find.byTooltip('启动服务'));
     await tester.pumpAndSettle();
     expect(nativeCalls, contains('prepareVpn'));
     expect(nativeCalls, isNot(contains('start')));
@@ -560,6 +553,8 @@ void main() {
     final about = find.text('关于 Mclash');
     await tester.scrollUntilVisible(about, 120,
         scrollable: find.byType(Scrollable).last);
+    await tester.drag(find.byType(Scrollable).last, const Offset(0, -160));
+    await tester.pumpAndSettle();
     await tester.tap(about);
     await tester.pumpAndSettle();
 

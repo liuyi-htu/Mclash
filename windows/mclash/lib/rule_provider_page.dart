@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'add_action_button.dart';
 import 'management_style.dart';
 import 'rule_provider_management.dart';
-import 'glass_style.dart';
 
 class RuleProviderPage extends StatefulWidget {
   const RuleProviderPage(
@@ -50,11 +49,8 @@ class _RuleProviderPageState extends State<RuleProviderPage> {
         context: context,
         builder: (context) => DialogTypography(
                 child: AlertDialog(
-              title: Text('删除规则集 $name？',
-                  style: Theme.of(context)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontSize: 18)),
+              title:
+                  Text('删除规则集 $name？', style: pulseDialogTitleStyle(context)),
               actions: [
                 DestructiveActionButton(
                     onPressed: () => Navigator.pop(context, true),
@@ -200,10 +196,7 @@ Future<void> _providerDialog(
                         child: DialogTypography(
                             child: AlertDialog(
                           title: Text(initialName == null ? '新增规则集' : '编辑规则集',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .titleMedium
-                                  ?.copyWith(fontSize: 18)),
+                              style: pulseDialogTitleStyle(context)),
                           content: SizedBox(
                               width: 420,
                               child: SingleChildScrollView(
@@ -256,7 +249,6 @@ Future<void> _providerDialog(
                                   ]))),
                           actions: [
                             FilledButton(
-                                style: MiuixTheme.saveButtonStyle(context),
                                 onPressed: !editable
                                     ? null
                                     : () async {

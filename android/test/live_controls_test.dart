@@ -297,39 +297,6 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Miuix node delays keep their latency color when selected',
-      (tester) async {
-    controller.savedDelays =
-        '{"version":1,"results":{"Node A":80,"Node B":450}}';
-    controller.measuredDelay = 450;
-    final grid = find.byType(GridView);
-    Color? delayColor(String delay) => tester
-        .widget<Text>(find.descendant(of: grid, matching: find.text(delay)))
-        .style!
-        .color;
-
-    for (final brightness in Brightness.values) {
-      await tester.pumpWidget(MaterialApp(
-        theme: buildPulseTheme(brightness, style: InterfaceStyle.miuix),
-        home: const ProxyPanelPage(proxyRunning: true),
-      ));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Test group'));
-      await tester.pumpAndSettle();
-      expect(find.text('SELECT · 1/2'), findsOneWidget);
-      expect(delayColor('80ms'), const Color(0xFF36A269));
-      expect(delayColor('450ms'), const Color(0xFFB78018));
-
-      await tester
-          .tap(find.descendant(of: grid, matching: find.text('Node B')));
-      await tester.pumpAndSettle();
-      expect(find.text('SELECT · 2/2'), findsOneWidget);
-      expect(delayColor('80ms'), const Color(0xFF36A269));
-      expect(delayColor('450ms'), const Color(0xFFB78018));
-      await tester.pumpWidget(const SizedBox());
-    }
-  });
-
   testWidgets('phone group and node cards stay in two columns at large text',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -516,45 +483,11 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('Miuix group cards match node card edges', (tester) async {
-    RoundedRectangleBorder cardShape(Finder label) => tester
-        .widget<Material>(find
-            .ancestor(
-              of: label,
-              matching: find.byWidgetPredicate((widget) =>
-                  widget is Material && widget.shape is RoundedRectangleBorder),
-            )
-            .first)
-        .shape! as RoundedRectangleBorder;
-
-    for (final brightness in Brightness.values) {
-      await tester.pumpWidget(MaterialApp(
-        theme: buildPulseTheme(brightness, style: InterfaceStyle.miuix),
-        home: const ProxyPanelPage(proxyRunning: true),
-      ));
-      await tester.pumpAndSettle();
-      final group = find.text('Test group');
-      final groupShape = cardShape(group);
-      await tester.tap(group);
-      await tester.pumpAndSettle();
-
-      final nodes = find.byType(GridView);
-      for (final node in ['Node A', 'Node B']) {
-        final nodeShape =
-            cardShape(find.descendant(of: nodes, matching: find.text(node)));
-        expect(nodeShape.side.style, BorderStyle.solid);
-        expect(groupShape, nodeShape);
-      }
-      await tester.pumpWidget(const SizedBox());
-    }
-  });
-
   testWidgets('group card follows the original light and dark border',
       (tester) async {
     for (final brightness in Brightness.values) {
-      final theme = ThemeData(
-          colorScheme: ColorScheme.fromSeed(
-              seedColor: Colors.teal, brightness: brightness));
+      final theme = buildPulseTheme(brightness,
+          style: InterfaceStyle.mclash, seedColor: Colors.teal);
       await tester.pumpWidget(MaterialApp(
         theme: theme,
         home: const ProxyPanelPage(proxyRunning: true),
@@ -567,7 +500,7 @@ void main() {
       expect(
         border.top,
         brightness == Brightness.dark
-            ? BorderSide.none
+            ? BorderSide(color: theme.colorScheme.outlineVariant)
             : BorderSide(
                 color: theme.colorScheme.primary.withValues(alpha: .18)),
       );

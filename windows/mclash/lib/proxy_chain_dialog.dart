@@ -19,13 +19,8 @@ Future<List<String>?> _selectNodes(BuildContext context, String title,
               final media = MediaQuery.of(context);
               return DialogTypography(
                   child: AlertDialog(
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20)),
-                title: Text(title,
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontSize: 18)),
+                shape: pulseDialogShape(context, radius: 20),
+                title: Text(title, style: pulseDialogTitleStyle(context)),
                 scrollable: true,
                 content: SizedBox(
                   width: 480,
@@ -42,7 +37,8 @@ Future<List<String>?> _selectNodes(BuildContext context, String title,
                           prefixIcon: const Icon(Icons.search),
                           filled: true,
                           border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(14),
+                            borderRadius: BorderRadius.circular(
+                                InterfaceTheme.isStandard(context) ? 4 : 14),
                             borderSide: BorderSide.none,
                           ),
                         ),
@@ -198,12 +194,8 @@ Future<bool> showProxyChainDialog({
                     child: DialogTypography(
                         child: AlertDialog(
                       title: Text(prepend ? '链式节点' : '添加后置代理',
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontSize: 18)),
-                      shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(20)),
+                          style: pulseDialogTitleStyle(context)),
+                      shape: pulseDialogShape(context, radius: 20),
                       content: SizedBox(
                         width: 480,
                         child: SingleChildScrollView(
@@ -385,7 +377,6 @@ Future<bool> showProxyChainDialog({
                       ),
                       actions: [
                         FilledButton(
-                          style: MiuixTheme.saveButtonStyle(context),
                           onPressed: !ProxyEditAccess.allowed(context) ||
                                   saving ||
                                   (other.isEmpty && initialNodes.isEmpty) ||

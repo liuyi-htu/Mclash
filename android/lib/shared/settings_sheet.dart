@@ -1,4 +1,9 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+
+import 'app_appearance.dart';
+import 'glass_style.dart';
 
 /// Matches the theme sheet's bottom-up route while respecting busy PopScopes.
 /// Awaiting removal also keeps text controllers alive during the exit animation.
@@ -9,9 +14,12 @@ Future<T?> showSettingsSheet<T>({
 }) async {
   final navigator = Navigator.of(context, rootNavigator: true);
   final theme = Theme.of(context);
+  final glass = !InterfaceTheme.isStandard(context) &&
+      (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
   final route = ModalBottomSheetRoute<T>(
     builder: (sheetContext) => _SettingsSheetFrame(
       dismissible: barrierDismissible,
+      glass: glass,
       child: builder(sheetContext),
     ),
     capturedThemes:
@@ -23,7 +31,9 @@ Future<T?> showSettingsSheet<T>({
     // Our handle uses maybePop, just like tapping outside or pressing Back.
     enableDrag: false,
     showDragHandle: false,
-    backgroundColor: theme.colorScheme.surfaceContainerLow,
+    backgroundColor:
+        glass ? Colors.transparent : theme.colorScheme.surfaceContainerLow,
+    elevation: glass ? 0 : null,
     constraints: const BoxConstraints(maxWidth: 640),
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     settings: const RouteSettings(name: 'settings-sheet'),
@@ -34,9 +44,14 @@ Future<T?> showSettingsSheet<T>({
 }
 
 class _SettingsSheetFrame extends StatefulWidget {
-  const _SettingsSheetFrame({required this.child, required this.dismissible});
+  const _SettingsSheetFrame({
+    required this.child,
+    required this.dismissible,
+    this.glass = false,
+  });
   final Widget child;
   final bool dismissible;
+  final bool glass;
   @override
   State<_SettingsSheetFrame> createState() => _SettingsSheetFrameState();
 }
@@ -91,6 +106,35 @@ class _SettingsSheetFrameState extends State<_SettingsSheetFrame> {
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [handle, Flexible(child: widget.child)]);
+          final inner = SafeArea(top: false, child: contents);
+          final theme = Theme.of(context);
+          final dark = theme.brightness == Brightness.dark;
+          final colors = theme.colorScheme;
+          final framed = widget.glass
+              ? ClipRRect(
+                  borderRadius:
+                      const BorderRadius.vertical(top: Radius.circular(24)),
+                  child: BackdropFilter(
+                    filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: colors.surfaceContainerLow
+                            .withValues(alpha: dark ? .62 : .58),
+                        borderRadius:
+                            const BorderRadius.vertical(top: Radius.circular(24)),
+                        border: Border.all(
+                          color: colors.outlineVariant
+                              .withValues(alpha: dark ? .75 : .85),
+                        ),
+                      ),
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: inner,
+                      ),
+                    ),
+                  ),
+                )
+              : inner;
           return AnimatedPadding(
             padding: EdgeInsets.only(bottom: keyboard),
             duration: MediaQuery.disableAnimationsOf(context)
@@ -99,10 +143,61 @@ class _SettingsSheetFrameState extends State<_SettingsSheetFrame> {
             curve: Curves.easeOut,
             child: ConstrainedBox(
                 constraints: BoxConstraints(maxHeight: available),
-                child: SafeArea(top: false, child: contents)),
+                child: framed),
           );
         },
       );
+}
+
+/// Shared frosted glass wrapper for modal bottom sheets when glass effect is on.
+Widget glassModalSheetFrame(
+  BuildContext context, {
+  required Widget child,
+  bool showHandle = true,
+}) {
+  final glass = !InterfaceTheme.isStandard(context) &&
+      (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
+  if (!glass) return child;
+  final theme = Theme.of(context);
+  final dark = theme.brightness == Brightness.dark;
+  final colors = theme.colorScheme;
+  final content = showHandle
+      ? Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Container(
+              width: 32,
+              height: 4,
+              decoration: BoxDecoration(
+                color: colors.onSurfaceVariant.withValues(alpha: .4),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Flexible(child: child),
+          ],
+        )
+      : child;
+  return ClipRRect(
+    borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+    child: BackdropFilter(
+      filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: colors.surfaceContainerLow.withValues(alpha: dark ? .62 : .58),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border.all(
+            color: colors.outlineVariant.withValues(alpha: dark ? .75 : .85),
+          ),
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: content,
+        ),
+      ),
+    ),
+  );
 }
 
 /// Shared title, scrollable body and actions for settings sheets.

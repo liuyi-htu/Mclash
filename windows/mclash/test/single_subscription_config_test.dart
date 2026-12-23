@@ -72,8 +72,9 @@ void main() {
       expect(find.text('添加机场'), findsOneWidget);
       expect(find.text('订阅管理'), findsNothing);
       expect(find.widgetWithText(TextField, '机场名称'), findsOneWidget);
-      expect(tester.widget<Text>(find.text('添加机场')).style?.fontWeight,
-          FontWeight.normal);
+      final airportTitle = find.text('添加机场');
+      expect(DefaultTextStyle.of(tester.element(airportTitle)).style.fontWeight,
+          FontWeight.w600);
       expect(
           tester
               .widget<TextField>(find.widgetWithText(TextField, '机场名称'))

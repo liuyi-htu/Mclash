@@ -7,6 +7,7 @@ import '../shared/app_appearance.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -585,26 +586,21 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                           'now': item.now
                         },
                     });
-                    return SafeArea(
-                      child: Center(
-                        child: DialogTypography(
-                            child: Dialog(
-                          insetPadding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 28,
-                          ),
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(
-                              maxWidth: 960,
-                              maxHeight:
-                                  MediaQuery.sizeOf(context).height * 0.8,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
+                    final glass = !InterfaceTheme.isStandard(context) &&
+                        (AppearanceScope.maybeOf(context)?.translucentBars ??
+                            false);
+                    final dark = Theme.of(context).brightness == Brightness.dark;
+                    final dialogBody = ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: 960,
+                        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
                                   Row(
                                     children: [
                                       Expanded(
@@ -616,13 +612,19 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                                               group.name,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleLarge
-                                                  ?.copyWith(
-                                                    fontWeight: FontWeight.w600,
-                                                    fontSize: 18,
-                                                  ),
+                                              style:
+                                                  InterfaceTheme.isStandard(context)
+                                                      ? Theme.of(context)
+                                                          .textTheme
+                                                          .titleLarge
+                                                      : Theme.of(context)
+                                                          .textTheme
+                                                          .titleLarge
+                                                          ?.copyWith(
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            fontSize: 18,
+                                                          ),
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
@@ -729,8 +731,49 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                                 ],
                               ),
                             ),
+                          );
+                    final dialogCard = glass
+                        ? ClipRRect(
+                            borderRadius: BorderRadius.circular(20),
+                            child: BackdropFilter(
+                              filter: ui.ImageFilter.blur(
+                                sigmaX: 12,
+                                sigmaY: 12,
+                              ),
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: colors.surfaceContainerLow.withValues(
+                                    alpha: dark ? .62 : .58,
+                                  ),
+                                  borderRadius: BorderRadius.circular(20),
+                                  border: Border.all(
+                                    color: colors.outlineVariant.withValues(
+                                      alpha: dark ? .75 : .85,
+                                    ),
+                                  ),
+                                ),
+                                child: Material(
+                                  type: MaterialType.transparency,
+                                  child: dialogBody,
+                                ),
+                              ),
+                            ),
+                          )
+                        : dialogBody;
+                    return SafeArea(
+                      child: Center(
+                        child: DialogTypography(
+                          child: Dialog(
+                            backgroundColor: glass ? Colors.transparent : null,
+                            elevation: glass ? 0 : null,
+                            clipBehavior: glass ? Clip.antiAlias : Clip.none,
+                            insetPadding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 28,
+                            ),
+                            child: dialogCard,
                           ),
-                        )),
+                        ),
                       ),
                     );
                   },
@@ -776,7 +819,24 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
         ),
       ],
       child: !widget.proxyRunning
-          ? const _StoppedHint()
+          ? Builder(
+              builder: (context) => CustomScrollView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                        top: PulseScrollingPage.topInsetOf(context),
+                        bottom: MediaQuery.paddingOf(context).bottom,
+                      ),
+                      child: const _StoppedHint(),
+                    ),
+                  ),
+                  const PulseCollapseSlack(),
+                ],
+              ),
+            )
           : _ProxyTab(
               groups: [
                 for (final group in _groups)
@@ -873,25 +933,39 @@ class _ProxyTab extends StatelessWidget {
         MediaQuery.sizeOf(context).width <= 768 && groups.length > 1;
     final hasCompactIcon =
         compactIcons && groups.any((group) => group.icon != null);
+    final topInset = PulseScrollingPage.topInsetOf(context);
     return RefreshIndicator(
+      edgeOffset: topInset,
       onRefresh: onRefresh,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           if (loading && groups.isEmpty)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
-              child: Center(child: CircularProgressIndicator()),
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: topInset,
+                  bottom: MediaQuery.paddingOf(context).bottom,
+                ),
+                child: const Center(child: CircularProgressIndicator()),
+              ),
             )
           else if (groups.isEmpty)
-            const SliverFillRemaining(
+            SliverFillRemaining(
               hasScrollBody: false,
-              child: _EmptyGroups(),
+              child: Padding(
+                padding: EdgeInsets.only(
+                  top: topInset,
+                  bottom: MediaQuery.paddingOf(context).bottom,
+                ),
+                child: const _EmptyGroups(),
+              ),
             )
           else
             SliverPadding(
               padding: EdgeInsets.fromLTRB(
-                  18, 10, 18, 24 + MediaQuery.paddingOf(context).bottom),
+                  18, topInset + 10, 18, 24 + MediaQuery.paddingOf(context).bottom),
               sliver: SliverLayoutBuilder(
                 builder: (context, constraints) => SliverGrid.builder(
                   itemCount: groups.length,
@@ -915,6 +989,7 @@ class _ProxyTab extends StatelessWidget {
                 ),
               ),
             ),
+          const PulseCollapseSlack(),
         ],
       ),
     );
@@ -968,19 +1043,25 @@ class _ProxyGroupButton extends StatelessWidget {
     final rightIcon = group.iconPosition == GroupIconPosition.right ||
         group.iconPosition == null && compactIcon;
     final iconSize = compactIcon ? 40.0 : 24.0;
+    final standard = InterfaceTheme.isStandard(context);
+    final cardRadius = BorderRadius.circular(standard ? 12 : 20);
 
+    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
     return GlassSurface(
       proxy: true,
-      borderSide:
-          MiuixTheme.of(context) ? null : pulsePanelCardShape(context).side,
+      blur: glass,
+      showShadow: false,
+      borderSide: standard || glass
+          ? null
+          : pulsePanelCardShape(context).side,
       child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: cardRadius,
         onTapDown: (details) => tapOrigin = details.globalPosition,
         onTap: () => onTap(tapOrigin),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: cardRadius,
           ),
           child: Stack(
             fit: StackFit.expand,
@@ -1014,11 +1095,13 @@ class _ProxyGroupButton extends StatelessWidget {
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    height: 1.45,
-                                  ),
+                                  style: InterfaceTheme.isStandard(context)
+                                      ? Theme.of(context).textTheme.titleMedium
+                                      : const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                          height: 1.45,
+                                        ),
                                 ))),
                         if (!compactIcon &&
                             rightIcon &&
@@ -1125,16 +1208,23 @@ class _NodeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final foreground = selected ? colors.primary : colors.onSurface;
+    final standard = InterfaceTheme.isStandard(context);
+    final foreground = selected
+        ? (standard ? colors.onPrimaryContainer : colors.primary)
+        : colors.onSurface;
+    final cardRadius = BorderRadius.circular(standard ? 12 : 20);
 
+    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
     return Semantics(
         selected: selected,
         button: true,
         child: GlassSurface(
           proxy: true,
           selected: selected,
+          blur: glass,
+          showShadow: false,
           child: InkWell(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: cardRadius,
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1165,8 +1255,11 @@ class _NodeButton extends StatelessWidget {
                             ? Icons.check_circle_rounded
                             : Icons.flash_on_rounded,
                         size: 19,
-                        color:
-                            selected ? colors.primary : colors.onSurfaceVariant,
+                        color: selected
+                            ? (InterfaceTheme.isStandard(context)
+                                ? colors.onPrimaryContainer
+                                : colors.primary)
+                            : colors.onSurfaceVariant,
                       ),
                     ],
                   ),
@@ -1220,8 +1313,8 @@ class _DelayText extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: selected && !MiuixTheme.of(context)
-            ? colors.primary
+        color: selected && InterfaceTheme.isStandard(context)
+            ? colors.onPrimaryContainer
             : _delayColor(colors, delay),
         fontSize: 12,
         fontWeight: FontWeight.normal,

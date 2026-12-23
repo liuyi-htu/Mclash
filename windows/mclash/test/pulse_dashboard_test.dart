@@ -26,6 +26,10 @@ void main() {
     expect(find.text('全部检测'), findsNothing);
     expect(find.textContaining('出口节点'), findsNothing);
     expect(find.text('1 MB/s'), findsOneWidget);
+    expect(find.text('运行模式'), findsOneWidget);
+    expect(find.text('网络速度'), findsNothing);
+    expect(find.text('出站'), findsNothing);
+    expect(find.byType(Card), findsNWidgets(2));
     await tester.tap(find.text('全局'));
     expect(selected, 'global');
     await tester.tap(find.descendant(

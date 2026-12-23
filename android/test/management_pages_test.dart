@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/add_action_button.dart';
 import 'package:mclash/shared/add_node_page.dart';
 import 'package:mclash/shared/dialog_typography.dart';
@@ -8,14 +9,16 @@ import 'package:mclash/shared/management_style.dart';
 void main() {
   testWidgets('shared dialogs and management cards use Root control weights',
       (tester) async {
-    final theme = ThemeData(useMaterial3: true);
-    await tester.pumpWidget(MaterialApp(
-      theme: theme.copyWith(
-        textTheme: theme.textTheme.copyWith(
-          titleMedium: const TextStyle(fontWeight: FontWeight.w600),
-          labelLarge: const TextStyle(fontWeight: FontWeight.w600),
-        ),
+    final base =
+        buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash);
+    final theme = base.copyWith(
+      textTheme: base.textTheme.copyWith(
+        titleMedium: const TextStyle(fontWeight: FontWeight.w600),
+        labelLarge: const TextStyle(fontWeight: FontWeight.w600),
       ),
+    );
+    await tester.pumpWidget(MaterialApp(
+      theme: theme,
       home: Scaffold(
         body: Column(children: [
           const ManagementCard(child: ListTile(title: Text('规则名称'))),
@@ -52,6 +55,7 @@ void main() {
     ]) {
       tester.view.physicalSize = scenario.$1;
       await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             textScaler: TextScaler.linear(scenario.$2),

@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 
 import '../core/models.dart';
 import '../services/native_proxy_service.dart';
+import '../shared/dialog_typography.dart';
 import '../shared/top_notice.dart';
-import '../shared/glass_style.dart';
 
 class AppSelectorPage extends StatefulWidget {
   const AppSelectorPage({super.key, this.proxyRunning = false});
@@ -96,24 +96,18 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('分应用代理',
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontSize: 18)),
+        title: Text('分应用代理', style: pulseDialogTitleStyle(context)),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 10),
             child: FilledButton.tonalIcon(
               onPressed: _saving || _loading ? null : _save,
-              style: MiuixTheme.saveButtonStyle(
-                  context,
-                  FilledButton.styleFrom(
-                      textStyle: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.copyWith(fontSize: 14),
-                      padding: const EdgeInsets.symmetric(horizontal: 12))),
+              style: FilledButton.styleFrom(
+                  textStyle: Theme.of(context)
+                      .textTheme
+                      .bodyMedium
+                      ?.copyWith(fontSize: 14),
+                  padding: const EdgeInsets.symmetric(horizontal: 12)),
               icon: _saving
                   ? const SizedBox.square(
                       dimension: 17,

@@ -3,9 +3,7 @@ import 'dart:io';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mclash/add_action_button.dart';
 import 'package:mclash/app_appearance.dart';
-import 'package:mclash/glass_style.dart';
 import 'package:mclash/pulse_dashboard.dart';
 
 class _RecordingController extends AppearanceController {
@@ -31,11 +29,11 @@ void main() {
     final controller = AppearanceController(fileProvider: () async => file);
     addTearDown(controller.dispose);
     await controller.load();
-    expect(controller.style, InterfaceStyle.miuix);
+    expect(controller.style, InterfaceStyle.mclash);
     controller.preview(
         color: const Color(0xFF26745A),
         themeMode: ThemeMode.dark,
-        style: InterfaceStyle.miuix);
+        style: InterfaceStyle.mclash);
     final first = controller.save();
     controller.preview(themeMode: ThemeMode.light);
     final second = controller.save();
@@ -46,13 +44,9 @@ void main() {
     expect(reopened.color, const Color(0xFF26745A));
     expect(reopened.themeMode, ThemeMode.light);
     expect(reopened.colorMode, ThemeColorMode.custom);
-    expect(reopened.style, InterfaceStyle.miuix);
-    for (final brightness in Brightness.values) {
-      final colors = reopened.themeFor(brightness).colorScheme;
-      expect(colors.primary.r, closeTo(colors.primary.g, .01));
-      expect(colors.primary.g, closeTo(colors.primary.b, .01));
-      expect(colors.secondary, colors.primary);
-    }
+    expect(reopened.style, InterfaceStyle.mclash);
+    expect(reopened.themeFor(Brightness.light).colorScheme.primary,
+        const Color(0xFF26745A));
     reopened.preview(style: InterfaceStyle.material);
     expect(reopened.themeFor(Brightness.light).colorScheme.primary,
         const Color(0xFF26745A));
@@ -105,7 +99,7 @@ void main() {
     addTearDown(controller.dispose);
     await controller.load();
     expect(controller.colorMode, ThemeColorMode.custom);
-    expect(controller.style, InterfaceStyle.miuix);
+    expect(controller.style, InterfaceStyle.mclash);
     controller.preview(colorMode: ThemeColorMode.system);
     await controller.save();
     final saved = jsonDecode(await file.readAsString()) as Map;
@@ -157,15 +151,6 @@ void main() {
     accent = null;
     await controller.refreshSystemColor();
     expect(primary(Brightness.light), fallback);
-    controller.preview(style: InterfaceStyle.miuix);
-    final lightTheme = controller.themeFor(Brightness.light);
-    expect(lightTheme.scaffoldBackgroundColor, const Color(0xFFF7F7F7));
-    expect(lightTheme.cardTheme.color, Colors.white);
-    expect(lightTheme.cardTheme.elevation, 0);
-    final darkTheme = controller.themeFor(Brightness.dark);
-    expect(darkTheme.brightness, Brightness.dark);
-    expect(darkTheme.scaffoldBackgroundColor, const Color(0xFF121212));
-    expect(darkTheme.cardTheme.color, const Color(0xFF202020));
   });
 
   testWidgets(
@@ -233,28 +218,29 @@ void main() {
 
     await tester.tap(styleMenu);
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey(InterfaceStyle.miuix)));
+    await tester.tap(find.byKey(const ValueKey(InterfaceStyle.mclash)));
     await tester.pumpAndSettle();
-    expect(controller.savedStyle, InterfaceStyle.miuix);
+    expect(controller.savedStyle, InterfaceStyle.mclash);
     expect(colorEntry, findsOneWidget);
     expect(displayMode, findsNothing);
     await tester.tap(colorEntry);
     await tester.pumpAndSettle();
-    expect(find.text('主题颜色'), findsNothing);
+    expect(find.text('主题颜色'), findsOneWidget);
 
     await tester.tap(displayMode);
     await tester.pumpAndSettle();
     final currentMode = find.byKey(const ValueKey(ThemeMode.system));
     final checked = find.descendant(
         of: currentMode, matching: find.byIcon(Icons.check_rounded));
-    expect(tester.widget<Icon>(checked).color, const Color(0xFF3482FF));
+    expect(tester.widget<Icon>(checked).color,
+        Theme.of(tester.element(currentMode)).colorScheme.primary);
     expect(
         tester
             .widget<Text>(
                 find.descendant(of: currentMode, matching: find.text('跟随系统')))
             .style!
             .color,
-        const Color(0xFF3482FF));
+        Theme.of(tester.element(currentMode)).colorScheme.primary);
     final otherMode = find.byKey(const ValueKey(ThemeMode.dark));
     expect(
       tester
@@ -274,9 +260,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(styleMenu);
     await tester.pumpAndSettle();
-    final currentStyle = find.byKey(const ValueKey(InterfaceStyle.miuix));
-    expect(tester.getTopRight(currentStyle).dx,
-        closeTo(tester.getTopRight(styleMenu).dx, 1));
+    final currentStyle = find.byKey(const ValueKey(InterfaceStyle.mclash));
+    expect(find.byKey(const ValueKey(InterfaceStyle.material)), findsOneWidget);
     expect(
         find.descendant(
             of: currentStyle, matching: find.byIcon(Icons.check_rounded)),
@@ -305,8 +290,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets(
-      'Miuix input focus uses blue and validation keeps its error color',
+  testWidgets('input focus uses primary and validation keeps its error color',
       (tester) async {
     for (final style in InterfaceStyle.values) {
       for (final brightness in Brightness.values) {
@@ -324,84 +308,20 @@ void main() {
         await tester.pumpAndSettle();
         final field = tester.widget<TextField>(find.byType(TextField));
         final decoration = field.decoration!;
-        final miuix = style == InterfaceStyle.miuix;
         expect(decoration.focusedBorder!.borderSide.color,
-            miuix ? const Color(0xFF3482FF) : theme.colorScheme.primary);
+            theme.colorScheme.primary);
         expect(decoration.enabledBorder!.borderSide.color,
             theme.colorScheme.outline);
         expect(decoration.focusedErrorBorder!.borderSide.color,
             theme.colorScheme.error);
-        expect(theme.inputDecorationTheme.focusedBorder?.borderSide.color,
-            miuix ? const Color(0xFF3482FF) : null);
+        expect(
+            theme.inputDecorationTheme.focusedBorder?.borderSide.color, isNull);
       }
     }
   });
 
-  testWidgets('Miuix settings rows extend their press area to the card edges',
+  testWidgets('Mclash and Material 3 share the page title size',
       (tester) async {
-    final controller = _RecordingController()
-      ..preview(style: InterfaceStyle.miuix);
-    addTearDown(controller.dispose);
-    var taps = 0;
-    final dropdown = find.byKey(const ValueKey('appearance-style-menu'));
-    final entry = find.widgetWithText(InkWell, '关于');
-    for (final brightness in Brightness.values) {
-      await tester.pumpWidget(AppearanceScope(
-        controller: controller,
-        child: MaterialApp(
-          theme: controller.themeFor(brightness),
-          home: Scaffold(
-            body: ListView(children: [
-              PulseSettingsGroup(children: [
-                const AppearanceTile(),
-                SettingsCard(
-                  icon: Icons.info_outline,
-                  title: '关于',
-                  onTap: () => taps++,
-                ),
-              ]),
-            ]),
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      final card = find.byType(Card);
-      final bounds = tester.getRect(card);
-      final dropdownBounds = tester.getRect(dropdown);
-      final entryBounds = tester.getRect(entry);
-      expect(tester.widget<Card>(card).clipBehavior, Clip.antiAlias);
-      expect(dropdownBounds.topLeft, bounds.topLeft);
-      expect(dropdownBounds.right, bounds.right);
-      expect(entryBounds.bottomRight, bounds.bottomRight);
-      expect(entryBounds.left, bounds.left);
-      expect(tester.widget<InkWell>(entry).borderRadius, isNull);
-
-      await tester.tapAt(entryBounds.bottomRight - const Offset(16, 4));
-      await tester.tapAt(dropdownBounds.topLeft + const Offset(16, 4));
-      await tester.pumpAndSettle();
-      final current = find.byKey(const ValueKey(InterfaceStyle.miuix));
-      final other = find.byKey(const ValueKey(InterfaceStyle.material));
-      final rowInk = find.descendant(of: dropdown, matching: find.byType(Ink));
-      expect(
-          (tester.widget<Ink>(rowInk).decoration as BoxDecoration?)?.color,
-          controller
-              .themeFor(brightness)
-              .colorScheme
-              .onSurface
-              .withValues(alpha: .08));
-      final firstOption = tester.getTopLeft(current).dy;
-      expect(firstOption, greaterThan(dropdownBounds.top));
-      expect(firstOption, lessThan(dropdownBounds.bottom));
-      expect(tester.getTopLeft(other).dy, greaterThan(firstOption));
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect((tester.widget<Ink>(rowInk).decoration as BoxDecoration?)?.color,
-          isNull);
-    }
-    expect(taps, Brightness.values.length);
-  });
-
-  testWidgets('Miuix and Material 3 share the page title size', (tester) async {
     tester.view.physicalSize = const Size(390, 850);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -417,129 +337,6 @@ void main() {
       final title =
           tester.widget<Text>(find.byKey(const ValueKey('pulse-page-title')));
       expect(title.style!.fontSize, 23);
-    }
-  });
-
-  testWidgets('Miuix navigation glass and text follow brightness',
-      (tester) async {
-    final controller = AppearanceController();
-    addTearDown(controller.dispose);
-    controller.preview(style: InterfaceStyle.miuix);
-    String? selectedByTap;
-    final selection = ValueNotifier(0);
-    addTearDown(selection.dispose);
-    for (final brightness in Brightness.values) {
-      await tester.pumpWidget(AppearanceScope(
-        controller: controller,
-        child: MaterialApp(
-          theme: controller.themeFor(brightness),
-          home: Scaffold(
-            body: Center(
-              child: PulseModeControl(
-                mode: 'rule',
-                onChanged: (mode) => selectedByTap = mode,
-              ),
-            ),
-            bottomNavigationBar: ValueListenableBuilder(
-              valueListenable: selection,
-              builder: (_, index, child) => PulseBottomBar(
-                  index: index, onSelected: (next) => selection.value = next),
-            ),
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      for (final destination in [0, 3]) {
-        if (selection.value != destination) {
-          await tester.tap(find.text(PulseBottomBar.labels[destination]));
-          await tester.pumpAndSettle();
-        }
-        for (final icon in PulseBottomBar.icons) {
-          final glyph = find.byIcon(icon);
-          expect(glyph, findsOneWidget);
-          expect(
-              tester.widget<Icon>(glyph).color,
-              icon == PulseBottomBar.icons[destination]
-                  ? MiuixTheme.controlBlue
-                  : brightness == Brightness.dark
-                      ? Colors.white
-                      : Colors.black);
-        }
-        for (final label in PulseBottomBar.labels) {
-          expect(
-              tester.widget<Text>(find.text(label)).style!.color,
-              label == PulseBottomBar.labels[destination]
-                  ? MiuixTheme.controlBlue
-                  : brightness == Brightness.dark
-                      ? Colors.white
-                      : Colors.black);
-        }
-      }
-      final selected = find.byKey(const ValueKey('selected-mode-glass'));
-      expect(
-          find.descendant(of: selected, matching: find.byType(BackdropFilter)),
-          findsOneWidget);
-      final surface = tester.widget<Material>(
-          find.descendant(of: selected, matching: find.byType(Material)).first);
-      expect(surface.color!.a, inExclusiveRange(0, 1));
-      final navigationGlass = find.byWidgetPredicate((widget) =>
-          widget is GlassSurface && widget.navigation && widget.blur);
-      expect(navigationGlass, findsOneWidget);
-      final navigationSurface = tester.widget<Material>(find
-          .descendant(of: navigationGlass, matching: find.byType(Material))
-          .first);
-      expect(navigationSurface.color!.a, inExclusiveRange(0, 1));
-      expect(navigationSurface.color!.computeLuminance(),
-          brightness == Brightness.dark ? lessThan(.1) : greaterThan(.8));
-      await tester.tap(find.text('直连'));
-      expect(selectedByTap, 'direct');
-    }
-    await tester.pumpWidget(const SizedBox());
-  });
-  testWidgets('Miuix uses blue for enabled switches and add buttons',
-      (tester) async {
-    const blue = Color(0xFF3482FF);
-    for (final brightness in Brightness.values) {
-      final theme = buildPulseTheme(brightness, style: InterfaceStyle.miuix);
-      await tester.pumpWidget(MaterialApp(
-        theme: theme,
-        home: Scaffold(
-          floatingActionButton:
-              AddActionButton(tooltip: '添加', onPressed: () {}),
-          body: PulseDashboard(
-            running: true,
-            busy: false,
-            status: '运行中',
-            download: '0 B/s',
-            upload: '0 B/s',
-            mode: 'rule',
-            changingMode: false,
-            onToggle: () {},
-            onMode: (_) {},
-            onRefresh: () async {},
-          ),
-        ),
-      ));
-      await tester.pumpAndSettle();
-      expect(
-          theme.switchTheme.trackColor!.resolve({WidgetState.selected}), blue);
-      expect(theme.switchTheme.thumbColor!.resolve({WidgetState.selected}),
-          Colors.white);
-      expect(theme.switchTheme.thumbColor!.resolve({}), Colors.white);
-      expect(theme.switchTheme.trackColor!.resolve({}), isNot(blue));
-      expect(
-          theme.switchTheme.trackColor!
-              .resolve({WidgetState.selected, WidgetState.disabled}),
-          isNot(blue));
-      final add = find.byType(AddActionIcon);
-      final background = tester.widget<Container>(
-          find.descendant(of: add, matching: find.byType(Container)));
-      expect((background.decoration! as BoxDecoration).color,
-          const Color(0xFF448BFF));
-      expect(tester.widget<Icon>(find.byIcon(Icons.add_rounded)).color,
-          Colors.white);
-      expect(find.byIcon(Icons.power_settings_new), findsNothing);
-      expect(find.byTooltip('停止服务'), findsOneWidget);
     }
   });
 }

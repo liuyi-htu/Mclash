@@ -1,48 +1,26 @@
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
-class MiuixTheme extends ThemeExtension<MiuixTheme> {
-  const MiuixTheme({required this.enabled});
-  final bool enabled;
+class InterfaceTheme extends ThemeExtension<InterfaceTheme> {
+  const InterfaceTheme({this.mclash = false});
+  final bool mclash;
 
-  static const controlBlue = Color(0xFF3482FF);
-  static const addButtonBlue = Color(0xFF448BFF);
-  static const saveButtonBlue = Color(0xFF1E72E8);
-  static const successGreen = Color(0xFF36D167);
+  static bool isMclash(BuildContext context) =>
+      Theme.of(context).extension<InterfaceTheme>()?.mclash ?? false;
 
-  static ButtonStyle? saveButtonStyle(BuildContext context,
-      [ButtonStyle? base]) {
-    if (!of(context)) return base;
-    final blue = FilledButton.styleFrom(
-      backgroundColor: saveButtonBlue,
-      foregroundColor: Colors.white,
-    );
-    return base?.merge(blue) ?? blue;
-  }
-
-  static bool of(BuildContext context) =>
-      Theme.of(context).extension<MiuixTheme>()?.enabled ?? false;
-
-  static Color navigationGlass(Brightness brightness) =>
-      brightness == Brightness.dark
-          ? const Color(0xC9282828)
-          : const Color(0x7DFFFFFF);
-
-  static Color navigationInk(Brightness brightness) =>
-      brightness == Brightness.dark ? Colors.white : Colors.black;
+  static bool isStandard(BuildContext context) => !isMclash(context);
 
   @override
-  MiuixTheme copyWith({bool? enabled}) =>
-      MiuixTheme(enabled: enabled ?? this.enabled);
+  InterfaceTheme copyWith({bool? mclash}) =>
+      InterfaceTheme(mclash: mclash ?? this.mclash);
 
   @override
-  MiuixTheme lerp(covariant MiuixTheme? other, double t) =>
+  InterfaceTheme lerp(covariant InterfaceTheme? other, double t) =>
       t < .5 ? this : (other ?? this);
 }
 
-Color pulseGlassFill(BuildContext context) => MiuixTheme.of(context)
-    ? Theme.of(context).colorScheme.primaryContainer
-    : const Color(0xFFBEBEBE).withValues(
+Color pulseGlassFill(BuildContext context) =>
+    const Color(0xFFBEBEBE).withValues(
         alpha: Theme.of(context).brightness == Brightness.dark ? .16 : .12);
 
 /// One clipped blur for bounded controls; list cards only paint their material.
@@ -64,57 +42,25 @@ class GlassSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final rounding = BorderRadius.circular(radius);
     final colors = Theme.of(context).colorScheme;
-    if (MiuixTheme.of(context)) {
-      final surface = navigation
-          ? MiuixTheme.navigationGlass(colors.brightness)
-          : colors.surfaceContainerLow.withValues(alpha: .72);
-      final fill = selected
-          ? Color.lerp(
-              surface.withValues(alpha: 1),
-              colors.primary,
-              .18,
-            )!
-              .withValues(alpha: .56)
-          : surface;
-      final material = Material(
-        color: fill,
-        shape: RoundedRectangleBorder(
-          borderRadius: rounding,
-          side: borderSide ??
-              BorderSide(color: colors.outlineVariant.withValues(alpha: .65)),
-        ),
+    if (InterfaceTheme.isStandard(context)) {
+      return Card(
+        color: selected ? colors.primaryContainer : null,
+        clipBehavior: Clip.antiAlias,
         child: child,
-      );
-      return ClipRRect(
-        borderRadius: rounding,
-        child: blur
-            ? BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 12, sigmaY: 12),
-                child: material,
-              )
-            : material,
       );
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final fill =
-        selected ? pulseGlassFill(context) : colors.surfaceContainerLow;
+    final fill = navigation
+        ? colors.surfaceContainerLow.withValues(alpha: dark ? .62 : .34)
+        : selected
+            ? pulseGlassFill(context)
+            : colors.surfaceContainerLow;
     Widget material = Material(
       color: Colors.transparent,
       child: Ink(
         decoration: BoxDecoration(
           color: fill,
-          gradient: proxy
-              ? RadialGradient(
-                  center: Alignment.topRight,
-                  radius: 1.25,
-                  colors: [
-                    colors.primary.withValues(alpha: .09),
-                    Colors.transparent
-                  ],
-                )
-              : null,
           borderRadius: BorderRadius.circular(radius),
           border: Border.fromBorderSide(borderSide ??
               BorderSide(

@@ -13,7 +13,6 @@ import 'config_rule.dart';
 import 'proxy_chain.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
-import 'glass_style.dart';
 
 enum ConfigManagementMode { rules, groups }
 
@@ -548,12 +547,8 @@ Future<({String? text})?> _ruleDialog(
             builder: (context, update) => DialogTypography(
                     child: AlertDialog(
                   title: Text(initial == null ? '新增规则' : '编辑规则',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontSize: 18)),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20)),
+                      style: pulseDialogTitleStyle(context)),
+                  shape: pulseDialogShape(context, radius: 20),
                   content: SizedBox(
                       width: 420,
                       child: SingleChildScrollView(
@@ -655,7 +650,6 @@ Future<({String? text})?> _ruleDialog(
                         child: const Text('删除'),
                       ),
                     FilledButton(
-                        style: MiuixTheme.saveButtonStyle(context),
                         onPressed: () {
                           if (!advanced &&
                               type != 'MATCH' &&
@@ -733,12 +727,8 @@ Future<({String? content})?> _groupDialog(
             builder: (context, update) => DialogTypography(
                     child: AlertDialog(
                   title: Text(initial == null ? '新增代理组' : '编辑代理组',
-                      style: Theme.of(context)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontSize: 18)),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20)),
+                      style: pulseDialogTitleStyle(context)),
+                  shape: pulseDialogShape(context, radius: 20),
                   content: SizedBox(
                       width: 420,
                       child: SingleChildScrollView(
@@ -838,19 +828,26 @@ Future<({String? content})?> _groupDialog(
                                         .clamp(96.0, 240.0),
                               ),
                               decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(16),
+                                borderRadius: BorderRadius.circular(14),
                                 border: Border.all(
-                                    color: Theme.of(context)
-                                        .colorScheme
-                                        .outlineVariant),
+                                    color:
+                                        Theme.of(context).colorScheme.outline),
                               ),
                               clipBehavior: Clip.antiAlias,
-                              child: ListView.builder(
+                              child: ListView.separated(
                                 primary: false,
                                 shrinkWrap: true,
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 4),
                                 itemCount: selected.length,
+                                separatorBuilder: (_, __) => Divider(
+                                  height: 1,
+                                  indent: 14,
+                                  endIndent: 14,
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .outlineVariant,
+                                ),
                                 itemBuilder: (context, index) => ListTile(
                                   minTileHeight: 48,
                                   contentPadding: const EdgeInsets.symmetric(
@@ -887,7 +884,6 @@ Future<({String? content})?> _groupDialog(
                         child: const Text('删除'),
                       ),
                     FilledButton(
-                        style: MiuixTheme.saveButtonStyle(context),
                         onPressed: () {
                           final healthError = health.validate(type);
                           if (name.text.trim().isEmpty) {

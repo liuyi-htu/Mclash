@@ -620,13 +620,19 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                                               group.name,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleLarge
-                                                  ?.copyWith(
-                                                    fontWeight: FontWeight.w600,
-                                                    fontSize: 18,
-                                                  ),
+                                              style:
+                                                  InterfaceTheme.isStandard(context)
+                                                      ? Theme.of(context)
+                                                          .textTheme
+                                                          .titleLarge
+                                                      : Theme.of(context)
+                                                          .textTheme
+                                                          .titleLarge
+                                                          ?.copyWith(
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                            fontSize: 18,
+                                                          ),
                                             ),
                                             const SizedBox(height: 4),
                                             Text(
@@ -973,19 +979,22 @@ class _ProxyGroupButton extends StatelessWidget {
     final rightIcon = group.iconPosition == GroupIconPosition.right ||
         group.iconPosition == null && compactIcon;
     final iconSize = compactIcon ? 40.0 : 24.0;
+    final standard = InterfaceTheme.isStandard(context);
+    final cardRadius = BorderRadius.circular(standard ? 12 : 20);
 
     return GlassSurface(
       proxy: true,
-      borderSide:
-          MiuixTheme.of(context) ? null : pulsePanelCardShape(context).side,
+      borderSide: standard
+          ? null
+          : pulsePanelCardShape(context).side,
       child: InkWell(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: cardRadius,
         onTapDown: (details) => tapOrigin = details.globalPosition,
         onTap: () => onTap(tapOrigin),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: cardRadius,
           ),
           child: Stack(
             fit: StackFit.expand,
@@ -1019,11 +1028,13 @@ class _ProxyGroupButton extends StatelessWidget {
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                    height: 1.45,
-                                  ),
+                                  style: InterfaceTheme.isStandard(context)
+                                      ? Theme.of(context).textTheme.titleMedium
+                                      : const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w600,
+                                          height: 1.45,
+                                        ),
                                 ))),
                         if (!compactIcon &&
                             rightIcon &&
@@ -1130,7 +1141,11 @@ class _NodeButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final foreground = selected ? colors.primary : colors.onSurface;
+    final standard = InterfaceTheme.isStandard(context);
+    final foreground = selected
+        ? (standard ? colors.onPrimaryContainer : colors.primary)
+        : colors.onSurface;
+    final cardRadius = BorderRadius.circular(standard ? 12 : 20);
 
     return Semantics(
         selected: selected,
@@ -1139,7 +1154,7 @@ class _NodeButton extends StatelessWidget {
           proxy: true,
           selected: selected,
           child: InkWell(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: cardRadius,
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -1170,8 +1185,11 @@ class _NodeButton extends StatelessWidget {
                             ? Icons.check_circle_rounded
                             : Icons.flash_on_rounded,
                         size: 19,
-                        color:
-                            selected ? colors.primary : colors.onSurfaceVariant,
+                        color: selected
+                            ? (InterfaceTheme.isStandard(context)
+                                ? colors.onPrimaryContainer
+                                : colors.primary)
+                            : colors.onSurfaceVariant,
                       ),
                     ],
                   ),
@@ -1223,8 +1241,8 @@ class _DelayText extends StatelessWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
-        color: selected && !MiuixTheme.of(context)
-            ? colors.primary
+        color: selected && InterfaceTheme.isStandard(context)
+            ? colors.onPrimaryContainer
             : _delayColor(colors, delay),
         fontSize: 12,
         fontWeight: FontWeight.normal,

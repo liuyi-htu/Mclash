@@ -1,4 +1,5 @@
 import 'package:mclash/config_menu_settings.dart';
+import 'package:mclash/add_action_button.dart';
 import 'package:mclash/core_connection_settings.dart';
 import 'package:mclash/settings_sheet.dart';
 import 'package:mclash/pulse_dashboard.dart';
@@ -371,6 +372,9 @@ void main() {
     expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
     expect(find.text('代理组图标'), findsOneWidget);
     expect(find.byType(BottomSheet), findsNothing);
+    final settingsButton = find.byType(AddActionIcon);
+    expect(settingsButton, findsOneWidget);
+    expect(tester.getSize(settingsButton), const Size(48, 48));
 
     expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();

@@ -1,26 +1,34 @@
 import 'package:flutter/material.dart';
 
+import 'app_appearance.dart';
 import 'browser_loading_overlay.dart';
 import 'glass_style.dart';
 
 InputDecoration managementFieldDecoration(BuildContext context, String label) {
   final colors = Theme.of(context).colorScheme;
+  final standard = InterfaceTheme.isStandard(context);
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  final glass = !standard &&
+      (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
   OutlineInputBorder outline(Color color, {double width = 1}) =>
       OutlineInputBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(standard ? 4 : 14),
         borderSide: BorderSide(color: color, width: width),
       );
   return InputDecoration(
     labelText: label,
-    labelStyle: const TextStyle(fontSize: 14),
-    isDense: true,
-    filled: true,
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+    labelStyle: standard ? null : const TextStyle(fontSize: 14),
+    isDense: !standard,
+    filled: !standard,
+    fillColor: glass
+        ? colors.surfaceContainerLow.withValues(alpha: dark ? .30 : .42)
+        : null,
+    contentPadding: standard
+        ? null
+        : const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
     border: outline(colors.outline),
     enabledBorder: outline(colors.outline),
-    focusedBorder: outline(
-        MiuixTheme.of(context) ? MiuixTheme.controlBlue : colors.primary,
-        width: 2),
+    focusedBorder: outline(colors.primary, width: 2),
     disabledBorder: outline(colors.outline.withValues(alpha: 0.5)),
     errorBorder: outline(colors.error),
     focusedErrorBorder: outline(colors.error, width: 2),
@@ -56,6 +64,13 @@ class ManagementCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    if (InterfaceTheme.isStandard(context)) {
+      return Card(
+        margin: EdgeInsets.only(bottom: compact ? 6 : 8),
+        clipBehavior: Clip.antiAlias,
+        child: child,
+      );
+    }
     return Card(
       margin: EdgeInsets.only(bottom: compact ? 6 : 8),
       color: Theme.of(context).cardTheme.color ?? colors.surface,
@@ -127,6 +142,24 @@ class ManagementMenuTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final color = destructive ? colors.error : colors.primary;
+    if (InterfaceTheme.isStandard(context)) {
+      final foreground = !enabled
+          ? colors.onSurface.withValues(alpha: 0.38)
+          : destructive
+              ? colors.error
+              : colors.onSurface;
+      return ListTile(
+        leading: Icon(icon,
+            color: !enabled
+                ? colors.onSurface.withValues(alpha: 0.38)
+                : destructive
+                    ? colors.error
+                    : colors.onSurfaceVariant),
+        title: Text(title, style: TextStyle(color: foreground)),
+        enabled: enabled,
+        onTap: enabled ? onTap : null,
+      );
+    }
     return ListTile(
       minTileHeight: 52,
       horizontalTitleGap: 12,

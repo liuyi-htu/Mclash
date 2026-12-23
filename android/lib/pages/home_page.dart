@@ -19,6 +19,7 @@ import '../services/native_proxy_service.dart';
 import '../shared/top_notice.dart';
 import '../shared/management_style.dart';
 import 'app_selector_page.dart';
+import 'network_test_page.dart';
 import 'config_page.dart';
 import 'core_update_page.dart';
 import 'network_sharing_dialog.dart';
@@ -67,6 +68,7 @@ class _HomePageState extends State<HomePage>
   bool _bootAutoStart = false;
   bool _savingBootAutoStart = false;
   String? _activeServiceMode;
+  String? _appVersion;
 
   bool get _rootSelected => _androidProxySettings.transport.requiresRoot;
   bool get _rootRunning =>
@@ -96,6 +98,7 @@ class _HomePageState extends State<HomePage>
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _showUsageNoticeIfNeeded();
+      unawaited(_loadAppVersion());
       await _loadDeveloperMode();
       await _loadRecentsVisibility();
       await _loadVpnTunnelSettings();
@@ -432,6 +435,11 @@ class _HomePageState extends State<HomePage>
         _config = config;
         if (status == ProxyStatus.running) {
           _activeServiceMode = switch (config.runtimeMode) {
+            'mixed' ||
+            'system' ||
+            'gvisor' ||
+            'mips' =>
+              AndroidProxyTransport.fromName(config.runtimeMode).label,
             'tproxy' => 'TProxy',
             'tun' => 'TUN',
             _ => 'VPN',
@@ -457,6 +465,15 @@ class _HomePageState extends State<HomePage>
     ).push<bool>(MaterialPageRoute(
         builder: (_) =>
             AppSelectorPage(proxyRunning: _status != ProxyStatus.stopped)));
+  }
+
+  Future<void> _openNetworkTest() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) =>
+            NetworkTestPage(proxyRunning: _status != ProxyStatus.stopped),
+      ),
+    );
   }
 
   Future<Map<String, dynamic>> _proxyControllerRequest(
@@ -564,11 +581,17 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> _showDeveloperSettings() async {
+    final glass = !InterfaceTheme.isStandard(context) &&
+        (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
     await showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
+      showDragHandle: !glass,
       isScrollControlled: true,
-      builder: (sheetContext) => DialogTypography(
+      backgroundColor: glass ? Colors.transparent : null,
+      elevation: glass ? 0 : null,
+      builder: (sheetContext) => glassModalSheetFrame(
+        sheetContext,
+        child: DialogTypography(
           child: SafeArea(
               child: SingleChildScrollView(
         child: Padding(
@@ -579,12 +602,12 @@ class _HomePageState extends State<HomePage>
             children: [
               Text(
                 '开发者选项',
-                style: Theme.of(
-                  sheetContext,
-                )
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
+                style: InterfaceTheme.isStandard(sheetContext)
+                    ? Theme.of(sheetContext).textTheme.titleLarge
+                    : Theme.of(sheetContext)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 10),
               _settingsTile(
@@ -639,7 +662,10 @@ class _HomePageState extends State<HomePage>
             ],
           ),
         ),
-      ))),
+        ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -781,11 +807,8 @@ class _HomePageState extends State<HomePage>
             builder: (dialogContext) => StatefulBuilder(
               builder: (dialogContext, setDialogState) => DialogTypography(
                   child: SettingsSheetContent(
-                title: Text('VPN 参数',
-                    style: Theme.of(dialogContext)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontSize: 18)),
+                title:
+                    Text('VPN 参数', style: pulseDialogTitleStyle(dialogContext)),
                 content: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -844,13 +867,11 @@ class _HomePageState extends State<HomePage>
                     child: const Text('恢复默认'),
                   ),
                   FilledButton(
-                    style: MiuixTheme.saveButtonStyle(
-                        dialogContext,
-                        FilledButton.styleFrom(
-                            textStyle: Theme.of(dialogContext)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(fontSize: 14))),
+                    style: FilledButton.styleFrom(
+                        textStyle: Theme.of(dialogContext)
+                            .textTheme
+                            .bodyMedium
+                            ?.copyWith(fontSize: 14)),
                     onPressed: () {
                       final mtu = int.tryParse(mtuController.text.trim());
                       final tcpBuffer = int.tryParse(
@@ -901,7 +922,14 @@ class _HomePageState extends State<HomePage>
     }
   }
 
-  late final Future<String> _workingVersion = _readAppVersion();
+  Future<void> _loadAppVersion() async {
+    try {
+      final version = await _readAppVersion();
+      if (mounted) setState(() => _appVersion = version);
+    } catch (_) {
+      // Optional metadata in environments without package_info_plus.
+    }
+  }
 
   Future<String> _readAppVersion() async {
     final packageInfo = await PackageInfo.fromPlatform();
@@ -917,11 +945,7 @@ class _HomePageState extends State<HomePage>
       context: context,
       builder: (dialogContext) => DialogTypography(
           child: SettingsSheetContent(
-        title: Text('关于',
-            style: Theme.of(dialogContext)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontSize: 18)),
+        title: Text('关于', style: pulseDialogTitleStyle(dialogContext)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1083,11 +1107,7 @@ class _HomePageState extends State<HomePage>
         builder: (_, status, child) => StatefulBuilder(
           builder: (dialogContext, setDialogState) => DialogTypography(
               child: SettingsSheetContent(
-            title: Text('调试日志',
-                style: Theme.of(dialogContext)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontSize: 18)),
+            title: Text('调试日志', style: pulseDialogTitleStyle(dialogContext)),
             content: SizedBox(
               width: 400,
               child: Column(
@@ -1190,11 +1210,7 @@ class _HomePageState extends State<HomePage>
           context: context,
           builder: (dialogContext) => DialogTypography(
               child: SettingsSheetContent(
-            title: Text('清除调试日志',
-                style: Theme.of(dialogContext)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontSize: 18)),
+            title: Text('清除调试日志', style: pulseDialogTitleStyle(dialogContext)),
             content: const Text(
               '将清空 App 启动日志、mihomo 日志和最近一次启动错误。'
               '此操作不会删除配置文件。',
@@ -1249,11 +1265,7 @@ class _HomePageState extends State<HomePage>
         context: context,
         builder: (dialogContext) => DialogTypography(
             child: SettingsSheetContent(
-          title: Text(name,
-              style: Theme.of(dialogContext)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontSize: 18)),
+          title: Text(name, style: pulseDialogTitleStyle(dialogContext)),
           content: SizedBox(
             width: double.maxFinite,
             child: ConstrainedBox(
@@ -1339,15 +1351,10 @@ class _HomePageState extends State<HomePage>
               child: ValueListenableBuilder(
                 valueListenable: _traffic,
                 builder: (context, traffic, _) => PulseDashboard(
-                  serviceMode: running
-                      ? _activeServiceMode ?? 'VPN'
-                      : _androidProxySettings.transport.serviceLabel,
-                  appVersion: running && !busy && MiuixTheme.of(context)
-                      ? _workingVersion
-                      : null,
                   running: running,
                   busy: busy,
                   status: _statusText,
+                  version: _appVersion,
                   detail: running
                       ? _activeServiceMode ?? 'VPN'
                       : _androidProxySettings.transport.serviceLabel,
@@ -1428,6 +1435,7 @@ class _HomePageState extends State<HomePage>
                         : (value) =>
                             _saveVpnTunnelSettings(ipv6Enabled: value)),
                 onAppSelector: _openAppSelector,
+                onNetworkTest: _openNetworkTest,
                 onDeveloperSettings: _showDeveloperSettings,
                 onAbout: _showAbout,
               ),
@@ -1471,6 +1479,7 @@ class _SettingsPage extends StatelessWidget {
     required this.onBypassLan,
     required this.onIpv6,
     required this.onAppSelector,
+    required this.onNetworkTest,
     required this.onDeveloperSettings,
     required this.onAbout,
   });
@@ -1490,6 +1499,7 @@ class _SettingsPage extends StatelessWidget {
   final bool developerModeEnabled;
   final Future<void> Function() onVpnSettings;
   final Future<void> Function() onAppSelector;
+  final Future<void> Function() onNetworkTest;
   final Future<void> Function() onDeveloperSettings;
   final Future<void> Function() onAbout;
 
@@ -1499,8 +1509,9 @@ class _SettingsPage extends StatelessWidget {
     const switchPadding =
         EdgeInsets.symmetric(horizontal: PulseSettingsGroup.rowInset);
     final rowHeight = PulseSettingsGroup.rowHeightOf(context);
-    final settingLabelStyle =
-        TextStyle(fontSize: Theme.of(context).textTheme.bodyMedium?.fontSize);
+    final settingLabelStyle = InterfaceTheme.isStandard(context)
+        ? null
+        : TextStyle(fontSize: Theme.of(context).textTheme.bodyMedium?.fontSize);
     Widget switchRow(String title, bool value, ValueChanged<bool>? onChanged) {
       return SizedBox(
         height: rowHeight,
@@ -1517,63 +1528,82 @@ class _SettingsPage extends StatelessWidget {
       );
     }
 
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-          MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-          0,
-          MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-          18 + MediaQuery.paddingOf(context).bottom),
-      children: [
-        PulseSettingsGroup(children: [
-          SettingsDropdown<AndroidProxyTransport>(
-            label: '代理模式',
-            value: androidSettings.transport,
-            options: {
-              for (final mode in AndroidProxyTransport.values) mode: mode.label,
-            },
-            onSelected: onTransport,
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+              MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
+              PulseScrollingPage.topInsetOf(context),
+              MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
+              18 + MediaQuery.paddingOf(context).bottom),
+          sliver: SliverList.list(
+            children: [
+              const PulseSectionLabel('代理接管'),
+              PulseSettingsGroup(children: [
+                SettingsDropdown<AndroidProxyTransport>(
+                  label: '代理模式',
+                  value: androidSettings.transport,
+                  options: {
+                    for (final mode in AndroidProxyTransport.values)
+                      mode: mode.label,
+                  },
+                  onSelected: onTransport,
+                ),
+                SettingsCard(
+                  icon: requiresRoot
+                      ? Icons.wifi_tethering_rounded
+                      : Icons.tune_rounded,
+                  title: requiresRoot ? '网络共享' : 'VPN 参数',
+                  onTap: requiresRoot ? onNetworkSharing : onVpnSettings,
+                ),
+                switchRow('绕过局域网', bypassLan, onBypassLan),
+                switchRow('IPv6', ipv6, onIpv6),
+                SettingsCard(
+                    icon: Icons.apps_rounded,
+                    title: '分应用代理',
+                    onTap: onAppSelector),
+              ]),
+              const PulseSectionLabel('工具'),
+              PulseSettingsGroup(children: [
+                SettingsCard(
+                  icon: Icons.network_check_rounded,
+                  title: '网络测试',
+                  onTap: onNetworkTest,
+                ),
+                if (!requiresRoot)
+                  _RecentsSwitch(
+                    initialValue: hideFromRecents,
+                    onChanged: onRecentsChanged,
+                  ),
+                if (requiresRoot) ...[
+                  switchRow('开机自启', bootAutoStart, onBootAutoStart),
+                  SettingsCard(
+                    icon: Icons.system_update_alt_rounded,
+                    title: '更新内核',
+                    onTap: onCoreUpdate,
+                  ),
+                ],
+              ]),
+              const PulseSectionLabel('外观'),
+              PulseSettingsGroup(children: [
+                const AppearanceTile(),
+              ]),
+              const PulseSectionLabel('关于'),
+              PulseSettingsGroup(children: [
+                if (developerModeEnabled)
+                  SettingsCard(
+                      icon: Icons.developer_mode_rounded,
+                      title: '开发者选项',
+                      onTap: onDeveloperSettings),
+                SettingsCard(
+                    icon: Icons.info_outline_rounded,
+                    title: '关于 Mclash',
+                    onTap: onAbout),
+              ]),
+            ],
           ),
-        ]),
-        PulseSettingsGroup(children: [
-          SettingsCard(
-            icon: requiresRoot
-                ? Icons.wifi_tethering_rounded
-                : Icons.tune_rounded,
-            title: requiresRoot ? '网络共享' : 'VPN 参数',
-            onTap: requiresRoot ? onNetworkSharing : onVpnSettings,
-          ),
-          switchRow('绕过局域网', bypassLan, onBypassLan),
-          switchRow('IPv6', ipv6, onIpv6),
-          SettingsCard(
-              icon: Icons.apps_rounded, title: '分应用代理', onTap: onAppSelector),
-        ]),
-        if (requiresRoot)
-          PulseSettingsGroup(children: [
-            switchRow('开机自启', bootAutoStart, onBootAutoStart),
-            SettingsCard(
-              icon: Icons.system_update_alt_rounded,
-              title: '更新内核',
-              onTap: onCoreUpdate,
-            ),
-          ]),
-        PulseSettingsGroup(children: [
-          AppearanceTile(
-              extraThemeSetting: _RecentsSwitch(
-            initialValue: hideFromRecents,
-            onChanged: onRecentsChanged,
-          )),
-        ]),
-        PulseSettingsGroup(children: [
-          if (developerModeEnabled)
-            SettingsCard(
-                icon: Icons.developer_mode_rounded,
-                title: '开发者选项',
-                onTap: onDeveloperSettings),
-          SettingsCard(
-              icon: Icons.info_outline_rounded,
-              title: '关于 Mclash',
-              onTap: onAbout),
-        ]),
+        ),
+        const PulseCollapseSlack(),
       ],
     );
   }
@@ -1594,23 +1624,43 @@ class _RecentsSwitchState extends State<_RecentsSwitch> {
   bool _saving = false;
 
   @override
+  void didUpdateWidget(covariant _RecentsSwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_saving && oldWidget.initialValue != widget.initialValue) {
+      _hidden = widget.initialValue;
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return SwitchListTile.adaptive(
-      key: const ValueKey('hide-from-recents'),
-      contentPadding: EdgeInsets.zero,
-      title: const Text('隐藏多任务卡片'),
-      value: _hidden,
-      onChanged: widget.onChanged == null || _saving
-          ? null
-          : (value) async {
-              setState(() => _saving = true);
-              final saved = await widget.onChanged!(value);
-              if (!mounted) return;
-              setState(() {
-                if (saved) _hidden = value;
+    final rowHeight = PulseSettingsGroup.rowHeightOf(context);
+    final settingLabelStyle = InterfaceTheme.isStandard(context)
+        ? null
+        : TextStyle(fontSize: Theme.of(context).textTheme.bodyMedium?.fontSize);
+    return SizedBox(
+      height: rowHeight,
+      child: SwitchListTile.adaptive(
+        key: const ValueKey('hide-from-recents'),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: PulseSettingsGroup.rowInset),
+        minTileHeight: rowHeight,
+        title: Text('隐藏多任务卡片',
+            style: settingLabelStyle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis),
+        value: _hidden,
+        onChanged: widget.onChanged == null || _saving
+            ? null
+            : (value) async {
+                setState(() => _saving = true);
+                final saved = await widget.onChanged!(value);
+                if (!mounted) return;
+                setState(() {
+                  if (saved) _hidden = value;
                 _saving = false;
               });
             },
+      ),
     );
   }
 }

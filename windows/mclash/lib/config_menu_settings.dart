@@ -4,9 +4,9 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'app_appearance.dart' show appPreferenceFile;
+import 'add_action_button.dart';
 import 'dialog_typography.dart';
 import 'management_style.dart';
-import 'glass_style.dart';
 
 enum ConfigMenuAction {
   addNode('添加节点', Icons.add_link),
@@ -146,7 +146,6 @@ class _HiddenConfigMenuPageState extends State<HiddenConfigMenuPage> {
                   onPressed: () => Navigator.pop(context),
                   child: const Text('取消')),
               FilledButton(
-                  style: MiuixTheme.saveButtonStyle(context),
                   onPressed: () => Navigator.pop(context, selected),
                   child: const Text('保存')),
             ],
@@ -174,10 +173,10 @@ class _HiddenConfigMenuPageState extends State<HiddenConfigMenuPage> {
     final hidden = _hidden;
     return Scaffold(
       appBar: AppBar(title: const Text('隐藏配置菜单项')),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: AddActionButton(
         tooltip: '设置',
         onPressed: hidden == null || _saving ? null : _edit,
-        child: const Icon(Icons.settings_outlined),
+        icon: Icons.settings_outlined,
       ),
       body: ManagementBody(
         child: hidden == null

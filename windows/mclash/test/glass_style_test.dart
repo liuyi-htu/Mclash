@@ -17,6 +17,7 @@ void main() {
                   proxy: true, selected: true, child: Text('node')),
             const GlassSurface(blur: true, child: Text('navigation')),
           ]))));
+      await tester.pumpAndSettle();
       expect(find.byType(BackdropFilter), findsOneWidget);
       final ink = tester.widget<Ink>(find.descendant(
           of: find.byType(GlassSurface).first, matching: find.byType(Ink)));

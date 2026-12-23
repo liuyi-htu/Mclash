@@ -1,102 +1,9 @@
 import 'package:mclash/shared/app_appearance.dart';
-import 'package:mclash/shared/glass_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/shared/pulse_dashboard.dart';
 
 void main() {
-  testWidgets('Miuix service card shows the working badge and handles taps',
-      (tester) async {
-    var toggles = 0;
-    for (final brightness in Brightness.values) {
-      for (final state in [
-        (true, false, '运行中'),
-        (false, true, '正在启动'),
-        (true, true, '正在停止'),
-        (false, false, '未启动'),
-      ]) {
-        final working = state.$1 && !state.$2;
-        final theme = buildPulseTheme(brightness, style: InterfaceStyle.miuix);
-        await tester.pumpWidget(MaterialApp(
-          theme: theme,
-          home: Scaffold(
-            body: PulseDashboard(
-              running: state.$1,
-              busy: state.$2,
-              status: state.$3,
-              appVersion: Future.value('2.4.4+26'),
-              serviceMode: 'VPN',
-              detail: 'VPN · 示例配置',
-              download: '0 B/s',
-              upload: '0 B/s',
-              mode: 'rule',
-              changingMode: false,
-              onToggle: () => toggles++,
-              onMode: (_) {},
-              onRefresh: () async {},
-            ),
-          ),
-        ));
-        await tester.pump(const Duration(milliseconds: 250));
-        final status = tester.widget<Container>(
-            find.byKey(const ValueKey('service-status-card')));
-        final decoration = status.decoration! as BoxDecoration;
-        expect(
-            decoration.color,
-            working
-                ? (brightness == Brightness.dark
-                    ? const Color(0xFF1A3825)
-                    : const Color(0xFFDFFAE4))
-                : theme.colorScheme.surfaceContainerLow);
-        if (state.$2) {
-          expect(decoration.border, isNull);
-          expect(decoration.boxShadow, isEmpty);
-          expect(find.byType(CircularProgressIndicator), findsOneWidget);
-        }
-        final expected = working ? findsOneWidget : findsNothing;
-        expect(find.text('工作中'), expected);
-        final check = find.byIcon(Icons.check_circle_outline_rounded);
-        expect(check, expected);
-        expect(find.byIcon(Icons.power_settings_new), findsNothing);
-        final card = find.byKey(const ValueKey('service-status-card'));
-        final bounds = tester.getRect(card);
-        if (working) {
-          final version = find.text('版本：2.4.4+26');
-          final mode = find.text('VPN');
-          expect(version, findsOneWidget);
-          expect(mode, findsOneWidget);
-          expect(tester.getTopLeft(mode).dy,
-              greaterThan(tester.getTopLeft(version).dy));
-          expect(find.textContaining('示例配置'), findsNothing);
-          expect(tester.widget<Icon>(check).color, const Color(0xFF36D167));
-          final glyph = tester.getRect(check);
-          expect(glyph.size, const Size.square(110));
-          expect(glyph.right - bounds.right, closeTo(27, .01));
-          expect(glyph.bottom - bounds.bottom, closeTo(31, .01));
-        }
-        final stopped = !state.$1 && !state.$2;
-        final notice = find.byIcon(Icons.error_outline_rounded);
-        expect(notice, stopped ? findsOneWidget : findsNothing);
-        if (stopped) {
-          expect(find.text('未启动'), findsOneWidget);
-          expect(find.text('点按启动'), findsOneWidget);
-          expect(
-              tester.getCenter(notice).dx, lessThan(tester.getCenter(card).dx));
-          expect(bounds.height, lessThan(80));
-        }
-        final hit = find.descendant(of: card, matching: find.byType(InkWell));
-        expect(tester.widget<InkWell>(hit).onTap == null, state.$2);
-        if (!state.$2) {
-          final hint = working ? '停止服务' : '启动服务';
-          expect(find.byTooltip(hint), findsOneWidget);
-          await tester.tapAt(tester.getTopLeft(card) + const Offset(20, 20));
-          await tester.pump();
-        }
-      }
-    }
-    expect(toggles, 2 * Brightness.values.length);
-  });
-
   testWidgets(
       'portrait page titles share height and vertical position at all text sizes',
       (tester) async {
@@ -155,33 +62,36 @@ void main() {
           var taps = 0;
           final withActions = title == '代理面板';
           await tester.pumpWidget(MaterialApp(
+              theme: buildPulseTheme(Brightness.light,
+                  style: InterfaceStyle.mclash),
               home: MediaQuery(
-            data: MediaQueryData(
-                size: size,
-                padding: const EdgeInsets.only(top: 24),
-                textScaler: TextScaler.linear(scale)),
-            child: Builder(
-                builder: (context) => Scaffold(
-                      appBar: pulseAppBar(context,
-                          title: title,
-                          badge: 'ROOT',
-                          actions: withActions
-                              ? [
-                                  IconButton(
-                                      tooltip: '全部测速',
-                                      onPressed: () => taps++,
-                                      icon: const Icon(Icons.speed))
-                                ]
-                              : [],
-                          bottom: withActions
-                              ? const PreferredSize(
-                                  preferredSize: Size.fromHeight(30),
-                                  child:
-                                      SizedBox(height: 30, child: Text('测速进度')))
-                              : null),
-                      body: const SizedBox.expand(key: ValueKey('page-body')),
-                    )),
-          )));
+                data: MediaQueryData(
+                    size: size,
+                    padding: const EdgeInsets.only(top: 24),
+                    textScaler: TextScaler.linear(scale)),
+                child: Builder(
+                    builder: (context) => Scaffold(
+                          appBar: pulseAppBar(context,
+                              title: title,
+                              badge: 'ROOT',
+                              actions: withActions
+                                  ? [
+                                      IconButton(
+                                          tooltip: '全部测速',
+                                          onPressed: () => taps++,
+                                          icon: const Icon(Icons.speed))
+                                    ]
+                                  : [],
+                              bottom: withActions
+                                  ? const PreferredSize(
+                                      preferredSize: Size.fromHeight(30),
+                                      child: SizedBox(
+                                          height: 30, child: Text('测速进度')))
+                                  : null),
+                          body:
+                              const SizedBox.expand(key: ValueKey('page-body')),
+                        )),
+              )));
           await tester.pumpAndSettle();
           expect(find.byKey(const ValueKey('pulse-page-title')),
               hidden && !withActions ? findsNothing : findsOneWidget);
@@ -223,44 +133,48 @@ void main() {
       (false, true)
     ]) {
       await tester.pumpWidget(MaterialApp(
+          theme:
+              buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
           home: Scaffold(
               body: PulseDashboard(
-        running: state.$1,
-        busy: state.$2,
-        status: state.$1 ? '运行中' : '未启动',
-        mode: 'rule',
-        download: '0 B/s',
-        upload: '0 B/s',
-        changingMode: false,
-        onToggle: () => calls++,
-        onMode: (_) {},
-        onRefresh: () async {},
-      ))));
+            running: state.$1,
+            busy: state.$2,
+            status: state.$1 ? '运行中' : '未启动',
+            mode: 'rule',
+            download: '0 B/s',
+            upload: '0 B/s',
+            changingMode: false,
+            onToggle: () => calls++,
+            onMode: (_) {},
+            onRefresh: () async {},
+          ))));
       await tester.pump();
-      final button = find.descendant(
+      final card = find.byKey(const ValueKey('service-status-card'));
+      final inkWell = find.descendant(of: card, matching: find.byType(InkWell));
+      final tooltip = find.descendant(
           of: find.byKey(const ValueKey('service-toggle')),
-          matching: find.byType(IconButton));
+          matching: find.byType(Tooltip));
       expect(
-          tester.widget<IconButton>(button).tooltip,
+          tester.widget<Tooltip>(tooltip).message,
           state.$2
               ? '处理中'
               : state.$1
                   ? '停止服务'
                   : '启动服务');
-      expect(tester.widget<IconButton>(button).onPressed == null, state.$2);
+      expect(tester.widget<InkWell>(inkWell).onTap == null, state.$2);
       expect(
           find.descendant(
-              of: button, matching: find.byType(CircularProgressIndicator)),
+              of: card, matching: find.byType(CircularProgressIndicator)),
           state.$2 ? findsOneWidget : findsNothing);
-      final context = tester.element(button);
+      final decoration = tester.widget<Container>(card).decoration! as BoxDecoration;
+      final scheme = Theme.of(tester.element(card)).colorScheme;
+      expect(decoration.color, scheme.surfaceContainerLow);
       expect(
-          tester
-              .widget<Material>(find.byKey(const ValueKey('service-toggle')))
-              .color,
-          state.$1 && !state.$2
-              ? pulseGlassFill(context)
-              : Theme.of(context).colorScheme.surfaceContainerLow);
-      if (!state.$2) await tester.tap(button);
+          find.descendant(
+              of: card,
+              matching: find.byIcon(Icons.check_circle_outline_rounded)),
+          state.$1 && !state.$2 ? findsOneWidget : findsNothing);
+      if (!state.$2) await tester.tap(inkWell);
     }
     expect(calls, 2);
     await tester.pumpWidget(const SizedBox());

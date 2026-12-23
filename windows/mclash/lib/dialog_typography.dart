@@ -1,5 +1,23 @@
 import 'package:flutter/material.dart';
 
+import 'glass_style.dart';
+
+TextStyle? pulseDialogTitleStyle(BuildContext context) {
+  if (InterfaceTheme.isStandard(context)) return null;
+  final theme = Theme.of(context);
+  return theme.textTheme.titleMedium?.copyWith(
+    fontSize: 18,
+    height: 1.45,
+    fontWeight: FontWeight.w600,
+    color: theme.colorScheme.onSurface,
+  );
+}
+
+ShapeBorder? pulseDialogShape(BuildContext context, {double radius = 20}) {
+  if (InterfaceTheme.isStandard(context)) return null;
+  return RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+}
+
 /// Shared type sizes for modal titles, controls, body text and hints.
 /// System text scaling and platform font families remain inherited.
 class DialogTypography extends StatelessWidget {
@@ -13,6 +31,7 @@ class DialogTypography extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (InterfaceTheme.isStandard(context)) return child;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     // Dropdowns and text fields use titleMedium, which is semibold in the

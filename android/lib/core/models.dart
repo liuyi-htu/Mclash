@@ -145,20 +145,16 @@ class SubscriptionUrlTestResult {
 
 enum AndroidProxyTransport {
   vpn('VPN'),
-  mixed('TUN mixed'),
-  system('TUN system'),
-  gvisor('TUN gvisor'),
-  mips('TUN mips'),
+  mixed('TUN Mixed'),
+  system('TUN System'),
+  gvisor('TUN gVisor'),
+  mips('TUN MIPS'),
   tproxy('TProxy');
 
   const AndroidProxyTransport(this.label);
   final String label;
   bool get requiresRoot => this != vpn;
-  String get serviceLabel => switch (this) {
-        vpn => 'VPN',
-        tproxy => 'TProxy',
-        _ => 'TUN',
-      };
+  String get serviceLabel => label;
 
   static AndroidProxyTransport fromName(Object? name) => values.firstWhere(
         (transport) => transport.name == name,

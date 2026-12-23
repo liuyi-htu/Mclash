@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/pages/config_page.dart';
+import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/config_qr_value.dart';
 
 const _node = 'socks5://example.com:1080#Scanned';
@@ -139,6 +140,8 @@ void main() {
         addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
         await tester.pumpWidget(MaterialApp(
+          theme:
+              buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
           home: ConfigPage(
               proxyRunning: false,
               scanCode: (_) async {

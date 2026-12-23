@@ -10,7 +10,7 @@ void main() {
     for (final brightness in Brightness.values) {
       for (final scale in [1.0, 1.8]) {
         await tester.pumpWidget(MaterialApp(
-          theme: buildPulseTheme(brightness),
+          theme: buildPulseTheme(brightness, style: InterfaceStyle.mclash),
           home: MediaQuery(
             data: MediaQueryData(textScaler: TextScaler.linear(scale)),
             child: DialogTypography(

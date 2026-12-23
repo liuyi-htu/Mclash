@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/pages/config_page.dart';
+import 'package:mclash/shared/app_appearance.dart';
 
 Map<String, Object> _profile(int id, String type) => {
       'id': '$id',
@@ -35,8 +36,10 @@ void main() {
       addTearDown(() => TestDefaultBinaryMessengerBinding
           .instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null));
-      await tester
-          .pumpWidget(MaterialApp(home: const ConfigPage(proxyRunning: false)));
+      await tester.pumpWidget(MaterialApp(
+          theme:
+              buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+          home: const ConfigPage(proxyRunning: false)));
       await tester.pumpAndSettle();
       if (count == 2) {
         expect(tester.widget<Text>(find.text('当前使用')).style?.color,
@@ -71,8 +74,9 @@ void main() {
       expect(find.text('添加机场'), findsOneWidget);
       expect(find.text('订阅管理'), findsNothing);
       expect(find.widgetWithText(TextField, '机场名称'), findsOneWidget);
-      expect(tester.widget<Text>(find.text('添加机场')).style?.fontWeight,
-          FontWeight.normal);
+      final airportTitle = find.text('添加机场');
+      expect(DefaultTextStyle.of(tester.element(airportTitle)).style.fontWeight,
+          FontWeight.w600);
       expect(
           tester
               .widget<TextField>(find.widgetWithText(TextField, '机场名称'))
@@ -85,7 +89,7 @@ void main() {
       await tester.pumpAndSettle();
       // Simulate removing the remaining subscriptions, then refresh the list.
       profiles = [_profile(0, 'local')];
-      await tester.drag(find.byType(ListView).first, const Offset(0, 300));
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, 300));
       await tester.pumpAndSettle();
       await checkMenu(true);
       await tester.tap(find.byTooltip('添加配置'));

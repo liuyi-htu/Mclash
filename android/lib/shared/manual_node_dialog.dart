@@ -7,7 +7,6 @@ import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'manual_node_edit.dart';
 import 'manual_node_fields.dart';
-import 'glass_style.dart';
 
 enum _Kind { text, integer, flag, list, json }
 
@@ -615,7 +614,6 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
               child: const Text('取消'),
             ),
             FilledButton(
-              style: MiuixTheme.saveButtonStyle(context),
               onPressed:
                   enabled ? () => _save(source, [...fields, ...extras]) : null,
               child: Text(_saving ? '保存中…' : '保存'),

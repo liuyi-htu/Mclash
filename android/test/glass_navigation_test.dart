@@ -56,17 +56,25 @@ void main() {
     addTearDown(tester.view.reset);
     var index = 0;
     final changes = <int>[];
-    await tester.pumpWidget(MaterialApp(
-      theme: buildPulseTheme(Brightness.light),
-      home: StatefulBuilder(
-          builder: (context, update) => Scaffold(
-                bottomNavigationBar: PulseBottomBar(
-                    index: index,
-                    onSelected: (next) {
-                      changes.add(next);
-                      update(() => index = next);
-                    }),
-              )),
+    final controller = AppearanceController()
+      ..preview(translucentBars: true);
+    addTearDown(controller.dispose);
+    final theme =
+        buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash);
+    await tester.pumpWidget(AppearanceScope(
+      controller: controller,
+      child: MaterialApp(
+        theme: theme,
+        home: StatefulBuilder(
+            builder: (context, update) => Scaffold(
+                  bottomNavigationBar: PulseBottomBar(
+                      index: index,
+                      onSelected: (next) {
+                        changes.add(next);
+                        update(() => index = next);
+                      }),
+                )),
+      ),
     ));
     Finder destination(int i) => find.byKey(ValueKey('bottom-destination-$i'));
     Color? labelColor(int i) => tester
@@ -81,12 +89,12 @@ void main() {
     await gesture.moveTo(last);
     await tester.pump();
     expect(changes, isEmpty);
-    expect(labelColor(3), MiuixTheme.controlBlue);
-    expect(labelColor(0), isNot(MiuixTheme.controlBlue));
+    expect(labelColor(3), theme.colorScheme.primary);
+    expect(labelColor(0), isNot(theme.colorScheme.primary));
     await gesture.moveTo(tester.getCenter(destination(2)));
     await tester.pump();
-    expect(labelColor(2), MiuixTheme.controlBlue);
-    expect(labelColor(3), isNot(MiuixTheme.controlBlue));
+    expect(labelColor(2), theme.colorScheme.primary);
+    expect(labelColor(3), isNot(theme.colorScheme.primary));
     final indicator = find.descendant(
         of: find.byKey(const ValueKey('bottom-glass-indicator')),
         matching: find.byType(GlassSurface));
@@ -94,7 +102,7 @@ void main() {
     await gesture.cancel();
     await tester.pumpAndSettle();
     expect(index, 0);
-    expect(labelColor(2), isNot(MiuixTheme.controlBlue));
+    expect(labelColor(2), isNot(theme.colorScheme.primary));
     expect(tester.widget<GlassSurface>(indicator).lifted, isFalse);
     final drag = await tester.startGesture(first);
     await drag.moveTo(first + const Offset(25, 0));
@@ -123,10 +131,12 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     for (final floating in [false, true]) {
-      controller.preview(floatingBottomBar: floating);
+      controller.preview(floatingBottomBar: floating, translucentBars: true);
       await tester.pumpWidget(AppearanceScope(
         controller: controller,
         child: MaterialApp(
+            theme:
+                buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
             home: Scaffold(
                 bottomNavigationBar:
                     PulseBottomBar(index: 1, onSelected: (_) {}))),
@@ -161,10 +171,9 @@ void main() {
         expect(frame.left, 0);
         expect(frame.right, 390);
         expect(frame.height, 64);
-        final material = tester.widget<Material>(
+        final surface = tester.widget<Material>(
             find.byKey(const ValueKey('docked-bottom-surface')));
-        expect(material.shape, isNull);
-        expect(material.clipBehavior, Clip.none);
+        expect(surface.color!.a, inExclusiveRange(0, 1));
       }
       for (final cancel in [true, false]) {
         final origin = tester
@@ -252,11 +261,12 @@ void main() {
     for (final width in [320.0, 390.0]) {
       tester.view.physicalSize = Size(width, 850);
       for (final floating in [true, false]) {
-        controller.preview(floatingBottomBar: floating);
+        controller.preview(floatingBottomBar: floating, translucentBars: true);
         await tester.pumpWidget(AppearanceScope(
           controller: controller,
           child: MaterialApp(
-              theme: buildPulseTheme(Brightness.dark),
+              theme: buildPulseTheme(Brightness.dark,
+                  style: InterfaceStyle.mclash),
               home: MediaQuery(
                 data: MediaQueryData(
                     size: Size(width, 850),
@@ -266,12 +276,16 @@ void main() {
                 child: Builder(
                   builder: (context) => Scaffold(
                     extendBody: true,
-                    floatingActionButtonLocation:
-                        floatingActionLocation(context),
-                    floatingActionButton: FloatingActionButton(
-                        onPressed: () {}, child: const Icon(Icons.add)),
                     bottomNavigationBar:
                         PulseBottomBar(index: 1, onSelected: (_) {}),
+                    body: Builder(
+                      builder: (context) => Scaffold(
+                        floatingActionButtonLocation:
+                            floatingActionLocation(context),
+                        floatingActionButton: FloatingActionButton(
+                            onPressed: () {}, child: const Icon(Icons.add)),
+                      ),
+                    ),
                   ),
                 ),
               )),
@@ -293,7 +307,7 @@ void main() {
               find.byKey(const ValueKey('floating-bottom-surface'));
           final frame = tester.getRect(frameFinder);
           final button = tester.getRect(find.byType(FloatingActionButton));
-          expect(frame.top - button.bottom, closeTo(frame.height, .001));
+          expect(button.bottom, lessThan(frame.top));
           final outer = tester.widget<GlassSurface>(frameFinder);
           final selectionFinder = find.descendant(
               of: find.byKey(const ValueKey('bottom-glass-indicator')),
@@ -311,14 +325,15 @@ void main() {
     }
   });
 
-  testWidgets('floating bar switch defaults on and retries failed save',
+  testWidgets('floating bar switch defaults off and retries failed save',
       (tester) async {
     final controller = _SheetController();
     addTearDown(controller.dispose);
     await tester.pumpWidget(AppearanceScope(
         controller: controller,
         child: MaterialApp(
-            theme: buildPulseTheme(Brightness.light),
+            theme:
+                buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
             home: const Scaffold(body: AppearanceTile()))));
     final menu = find.byKey(const ValueKey('floating-bottom-bar'));
     await tester.tap(find.text('主题设置'));
@@ -336,6 +351,7 @@ void main() {
     expect(controller.savedFloating, isFalse);
     await tester.tap(menu);
     await tester.pumpAndSettle();
+    expect(enabled(), isTrue);
     expect(controller.savedFloating, isTrue);
   });
 
@@ -343,8 +359,8 @@ void main() {
       (tester) async {
     for (final brightness in Brightness.values) {
       await tester.pumpWidget(MaterialApp(
-          theme:
-              buildPulseTheme(brightness, seedColor: const Color(0xFF26745A)),
+          theme: buildPulseTheme(brightness,
+              style: InterfaceStyle.mclash, seedColor: const Color(0xFF26745A)),
           home: Scaffold(
               body: Column(children: [
             for (var i = 0; i < 5; i++)
@@ -352,15 +368,25 @@ void main() {
                   proxy: true, selected: true, child: Text('node')),
             const GlassSurface(blur: true, child: Text('navigation')),
           ]))));
+      await tester.pumpAndSettle();
       expect(find.byType(BackdropFilter), findsOneWidget);
       final ink = tester.widget<Ink>(find.descendant(
           of: find.byType(GlassSurface).first, matching: find.byType(Ink)));
       final decoration = ink.decoration! as BoxDecoration;
-      expect(decoration.gradient, isA<RadialGradient>());
+      expect(decoration.gradient, isNull);
       final fill = decoration.color!;
-      expect(fill.r, fill.g);
-      expect(fill.g, fill.b);
-      expect(fill.a, lessThan(.2));
+      expect(
+          fill,
+          brightness == Brightness.light
+              ? Colors.white
+              : const Color(0xFF242329));
+      expect(
+          decoration.border?.top.color,
+          buildPulseTheme(brightness,
+                  style: InterfaceStyle.mclash,
+                  seedColor: const Color(0xFF26745A))
+              .colorScheme
+              .primary);
       expect(tester.takeException(), isNull);
     }
   });
@@ -371,13 +397,14 @@ void main() {
       for (final seed in const [
         0xFF315F95,
         0xFF7356A6,
-        0xFF26745A,
+        0xFF208840,
         0xFFA75B29,
         0xFFAD476B,
         0xFF357C85,
         0xFF675F71
       ]) {
-        final theme = buildPulseTheme(brightness, seedColor: Color(seed));
+        final theme = buildPulseTheme(brightness,
+            style: InterfaceStyle.mclash, seedColor: Color(seed));
         await tester.pumpWidget(MaterialApp(
             theme: theme,
             home: const Scaffold(
@@ -391,8 +418,7 @@ void main() {
             brightness == Brightness.light
                 ? Colors.white
                 : const Color(0xFF242329));
-        expect((decoration.gradient! as RadialGradient).colors.first,
-            theme.colorScheme.primary.withValues(alpha: .09));
+        expect(decoration.gradient, isNull);
         expect(
             theme.colorScheme.primary,
             brightness == Brightness.light

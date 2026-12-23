@@ -1,95 +1,9 @@
-import 'package:mclash/app_appearance.dart';
 import 'package:mclash/glass_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/pulse_dashboard.dart';
 
 void main() {
-  testWidgets('Miuix service card shows the working badge and handles taps',
-      (tester) async {
-    var toggles = 0;
-    for (final brightness in Brightness.values) {
-      for (final state in [
-        (true, false, '运行中'),
-        (true, true, '正在停止'),
-        (false, false, '未启动'),
-      ]) {
-        final working = state.$1 && !state.$2;
-        final theme = buildPulseTheme(brightness, style: InterfaceStyle.miuix);
-        await tester.pumpWidget(MaterialApp(
-          theme: theme,
-          home: Scaffold(
-            body: PulseDashboard(
-              running: state.$1,
-              busy: state.$2,
-              status: state.$3,
-              appVersion: Future.value('2.4.4+26'),
-              serviceMode: '系统代理',
-              detail: '系统代理 · 示例配置',
-              download: '0 B/s',
-              upload: '0 B/s',
-              mode: 'rule',
-              changingMode: false,
-              onToggle: () => toggles++,
-              onMode: (_) {},
-              onRefresh: () async {},
-            ),
-          ),
-        ));
-        await tester.pump(const Duration(milliseconds: 250));
-        final status = tester.widget<Container>(
-            find.byKey(const ValueKey('service-status-card')));
-        expect(
-            (status.decoration! as BoxDecoration).color,
-            working
-                ? (brightness == Brightness.dark
-                    ? const Color(0xFF1A3825)
-                    : const Color(0xFFDFFAE4))
-                : theme.colorScheme.surfaceContainerLow);
-        final expected = working ? findsOneWidget : findsNothing;
-        expect(find.text('工作中'), expected);
-        final check = find.byIcon(Icons.check_circle_outline_rounded);
-        expect(check, expected);
-        expect(find.byIcon(Icons.power_settings_new), findsNothing);
-        final card = find.byKey(const ValueKey('service-status-card'));
-        final bounds = tester.getRect(card);
-        if (working) {
-          final version = find.text('版本：2.4.4+26');
-          final mode = find.text('系统代理');
-          expect(version, findsOneWidget);
-          expect(mode, findsOneWidget);
-          expect(tester.getTopLeft(mode).dy,
-              greaterThan(tester.getTopLeft(version).dy));
-          expect(find.textContaining('示例配置'), findsNothing);
-          expect(tester.widget<Icon>(check).color, const Color(0xFF36D167));
-          final glyph = tester.getRect(check);
-          expect(glyph.size, const Size.square(110));
-          expect(glyph.right - bounds.right, closeTo(27, .01));
-          expect(glyph.bottom - bounds.bottom, closeTo(31, .01));
-        }
-        final stopped = !state.$1 && !state.$2;
-        final notice = find.byIcon(Icons.error_outline_rounded);
-        expect(notice, stopped ? findsOneWidget : findsNothing);
-        if (stopped) {
-          expect(find.text('未启动'), findsOneWidget);
-          expect(find.text('点按启动'), findsOneWidget);
-          expect(
-              tester.getCenter(notice).dx, lessThan(tester.getCenter(card).dx));
-          expect(bounds.height, lessThan(80));
-        }
-        final hit = find.descendant(of: card, matching: find.byType(InkWell));
-        expect(tester.widget<InkWell>(hit).onTap == null, state.$2);
-        if (!state.$2) {
-          final hint = working ? '停止服务' : '启动服务';
-          expect(find.byTooltip(hint), findsOneWidget);
-          await tester.tapAt(tester.getTopLeft(card) + const Offset(20, 20));
-          await tester.pump();
-        }
-      }
-    }
-    expect(toggles, 2 * Brightness.values.length);
-  });
-
   testWidgets(
       'landscape headers hide home badges and restore the proxy panel title',
       (tester) async {

@@ -8,7 +8,7 @@ import 'package:flutter/material.dart';
 
 enum ThemeColorMode { system, custom }
 
-enum InterfaceStyle { material, miuix }
+enum InterfaceStyle { mclash, material }
 
 const _materialCardRadius = 20.0;
 
@@ -20,15 +20,11 @@ ThemeData buildPulseTheme(
   InterfaceStyle style = InterfaceStyle.material,
 }) {
   final dark = brightness == Brightness.dark;
-  final miuix = style == InterfaceStyle.miuix;
-  final navigationInk = MiuixTheme.navigationInk(brightness);
-  final generated = (systemColor && seedColor != null) || miuix
+  final generated = systemColor && seedColor != null
       ? ColorScheme.fromSeed(
-          seedColor: miuix ? Colors.black : seedColor!,
+          seedColor: seedColor,
           brightness: brightness,
-          dynamicSchemeVariant: miuix
-              ? DynamicSchemeVariant.monochrome
-              : DynamicSchemeVariant.tonalSpot,
+          dynamicSchemeVariant: DynamicSchemeVariant.tonalSpot,
         )
       : null;
   final custom = seedColor != null && seedColor != const Color(0xFF315F95);
@@ -38,12 +34,8 @@ ThemeData buildPulseTheme(
   final tint = custom
       ? Color.lerp(accent, dark ? const Color(0xFF161A20) : Colors.white, .85)!
       : (dark ? const Color(0xFF283A52) : const Color(0xFFDFEBFB));
-  final background = miuix
-      ? (dark ? const Color(0xFF121212) : const Color(0xFFF7F7F7))
-      : (dark ? const Color(0xFF161A20) : Colors.white);
-  final card = miuix
-      ? (dark ? const Color(0xFF202020) : Colors.white)
-      : (dark ? const Color(0xFF242329) : Colors.white);
+  final background = dark ? const Color(0xFF161A20) : Colors.white;
+  final card = dark ? const Color(0xFF242329) : Colors.white;
   final colors = (generated ??
           (dark ? const ColorScheme.dark() : const ColorScheme.light()))
       .copyWith(
@@ -59,29 +51,24 @@ ThemeData buildPulseTheme(
     surface: background,
     surfaceContainerLow: card,
     surfaceContainer: card,
-    surfaceContainerHighest: miuix
-        ? (dark ? const Color(0xFF333333) : const Color(0xFFF0F0F0))
-        : (generated?.primaryContainer ?? tint),
-    onSurface: miuix
-        ? (dark ? Colors.white : Colors.black)
-        : (dark ? const Color(0xFFEFEDF4) : const Color(0xFF26232E)),
-    onSurfaceVariant: miuix
-        ? (dark ? const Color(0xFFC4C4C4) : const Color(0xFF606060))
-        : (dark ? const Color(0xFFBBB5C4) : const Color(0xFF67616F)),
-    outlineVariant: miuix
-        ? (dark ? const Color(0xFF393939) : const Color(0xFFDADADA))
-        : (dark ? const Color(0xFF3C3742) : const Color(0xFFE8E3EC)),
-    outline: miuix
-        ? (dark ? const Color(0xFFBFBFBF) : const Color(0xFF666666))
-        : (dark ? const Color(0xFFBBB5C4) : const Color(0xFF67616F)),
+    surfaceContainerHighest: generated?.primaryContainer ?? tint,
+    onSurface: dark ? const Color(0xFFEFEDF4) : const Color(0xFF26232E),
+    onSurfaceVariant: dark ? const Color(0xFFBBB5C4) : const Color(0xFF67616F),
+    outlineVariant: dark ? const Color(0xFF3C3742) : const Color(0xFFE8E3EC),
+    outline: dark ? const Color(0xFFBBB5C4) : const Color(0xFF67616F),
   );
   final base = ThemeData(
       useMaterial3: true,
-      extensions: [MiuixTheme(enabled: miuix)],
+      extensions: [
+        InterfaceTheme(mclash: style == InterfaceStyle.mclash),
+      ],
       colorScheme: colors,
       fontFamily: Platform.isWindows ? 'Segoe UI' : 'Roboto',
       fontFamilyFallback:
           Platform.isWindows ? const ['Microsoft YaHei UI'] : null);
+  if (style == InterfaceStyle.material) {
+    return base.copyWith(scaffoldBackgroundColor: colors.surface);
+  }
   return base.copyWith(
     scaffoldBackgroundColor: colors.surface,
     textTheme: base.textTheme.copyWith(
@@ -113,64 +100,17 @@ ThemeData buildPulseTheme(
             color: colors.onSurface,
             fontSize: 23,
             height: 1.45,
-            fontWeight: miuix ? FontWeight.w700 : FontWeight.w600,
+            fontWeight: FontWeight.w600,
             letterSpacing: -.5)),
     cardTheme: CardThemeData(
         color: colors.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
-        elevation: miuix ? 0 : 3,
+        elevation: 3,
         shadowColor: const Color(0xFF828282).withValues(alpha: .2),
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-            side: miuix
-                ? BorderSide.none
-                : BorderSide(color: colors.outlineVariant),
-            borderRadius:
-                BorderRadius.circular(miuix ? 24 : _materialCardRadius))),
-    dialogTheme: miuix
-        ? DialogThemeData(
-            elevation: 0,
-            backgroundColor: card,
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-          )
-        : null,
-    bottomSheetTheme: miuix
-        ? BottomSheetThemeData(
-            backgroundColor: card,
-            modalBackgroundColor: card,
-            shape: const RoundedRectangleBorder(
-              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-            ),
-          )
-        : null,
-    filledButtonTheme: miuix
-        ? FilledButtonThemeData(
-            style: FilledButton.styleFrom(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14)),
-            ),
-          )
-        : null,
-    switchTheme: miuix
-        ? SwitchThemeData(
-            trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
-            trackColor: WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.disabled)) {
-                return colors.onSurface.withValues(alpha: .12);
-              }
-              return states.contains(WidgetState.selected)
-                  ? MiuixTheme.controlBlue
-                  : colors.outlineVariant;
-            }),
-            thumbColor: WidgetStateProperty.resolveWith((states) {
-              if (states.contains(WidgetState.disabled)) {
-                return colors.onSurface.withValues(alpha: .38);
-              }
-              return Colors.white;
-            }),
-          )
-        : null,
+            side: BorderSide(color: colors.outlineVariant),
+            borderRadius: BorderRadius.circular(_materialCardRadius))),
     dividerTheme:
         DividerThemeData(color: colors.outlineVariant, thickness: 1, space: 1),
     iconTheme: IconThemeData(size: 20, color: colors.onSurfaceVariant),
@@ -179,36 +119,19 @@ ThemeData buildPulseTheme(
         fillColor: colors.surfaceContainerLow,
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
-            borderSide: BorderSide.none),
-        focusedBorder: miuix
-            ? OutlineInputBorder(
-                borderRadius: BorderRadius.circular(14),
-                borderSide:
-                    const BorderSide(color: MiuixTheme.controlBlue, width: 2))
-            : null),
+            borderSide: BorderSide.none)),
     navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: miuix
-            ? MiuixTheme.navigationGlass(brightness)
-            : colors.surfaceContainerLow,
-        indicatorColor: miuix
-            ? colors.primary.withValues(alpha: .18)
-            : const Color(0xFFBEBEBE).withValues(alpha: dark ? .16 : .12),
+        backgroundColor: colors.surfaceContainerLow,
+        indicatorColor:
+            const Color(0xFFBEBEBE).withValues(alpha: dark ? .16 : .12),
         indicatorShape: RoundedRectangleBorder(
-            side: miuix
-                ? BorderSide.none
-                : BorderSide(
-                    color: const Color(0xFFA0A0A0).withValues(alpha: .16)),
+            side: BorderSide(
+                color: const Color(0xFFA0A0A0).withValues(alpha: .16)),
             borderRadius: BorderRadius.circular(15)),
         selectedLabelTextStyle: TextStyle(
-            color: miuix ? navigationInk : colors.primary,
-            fontSize: 11,
-            fontWeight: FontWeight.w600),
-        unselectedLabelTextStyle: TextStyle(
-            color: miuix ? navigationInk : colors.onSurfaceVariant,
-            fontSize: 11),
-        selectedIconTheme: miuix ? IconThemeData(color: navigationInk) : null,
-        unselectedIconTheme:
-            miuix ? IconThemeData(color: navigationInk) : null),
+            color: colors.primary, fontSize: 11, fontWeight: FontWeight.w600),
+        unselectedLabelTextStyle:
+            TextStyle(color: colors.onSurfaceVariant, fontSize: 11)),
   );
 }
 
@@ -216,7 +139,6 @@ Color pulsePanelCardColor(BuildContext context,
     {bool selected = false, double unselectedTint = .65}) {
   final colors = Theme.of(context).colorScheme;
   if (selected) return pulseGlassFill(context);
-  if (MiuixTheme.of(context)) return colors.surfaceContainerLow;
   return Theme.of(context).brightness == Brightness.dark
       ? colors.surfaceContainerLow
       : Color.lerp(
@@ -226,13 +148,10 @@ Color pulsePanelCardColor(BuildContext context,
 RoundedRectangleBorder pulsePanelCardShape(BuildContext context,
     {bool selected = false}) {
   final colors = Theme.of(context).colorScheme;
-  if (MiuixTheme.of(context)) {
-    return RoundedRectangleBorder(borderRadius: BorderRadius.circular(24));
-  }
   return RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(20),
     side: Theme.of(context).brightness == Brightness.dark
-        ? BorderSide.none
+        ? BorderSide(color: colors.outlineVariant)
         : BorderSide(
             color: colors.primary.withValues(alpha: selected ? .55 : .18)),
   );
@@ -261,7 +180,7 @@ class AppearanceController extends ChangeNotifier {
   Color color = defaultColor;
   static const defaultColorMode = ThemeColorMode.system;
   ThemeColorMode colorMode = defaultColorMode;
-  static const defaultStyle = InterfaceStyle.miuix;
+  static const defaultStyle = InterfaceStyle.mclash;
   InterfaceStyle style = defaultStyle;
   Color? _systemColor;
   int _systemColorRequest = 0;
@@ -393,7 +312,7 @@ class AppearanceTextScaler extends TextScaler {
 }
 
 const _interfaceStyles = {
-  InterfaceStyle.miuix: 'Miuix',
+  InterfaceStyle.mclash: 'Mclash',
   InterfaceStyle.material: 'Material 3',
 };
 
@@ -436,16 +355,17 @@ class _AppearanceMenu<T> extends StatefulWidget {
 class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
   bool _expanded = false;
 
-  Future<void> _showOptions(bool miuix, double inset) async {
+  Future<void> _showOptions(double inset) async {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final standard = InterfaceTheme.isStandard(context);
     final anchor = context.findRenderObject()! as RenderBox;
     final overlay =
         Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
     final right = Directionality.of(context) == TextDirection.ltr;
     final edge = Offset(
       right ? anchor.size.width - inset : inset,
-      miuix ? anchor.size.height / 2 : anchor.size.height,
+      anchor.size.height,
     );
     final position = anchor.localToGlobal(edge, ancestor: overlay);
     setState(() => _expanded = true);
@@ -453,11 +373,14 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
       final selected = await showMenu<T>(
         context: context,
         position: RelativeRect.fromSize(position & Size.zero, overlay.size),
-        constraints: BoxConstraints(minWidth: miuix ? 208 : 164, maxWidth: 240),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(miuix ? 22 : 18)),
-        color: colors.surfaceContainerLow,
-        surfaceTintColor: Colors.transparent,
+        constraints: standard
+            ? null
+            : const BoxConstraints(minWidth: 164, maxWidth: 240),
+        shape: standard
+            ? null
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        color: standard ? null : colors.surfaceContainerLow,
+        surfaceTintColor: standard ? null : Colors.transparent,
         items: [
           for (final entry in widget.options.entries)
             PopupMenuItem<T>(
@@ -469,16 +392,19 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
                   Expanded(
                     child: Text(
                       entry.value,
-                      style: theme.textTheme.bodyMedium?.copyWith(
+                      style: (standard
+                              ? theme.textTheme.labelLarge
+                              : theme.textTheme.bodyMedium)
+                          ?.copyWith(
                         color: entry.key == widget.value
-                            ? MiuixTheme.controlBlue
+                            ? colors.primary
                             : colors.onSurface,
                       ),
                     ),
                   ),
                   if (entry.key == widget.value)
-                    const Icon(Icons.check_rounded,
-                        size: 19, color: MiuixTheme.controlBlue),
+                    Icon(Icons.check_rounded,
+                        size: standard ? 24 : 19, color: colors.primary),
                 ]),
               ),
             ),
@@ -496,27 +422,31 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final miuix = MiuixTheme.of(context);
-    final edgeToEdge = miuix &&
-        context.dependOnInheritedWidgetOfExactType<_PulseSettingsScope>() !=
-            null;
-    final inset = edgeToEdge ? _settingsInset : 0.0;
-    final highlight = miuix ? colors.onSurface.withValues(alpha: .08) : null;
     final secondary = theme.textTheme.bodySmall?.copyWith(
       color: colors.onSurfaceVariant,
     );
     final canOpen = !_expanded;
+    if (InterfaceTheme.isStandard(context)) {
+      return ListTile(
+        title: Text(widget.label),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(widget.options[widget.value]!,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: colors.onSurfaceVariant)),
+          const SizedBox(width: 4),
+          const Icon(Icons.arrow_drop_down),
+        ]),
+        onTap: canOpen ? () => _showOptions(0) : null,
+      );
+    }
     return Ink(
-      color: _expanded ? highlight : null,
       child: InkWell(
-        borderRadius: edgeToEdge ? null : BorderRadius.circular(12),
-        highlightColor: highlight,
-        splashFactory: edgeToEdge ? NoSplash.splashFactory : null,
-        onTap: canOpen ? () => _showOptions(miuix, inset) : null,
+        borderRadius: BorderRadius.circular(12),
+        onTap: canOpen ? () => _showOptions(0) : null,
         child: ConstrainedBox(
           constraints: const BoxConstraints(minHeight: 48),
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: inset, vertical: 10),
+            padding: const EdgeInsets.symmetric(vertical: 10),
             child: Row(children: [
               Expanded(
                 child: Text(widget.label, style: theme.textTheme.bodyMedium),
@@ -621,69 +551,67 @@ class _ThemeSettingsSheet extends StatelessWidget {
                 save();
               },
             ),
-            if (controller.style == InterfaceStyle.material) ...[
+            const SizedBox(height: 12),
+            const Text('主题颜色'),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final entry in const {
+                ThemeColorMode.system: '跟随系统',
+                ThemeColorMode.custom: '自定义',
+              }.entries)
+                ChoiceChip(
+                  key: ValueKey('theme-color-mode-${entry.key.name}'),
+                  label: Text(entry.value),
+                  showCheckmark: false,
+                  selected: controller.colorMode == entry.key,
+                  onSelected: (_) {
+                    controller.preview(colorMode: entry.key);
+                    if (entry.key == ThemeColorMode.system) {
+                      controller.refreshSystemColor();
+                    }
+                    save();
+                  },
+                ),
+            ]),
+            if (controller.colorMode == ThemeColorMode.custom) ...[
               const SizedBox(height: 12),
-              const Text('主题颜色'),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final entry in const {
-                  ThemeColorMode.system: '跟随系统',
-                  ThemeColorMode.custom: '自定义',
-                }.entries)
-                  ChoiceChip(
-                    key: ValueKey('theme-color-mode-${entry.key.name}'),
-                    label: Text(entry.value),
-                    showCheckmark: false,
-                    selected: controller.colorMode == entry.key,
-                    onSelected: (_) {
-                      controller.preview(colorMode: entry.key);
-                      if (entry.key == ThemeColorMode.system) {
-                        controller.refreshSystemColor();
-                      }
-                      save();
-                    },
-                  ),
+              Wrap(spacing: 12, runSpacing: 12, children: [
+                for (var i = 0; i < colors.length; i++)
+                  Semantics(
+                      label: '主题颜色 ${i + 1}',
+                      button: true,
+                      selected: controller.color == colors[i],
+                      child: InkWell(
+                        key: ValueKey('theme-color-$i'),
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () {
+                          controller.preview(color: colors[i]);
+                          save();
+                        },
+                        child: SizedBox(
+                            width: 44,
+                            height: 44,
+                            child: Center(
+                                child: Container(
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                        color: colors[i],
+                                        shape: BoxShape.circle),
+                                    child: controller.color == colors[i]
+                                        ? const Icon(Icons.check,
+                                            color: Colors.white, size: 18)
+                                        : null))),
+                      )),
               ]),
-              if (controller.colorMode == ThemeColorMode.custom) ...[
-                const SizedBox(height: 12),
-                Wrap(spacing: 12, runSpacing: 12, children: [
-                  for (var i = 0; i < colors.length; i++)
-                    Semantics(
-                        label: '主题颜色 ${i + 1}',
-                        button: true,
-                        selected: controller.color == colors[i],
-                        child: InkWell(
-                          key: ValueKey('theme-color-$i'),
-                          borderRadius: BorderRadius.circular(16),
-                          onTap: () {
-                            controller.preview(color: colors[i]);
-                            save();
-                          },
-                          child: SizedBox(
-                              width: 44,
-                              height: 44,
-                              child: Center(
-                                  child: Container(
-                                      width: 32,
-                                      height: 32,
-                                      decoration: BoxDecoration(
-                                          color: colors[i],
-                                          shape: BoxShape.circle),
-                                      child: controller.color == colors[i]
-                                          ? const Icon(Icons.check,
-                                              color: Colors.white, size: 18)
-                                          : null))),
-                        )),
-                ]),
-                Slider(
-                    key: const ValueKey('theme-hue-slider'),
-                    min: 0,
-                    max: 360,
-                    value: hue,
-                    label: '色相 ${hue.round()}',
-                    onChanged: (value) => controller.preview(
-                        color: HSVColor.fromAHSV(1, value, .65, .6).toColor()),
-                    onChangeEnd: (_) => save()),
-              ],
+              Slider(
+                  key: const ValueKey('theme-hue-slider'),
+                  min: 0,
+                  max: 360,
+                  value: hue,
+                  label: '色相 ${hue.round()}',
+                  onChanged: (value) => controller.preview(
+                      color: HSVColor.fromAHSV(1, value, .65, .6).toColor()),
+                  onChangeEnd: (_) => save()),
             ],
           ]),
     );
@@ -706,22 +634,34 @@ class SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final miuix = MiuixTheme.of(context);
     final grouped =
         context.dependOnInheritedWidgetOfExactType<_PulseSettingsScope>() !=
             null;
-    final edgeToEdge = grouped && miuix;
+    if (InterfaceTheme.isStandard(context)) {
+      final tile = ListTile(
+        leading: Icon(icon),
+        title: Text(title,
+            maxLines: grouped ? 1 : null,
+            overflow: grouped ? TextOverflow.ellipsis : null),
+        subtitle: subtitle == null
+            ? null
+            : Text(subtitle!,
+                maxLines: grouped ? 1 : null,
+                overflow: grouped ? TextOverflow.ellipsis : null),
+        onTap: onTap,
+        enabled: onTap != null || readOnly,
+      );
+      return grouped ? tile : Card(child: tile);
+    }
     final row = InkWell(
-      borderRadius: edgeToEdge ? null : BorderRadius.circular(grouped ? 8 : 20),
-      highlightColor: miuix ? colors.onSurface.withValues(alpha: .08) : null,
-      splashFactory: edgeToEdge ? NoSplash.splashFactory : null,
+      borderRadius: BorderRadius.circular(grouped ? 8 : 20),
       onTap: onTap,
       child: Opacity(
         opacity: onTap != null || readOnly ? 1 : .4,
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: grouped && !miuix ? 0 : _settingsInset,
-            vertical: miuix ? 15 : (grouped ? 11 : 12),
+            horizontal: grouped ? 0 : _settingsInset,
+            vertical: grouped ? 11 : 12,
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 22),
@@ -765,20 +705,12 @@ class PulseSettingsGroup extends StatelessWidget {
   final List<Widget> children;
   @override
   Widget build(BuildContext context) {
-    final edgeToEdge = MiuixTheme.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Card(
-        clipBehavior: edgeToEdge ? Clip.antiAlias : null,
-        shape: edgeToEdge
-            ? RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(_materialCardRadius))
-            : null,
         child: Padding(
-          padding: edgeToEdge
-              ? EdgeInsets.zero
-              : const EdgeInsets.symmetric(
-                  horizontal: _settingsInset, vertical: 12),
+          padding: const EdgeInsets.symmetric(
+              horizontal: _settingsInset, vertical: 12),
           child: _PulseSettingsScope(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,

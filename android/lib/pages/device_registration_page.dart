@@ -5,7 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../services/native_proxy_service.dart';
 import '../shared/browser_loading_overlay.dart';
-import '../shared/glass_style.dart';
+import '../shared/dialog_typography.dart';
 import '../shared/top_notice.dart';
 
 class DeviceRegistrationPage extends StatefulWidget {
@@ -75,14 +75,9 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
   @override
   Widget build(BuildContext context) {
     final info = _info;
-    final miuix = MiuixTheme.of(context);
     return Scaffold(
-      appBar: AppBar(
-          title: Text('设备登记',
-              style: Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontSize: 18))),
+      appBar:
+          AppBar(title: Text('设备登记', style: pulseDialogTitleStyle(context))),
       body: BrowserLoadingOverlay(
         active: _busy,
         child: ListView(
@@ -133,8 +128,6 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
               const SizedBox(height: 12),
               FilledButton.icon(
                 style: FilledButton.styleFrom(
-                    backgroundColor: miuix ? MiuixTheme.actionBlue : null,
-                    foregroundColor: miuix ? Colors.white : null,
                     textStyle: Theme.of(context)
                         .textTheme
                         .bodyMedium
