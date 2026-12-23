@@ -1,3 +1,4 @@
+import 'package:mclash/app_appearance.dart';
 import 'package:mclash/config_menu_settings.dart';
 import 'package:mclash/add_action_button.dart';
 import 'package:mclash/core_connection_settings.dart';
@@ -122,7 +123,9 @@ void main() {
   testWidgets('connection settings are inside developer settings while running',
       (tester) async {
     final service = _Service()..running = true;
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -155,7 +158,9 @@ void main() {
   testWidgets('settings and log writes work in stable stopped or running state',
       (tester) async {
     final service = _Service();
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('设置'));
@@ -207,7 +212,9 @@ void main() {
   testWidgets('running settings remain clickable and save for next start',
       (tester) async {
     final service = _Service()..running = true;
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('设置'));
@@ -227,7 +234,9 @@ void main() {
   testWidgets('open settings update live and recheck before saving',
       (tester) async {
     final service = _Service();
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.text('设置'));
@@ -270,7 +279,9 @@ void main() {
   });
 
   Future<void> openUpdate(WidgetTester tester, _Service service) async {
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -318,7 +329,9 @@ void main() {
       (tester) async {
     final gate = Completer<ProxyStatus>();
     final service = _Service()..statusGate = gate;
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pump();
     expect(find.text('检测中'), findsOneWidget);
     await tester.pump(const Duration(seconds: 9));
@@ -354,6 +367,7 @@ void main() {
   testWidgets('opening hidden menu settings closes developer options',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
+      theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
       home: HomePage(
         service: _Service(),
         configMenuPreferences:
@@ -387,7 +401,9 @@ void main() {
   testWidgets('startup loads the hidden panel once per proxy run',
       (tester) async {
     final service = _Service();
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pumpAndSettle();
     expect(service.panelLoads, 0);
     expect(find.byType(ProxyPanelPage), findsNothing);
@@ -425,7 +441,9 @@ void main() {
 
   testWidgets('open proxy panel follows stop and reconnect', (tester) async {
     final service = _Service();
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('代理'));
     await tester.pumpAndSettle();
@@ -460,7 +478,9 @@ void main() {
       'core update buttons follow connection changes while dialog is open',
       (tester) async {
     final service = _Service();
-    await tester.pumpWidget(MaterialApp(home: HomePage(service: service)));
+    await tester.pumpWidget(MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+        home: HomePage(service: service)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();

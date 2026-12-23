@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mclash/app_appearance.dart';
 import 'package:mclash/config_page.dart';
 import 'package:mclash/models.dart';
 import 'package:mclash/proxy_platform_service.dart';
@@ -38,8 +39,10 @@ void main() {
           {..._profile(i, 'subscription'), 'active': count == 2 && i == 2},
       ];
       final service = _Service(() => profiles);
-      await tester.pumpWidget(
-          MaterialApp(home: ConfigPage(proxyRunning: false, service: service)));
+      await tester.pumpWidget(MaterialApp(
+          theme:
+              buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+          home: ConfigPage(proxyRunning: false, service: service)));
       await tester.pumpAndSettle();
       if (count == 2) {
         for (final label in ['配置2', '机场订阅', '机场2']) {

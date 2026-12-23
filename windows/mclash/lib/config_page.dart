@@ -1401,8 +1401,9 @@ class _ConfigPageState extends State<ConfigPage> {
         popUpAnimationStyle: AnimationStyle.noAnimation,
         elevation: 0,
         shadowColor: Colors.transparent,
-        borderRadius:
-            InterfaceTheme.isStandard(context) ? null : AddActionIcon.borderRadius,
+        borderRadius: InterfaceTheme.isStandard(context)
+            ? null
+            : AddActionIcon.borderRadius,
         enabled: !_working && !_locked,
         tooltip: '添加配置',
         onSelected: _handleAdd,

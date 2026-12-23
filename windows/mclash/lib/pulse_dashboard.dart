@@ -236,8 +236,7 @@ class PulseDashboard extends StatelessWidget {
               const SizedBox(height: 8),
               PulseModeControl(
                   mode: mode,
-                  onChanged:
-                      running && !busy && !changingMode ? onMode : null),
+                  onChanged: running && !busy && !changingMode ? onMode : null),
               const SizedBox(height: 12),
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Expanded(
@@ -252,8 +251,7 @@ class PulseDashboard extends StatelessWidget {
                     child: _SpeedCard(
                         label: '上传速度',
                         value: upload,
-                        total:
-                            uploadTotal == null ? null : '本次 $uploadTotal')),
+                        total: uploadTotal == null ? null : '本次 $uploadTotal')),
               ]),
               const SizedBox(height: 12),
             ]));

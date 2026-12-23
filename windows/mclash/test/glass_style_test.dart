@@ -8,8 +8,8 @@ void main() {
       (tester) async {
     for (final brightness in Brightness.values) {
       await tester.pumpWidget(MaterialApp(
-          theme:
-              buildPulseTheme(brightness, seedColor: const Color(0xFF26745A)),
+          theme: buildPulseTheme(brightness,
+              seedColor: const Color(0xFF26745A), style: InterfaceStyle.mclash),
           home: Scaffold(
               body: Column(children: [
             for (var i = 0; i < 5; i++)
@@ -22,7 +22,7 @@ void main() {
       final ink = tester.widget<Ink>(find.descendant(
           of: find.byType(GlassSurface).first, matching: find.byType(Ink)));
       final decoration = ink.decoration! as BoxDecoration;
-      expect(decoration.gradient, isA<RadialGradient>());
+      expect(decoration.gradient, isNull);
       final fill = decoration.color!;
       expect(fill.r, fill.g);
       expect(fill.g, fill.b);
@@ -43,7 +43,8 @@ void main() {
         0xFF357C85,
         0xFF675F71
       ]) {
-        final theme = buildPulseTheme(brightness, seedColor: Color(seed));
+        final theme = buildPulseTheme(brightness,
+            seedColor: Color(seed), style: InterfaceStyle.mclash);
         await tester.pumpWidget(MaterialApp(
             theme: theme,
             home: const Scaffold(
@@ -57,8 +58,7 @@ void main() {
             brightness == Brightness.light
                 ? Colors.white
                 : const Color(0xFF242329));
-        expect((decoration.gradient! as RadialGradient).colors.first,
-            theme.colorScheme.primary.withValues(alpha: .09));
+        expect(decoration.gradient, isNull);
         expect(
             theme.colorScheme.primary,
             brightness == Brightness.light

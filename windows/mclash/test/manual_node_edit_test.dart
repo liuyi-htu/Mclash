@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/add_node_page.dart';
+import 'package:mclash/app_appearance.dart';
 import 'package:mclash/manual_node_edit.dart';
 import 'package:mclash/manual_node_dialog.dart';
 import 'package:mclash/node_link.dart';
@@ -211,14 +212,16 @@ sub-rules:
 
   testWidgets('VMess KCP header and security controls precede Mihomo options',
       (tester) async {
+    final base =
+        buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash);
     await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(
-        textTheme: const TextTheme(
-          titleMedium: TextStyle(fontWeight: FontWeight.w600),
-          titleLarge: TextStyle(fontWeight: FontWeight.w600),
-          bodyLarge: TextStyle(fontWeight: FontWeight.w600),
-          bodyMedium: TextStyle(fontWeight: FontWeight.w600),
-          labelLarge: TextStyle(fontWeight: FontWeight.w600),
+      theme: base.copyWith(
+        textTheme: base.textTheme.copyWith(
+          titleMedium: const TextStyle(fontWeight: FontWeight.w600),
+          titleLarge: const TextStyle(fontWeight: FontWeight.w600),
+          bodyLarge: const TextStyle(fontWeight: FontWeight.w600),
+          bodyMedium: const TextStyle(fontWeight: FontWeight.w600),
+          labelLarge: const TextStyle(fontWeight: FontWeight.w600),
         ),
       ),
       home: Scaffold(

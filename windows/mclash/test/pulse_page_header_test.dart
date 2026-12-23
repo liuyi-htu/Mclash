@@ -1,3 +1,4 @@
+import 'package:mclash/app_appearance.dart';
 import 'package:mclash/glass_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,33 +22,36 @@ void main() {
           var taps = 0;
           final withActions = title == '代理面板';
           await tester.pumpWidget(MaterialApp(
+              theme: buildPulseTheme(Brightness.light,
+                  style: InterfaceStyle.mclash),
               home: MediaQuery(
-            data: MediaQueryData(
-                size: size,
-                padding: const EdgeInsets.only(top: 24),
-                textScaler: TextScaler.linear(scale)),
-            child: Builder(
-                builder: (context) => Scaffold(
-                      appBar: pulseAppBar(context,
-                          title: title,
-                          badge: 'ROOT',
-                          actions: withActions
-                              ? [
-                                  IconButton(
-                                      tooltip: '全部测速',
-                                      onPressed: () => taps++,
-                                      icon: const Icon(Icons.speed))
-                                ]
-                              : [],
-                          bottom: withActions
-                              ? const PreferredSize(
-                                  preferredSize: Size.fromHeight(30),
-                                  child:
-                                      SizedBox(height: 30, child: Text('测速进度')))
-                              : null),
-                      body: const SizedBox.expand(key: ValueKey('page-body')),
-                    )),
-          )));
+                data: MediaQueryData(
+                    size: size,
+                    padding: const EdgeInsets.only(top: 24),
+                    textScaler: TextScaler.linear(scale)),
+                child: Builder(
+                    builder: (context) => Scaffold(
+                          appBar: pulseAppBar(context,
+                              title: title,
+                              badge: 'ROOT',
+                              actions: withActions
+                                  ? [
+                                      IconButton(
+                                          tooltip: '全部测速',
+                                          onPressed: () => taps++,
+                                          icon: const Icon(Icons.speed))
+                                    ]
+                                  : [],
+                              bottom: withActions
+                                  ? const PreferredSize(
+                                      preferredSize: Size.fromHeight(30),
+                                      child: SizedBox(
+                                          height: 30, child: Text('测速进度')))
+                                  : null),
+                          body:
+                              const SizedBox.expand(key: ValueKey('page-body')),
+                        )),
+              )));
           await tester.pumpAndSettle();
           expect(
               find.byKey(const ValueKey('pulse-page-title')),
@@ -93,19 +97,21 @@ void main() {
       (false, true)
     ]) {
       await tester.pumpWidget(MaterialApp(
+          theme:
+              buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
           home: Scaffold(
               body: PulseDashboard(
-        running: state.$1,
-        busy: state.$2,
-        status: state.$1 ? '运行中' : '未启动',
-        mode: 'rule',
-        download: '0 B/s',
-        upload: '0 B/s',
-        changingMode: false,
-        onToggle: () => calls++,
-        onMode: (_) {},
-        onRefresh: () async {},
-      ))));
+            running: state.$1,
+            busy: state.$2,
+            status: state.$1 ? '运行中' : '未启动',
+            mode: 'rule',
+            download: '0 B/s',
+            upload: '0 B/s',
+            changingMode: false,
+            onToggle: () => calls++,
+            onMode: (_) {},
+            onRefresh: () async {},
+          ))));
       await tester.pump();
       final button = find.descendant(
           of: find.byKey(const ValueKey('service-toggle')),
@@ -125,7 +131,11 @@ void main() {
       final context = tester.element(button);
       expect(
           tester
-              .widget<Material>(find.byKey(const ValueKey('service-toggle')))
+              .widget<Material>(find
+                  .descendant(
+                      of: find.byKey(const ValueKey('service-toggle')),
+                      matching: find.byType(Material))
+                  .first)
               .color,
           state.$1 && !state.$2
               ? pulseGlassFill(context)
