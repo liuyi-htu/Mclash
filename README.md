@@ -9,6 +9,25 @@
 | Android | VPN 无需 Root，授权 Root 后可使用 TUN / TProxy 和热点共享，Root版裸内核运行 |
 | Windows | 支持系统代理和 TUN，裸内核运行 |
 
+## 界面预览
+
+<p align="center">
+  <img src="docs/screenshots/android-home-light.png" width="240" alt="首页（浅色）">&nbsp;
+  <img src="docs/screenshots/android-proxy-light.png" width="240" alt="代理面板（浅色）">&nbsp;
+  <img src="docs/screenshots/android-nettest-light.png" width="240" alt="网络测试（浅色）">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/android-home-dark.png" width="240" alt="首页（深色）">&nbsp;
+  <img src="docs/screenshots/android-proxy-dark.png" width="240" alt="代理面板（深色）">&nbsp;
+  <img src="docs/screenshots/android-nettest-dark.png" width="240" alt="网络测试（深色）">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/android-edit-group-dark.png" width="240" alt="编辑代理组">&nbsp;
+  <img src="docs/screenshots/android-theme-settings-dark.png" width="240" alt="主题设置">
+</p>
+
 ## 下载
 
 前往 [Releases](https://github.com/liuyi-htu/Mclash/releases/latest) 下载对应平台的安装包，提供 SHA-256 校验文件。
