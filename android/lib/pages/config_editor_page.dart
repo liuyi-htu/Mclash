@@ -224,7 +224,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
       builder: (context) => DialogTypography(
           child: AlertDialog(
         title: Text('跳转到行（1–$_lineCount）'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        shape: pulseDialogShape(context, radius: 20),
         content: TextField(
             controller: input,
             autofocus: true,
@@ -234,7 +234,8 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                 filled: true,
                 contentPadding: const EdgeInsets.all(16),
                 border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(14),
+                    borderRadius: BorderRadius.circular(
+                        InterfaceTheme.isStandard(context) ? 4 : 14),
                     borderSide: BorderSide.none))),
         actions: [
           TextButton(
@@ -305,7 +306,8 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
               isDense: true,
               contentPadding: const EdgeInsets.all(12),
               border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(
+                      InterfaceTheme.isStandard(context) ? 4 : 14),
                   borderSide: BorderSide.none)),
         )),
         Padding(
@@ -451,7 +453,6 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
               Padding(
                 padding: const EdgeInsets.only(right: 10),
                 child: FilledButton.icon(
-                  style: MiuixTheme.saveButtonStyle(context),
                   onPressed: _loading || _saving ? null : _save,
                   icon: _saving
                       ? const SizedBox.square(

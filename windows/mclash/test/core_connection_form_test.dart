@@ -5,7 +5,7 @@ import 'package:mclash/app_appearance.dart';
 import 'package:mclash/core_connection_form.dart';
 
 void main() {
-  testWidgets('save uses the calibrated blue and white text only in Miuix',
+  testWidgets('save uses default filled button style in both themes',
       (tester) async {
     for (final style in InterfaceStyle.values) {
       await tester.pumpWidget(MaterialApp(
@@ -20,21 +20,7 @@ void main() {
       await tester.pumpAndSettle();
       final save =
           tester.widget<FilledButton>(find.widgetWithText(FilledButton, '保存'));
-      if (style == InterfaceStyle.miuix) {
-        expect(
-            save.style!.backgroundColor!.resolve({}), const Color(0xFF1E72E8));
-        final foreground = save.style!.foregroundColor!.resolve({})!;
-        expect(foreground, Colors.white);
-        final background = save.style!.backgroundColor!.resolve({})!;
-        expect(
-            (foreground.computeLuminance() + .05) /
-                (background.computeLuminance() + .05),
-            greaterThanOrEqualTo(4.5));
-        expect(save.style!.backgroundColor!.resolve({WidgetState.disabled}),
-            isNot(const Color(0xFF1E72E8)));
-      } else {
-        expect(save.style, isNull);
-      }
+      expect(save.style, isNull);
     }
   });
 

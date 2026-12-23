@@ -20,13 +20,8 @@ Future<bool> showSubscriptionHostDialog({
               canPop: !saving,
               child: DialogTypography(
                   child: AlertDialog(
-                title: Text('修改 Host',
-                    style: Theme.of(context)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontSize: 18)),
-                shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(20)),
+                title: Text('修改 Host', style: pulseDialogTitleStyle(context)),
+                shape: pulseDialogShape(context, radius: 20),
                 actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 content: SizedBox(
                   width: 480,
@@ -68,13 +63,13 @@ Future<bool> showSubscriptionHostDialog({
                     child: const Text('取消'),
                   ),
                   FilledButton(
-                    style: MiuixTheme.saveButtonStyle(
-                        context,
-                        FilledButton.styleFrom(
-                          minimumSize: const Size(96, 48),
-                          shape: RoundedRectangleBorder(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(96, 48),
+                      shape: InterfaceTheme.isStandard(context)
+                          ? null
+                          : RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(14)),
-                        )),
+                    ),
                     onPressed: saving
                         ? null
                         : () async {

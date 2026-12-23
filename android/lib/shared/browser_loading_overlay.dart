@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'glass_style.dart';
-
 class BrowserLoadingOverlay extends StatefulWidget {
   const BrowserLoadingOverlay({
     super.key,
@@ -61,9 +59,7 @@ class _BrowserLoadingOverlayState extends State<BrowserLoadingOverlay>
   @override
   Widget build(BuildContext context) {
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    final color = MiuixTheme.of(context)
-        ? MiuixTheme.controlBlue
-        : Theme.of(context).colorScheme.primary;
+    final color = Theme.of(context).colorScheme.primary;
     return Stack(
       fit: StackFit.passthrough,
       children: [

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/shared/add_action_button.dart';
-import 'package:mclash/shared/app_appearance.dart';
 
 void main() {
   testWidgets('rebuilding at the same location does not shrink the add button',
@@ -28,12 +27,8 @@ void main() {
     expect(tester.getRect(button), frame);
   });
 
-  testWidgets('management add buttons reserve docked navigation space',
-      (tester) async {
+  testWidgets('add buttons clear an ancestor navigation bar', (tester) async {
     addTearDown(tester.view.reset);
-    final appearance = AppearanceController()
-      ..preview(floatingBottomBar: false);
-    addTearDown(appearance.dispose);
     for (final size in [
       const Size(390, 844),
       const Size(1024, 1366),
@@ -52,6 +47,7 @@ void main() {
           await tester.pumpWidget(MaterialApp(
             theme: theme,
             home: Scaffold(
+              extendBody: true,
               bottomNavigationBar: NavigationBar(
                 destinations: const [
                   NavigationDestination(icon: Icon(Icons.home), label: '首页'),
@@ -59,21 +55,7 @@ void main() {
                       icon: Icon(Icons.settings), label: '配置'),
                 ],
               ),
-              body: Scaffold(
-                floatingActionButton: PopupMenuButton<String>(
-                  itemBuilder: (_) => const [],
-                  child: const AddActionIcon(),
-                ),
-              ),
-            ),
-          ));
-          await tester.pumpAndSettle();
-          final expected = tester.getCenter(find.byType(AddActionIcon));
-          await tester.pumpWidget(AppearanceScope(
-            controller: appearance,
-            child: MaterialApp(
-              theme: theme,
-              home: Builder(
+              body: Builder(
                 builder: (context) => Scaffold(
                   floatingActionButtonLocation:
                       managementAddButtonLocation(context),
@@ -86,9 +68,10 @@ void main() {
             ),
           ));
           await tester.pumpAndSettle();
-          final actual = tester.getCenter(find.byType(AddActionIcon));
-          expect(actual.dx, closeTo(expected.dx, 0.01));
-          expect(actual.dy, closeTo(expected.dy, 0.01));
+          final fab = tester.getRect(find.byType(AddActionIcon));
+          final bar = tester.getRect(find.byType(NavigationBar));
+          expect(
+              bar.top - fab.bottom, closeTo(kFloatingActionButtonMargin, .01));
           expect(tester.takeException(), isNull);
         }
       }

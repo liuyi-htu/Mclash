@@ -1,4 +1,36 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+
+import 'app_appearance.dart';
+import 'glass_style.dart';
+
+TextStyle? pulseDialogTitleStyle(BuildContext context) {
+  if (InterfaceTheme.isStandard(context)) return null;
+  final theme = Theme.of(context);
+  return theme.textTheme.titleMedium?.copyWith(
+    fontSize: 18,
+    height: 1.45,
+    fontWeight: FontWeight.w600,
+    color: theme.colorScheme.onSurface,
+  );
+}
+
+ShapeBorder? pulseDialogShape(BuildContext context, {double radius = 20}) {
+  if (InterfaceTheme.isStandard(context)) return null;
+  final theme = Theme.of(context);
+  final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+  final dark = theme.brightness == Brightness.dark;
+  return RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(radius),
+    side: glass
+        ? BorderSide(
+            color:
+                theme.colorScheme.outlineVariant.withValues(alpha: dark ? .75 : .85),
+          )
+        : BorderSide.none,
+  );
+}
 
 /// Shared type sizes for modal titles, controls, body text and hints.
 /// System text scaling and platform font families remain inherited.
@@ -13,6 +45,7 @@ class DialogTypography extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (InterfaceTheme.isStandard(context)) return child;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     // Dropdowns and text fields use titleMedium, which is semibold in the
@@ -35,6 +68,13 @@ class DialogTypography extends StatelessWidget {
       fontWeight: regularWeight ? FontWeight.normal : null,
     );
     final control = body(theme.textTheme.labelLarge);
+    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+    final wrapped = glass && child is AlertDialog
+        ? BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+            child: child,
+          )
+        : child;
     return Theme(
       data: theme.copyWith(
         textTheme: theme.textTheme.copyWith(
@@ -76,7 +116,7 @@ class DialogTypography extends StatelessWidget {
               .copyWith(textStyle: WidgetStatePropertyAll(control)),
         ),
       ),
-      child: child,
+      child: wrapped,
     );
   }
 }

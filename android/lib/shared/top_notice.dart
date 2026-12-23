@@ -1,8 +1,12 @@
-import 'dialog_typography.dart';
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'app_appearance.dart';
+import 'dialog_typography.dart';
+import 'glass_style.dart';
 
 OverlayEntry? _currentNotice;
 Timer? _currentNoticeTimer;
@@ -11,69 +15,98 @@ void showTopSnackBar(BuildContext context, SnackBar snackBar) {
   final overlay = Overlay.of(context, rootOverlay: true);
   final theme = Theme.of(context);
   final snackBarTheme = theme.snackBarTheme;
+  final dark = theme.brightness == Brightness.dark;
+  final glass = !InterfaceTheme.isStandard(context) &&
+      (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
 
   _currentNoticeTimer?.cancel();
   _currentNotice?.remove();
 
   late final OverlayEntry entry;
   entry = OverlayEntry(
-    builder: (overlayContext) => Positioned(
-      top: MediaQuery.paddingOf(overlayContext).top + kToolbarHeight + 8,
-      left: 16,
-      right: 16,
-      child: Material(
-        color: Colors.transparent,
-        child: SafeArea(
-          top: false,
-          bottom: false,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: snackBar.backgroundColor ??
-                  snackBarTheme.backgroundColor ??
-                  theme.colorScheme.inverseSurface,
-              borderRadius: BorderRadius.circular(14),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x33000000),
-                  blurRadius: 18,
-                  offset: Offset(0, 6),
+    builder: (overlayContext) {
+      final noticeBody = _SwipeDismissibleNotice(
+        onDismiss: () => _removeNotice(entry),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: 16,
+            vertical: 14,
+          ),
+          child: DefaultTextStyle.merge(
+            style: snackBarTheme.contentTextStyle ??
+                TextStyle(
+                  color: glass
+                      ? theme.colorScheme.onSurface
+                      : theme.colorScheme.onInverseSurface,
                 ),
-              ],
-            ),
-            child: _SwipeDismissibleNotice(
-              onDismiss: () => _removeNotice(entry),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 14,
-                ),
-                child: DefaultTextStyle.merge(
-                  style: snackBarTheme.contentTextStyle ??
-                      TextStyle(color: theme.colorScheme.onInverseSurface),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  child: Row(
-                    children: [
-                      Expanded(child: snackBar.content),
-                      if (snackBar.action != null) ...[
-                        const SizedBox(width: 8),
-                        TextButton(
-                          onPressed: () {
-                            snackBar.action!.onPressed();
-                            _removeNotice(entry);
-                          },
-                          child: Text(snackBar.action!.label),
-                        ),
-                      ],
-                    ],
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            child: Row(
+              children: [
+                Expanded(child: snackBar.content),
+                if (snackBar.action != null) ...[
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: () {
+                      snackBar.action!.onPressed();
+                      _removeNotice(entry);
+                    },
+                    child: Text(snackBar.action!.label),
                   ),
-                ),
-              ),
+                ],
+              ],
             ),
           ),
         ),
-      ),
-    ),
+      );
+      final bg = snackBar.backgroundColor ??
+          (glass
+              ? theme.colorScheme.surfaceContainerLow
+                  .withValues(alpha: dark ? .72 : .68)
+              : snackBarTheme.backgroundColor ??
+                  theme.colorScheme.inverseSurface);
+      final noticeBox = DecoratedBox(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(14),
+          border: glass
+              ? Border.all(
+                  color: theme.colorScheme.outlineVariant
+                      .withValues(alpha: dark ? .75 : .85),
+                )
+              : null,
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 18,
+              offset: Offset(0, 6),
+            ),
+          ],
+        ),
+        child: noticeBody,
+      );
+      return Positioned(
+        top: MediaQuery.paddingOf(overlayContext).top + kToolbarHeight + 8,
+        left: 16,
+        right: 16,
+        child: Material(
+          color: Colors.transparent,
+          child: SafeArea(
+            top: false,
+            bottom: false,
+            child: glass
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: BackdropFilter(
+                      filter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+                      child: noticeBox,
+                    ),
+                  )
+                : noticeBox,
+          ),
+        ),
+      );
+    },
   );
 
   _currentNotice = entry;

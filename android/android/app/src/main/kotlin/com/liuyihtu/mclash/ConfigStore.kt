@@ -55,7 +55,10 @@ internal class ConfigStore(private val context: Context) {
     fun recordRuntimeProfile(root: Boolean = false) {
         val profile = activeProfile() ?: return
         val snapshot = JSONObject().put("id", profile.id).put("name", profile.name)
-        if (root) snapshot.put("mode", preferences.rootProxyMode)
+        if (root) {
+            snapshot.put("mode", preferences.rootProxyMode)
+            snapshot.put("transport", preferences.transport)
+        }
         writeAtomically(UnifiedProxy.runtimeFile(context, "runtime-profile.json", root),
             snapshot.toString().toByteArray(Charsets.UTF_8))
     }
@@ -82,7 +85,11 @@ internal class ConfigStore(private val context: Context) {
     fun displayRuntimeMode(): String {
         if (!UnifiedProxy.rootActive) return if (UnifiedProxy.vpnActive) "vpn" else preferences.transport
         val snapshot = UnifiedProxy.runtimeFile(context, "runtime-profile.json", true)
-        return runCatching { JSONObject(snapshot.readText()).getString("mode") }
+        return runCatching {
+            val runtime = JSONObject(snapshot.readText())
+            runtime.optString("transport").takeIf { it.isNotEmpty() }
+                ?: runtime.getString("mode")
+        }
             .getOrDefault(preferences.rootProxyMode)
     }
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/pulse_dashboard.dart';
 
 void main() {
@@ -9,6 +10,7 @@ void main() {
     String? selected;
     var toggles = 0;
     Widget dashboard({bool running = true, bool busy = false}) => MaterialApp(
+        theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
         home: Scaffold(
             body: PulseDashboard(
                 running: running,
@@ -30,13 +32,15 @@ void main() {
     expect(find.text('1 MB/s'), findsOneWidget);
     expect(find.text('本次 486 MB'), findsOneWidget);
     expect(find.text('本次 21 MB'), findsOneWidget);
+    expect(find.text('运行模式'), findsOneWidget);
+    expect(find.text('网络速度'), findsNothing);
+    expect(find.text('出站'), findsNothing);
+    expect(find.byType(Card), findsNWidgets(2));
     expect(find.textContaining('↓'), findsNothing);
     expect(find.textContaining('↑'), findsNothing);
     await tester.tap(find.text('全局'));
     expect(selected, 'global');
-    await tester.tap(find.descendant(
-        of: find.byKey(const ValueKey('service-toggle')),
-        matching: find.byType(IconButton)));
+    await tester.tap(find.byKey(const ValueKey('service-status-card')));
     expect(toggles, 1);
     selected = null;
     await tester.pumpWidget(dashboard(running: false));
@@ -48,14 +52,14 @@ void main() {
     final busyDecoration = busyCard.decoration! as BoxDecoration;
     expect(busyDecoration.border, isNull);
     expect(busyDecoration.boxShadow, isEmpty);
-    expect(find.byIcon(Icons.power_settings_new), findsNothing);
+    expect(find.byIcon(Icons.check_circle_outline_rounded), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     expect(
         tester
-            .widget<IconButton>(find.descendant(
-                of: find.byKey(const ValueKey('service-toggle')),
-                matching: find.byType(IconButton)))
-            .onPressed,
+            .widget<InkWell>(find.descendant(
+                of: find.byKey(const ValueKey('service-status-card')),
+                matching: find.byType(InkWell)))
+            .onTap,
         isNull);
     expect(toggles, 1);
   });

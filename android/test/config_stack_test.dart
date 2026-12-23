@@ -143,7 +143,7 @@ void main() {
     expect(find.byKey(const ValueKey('toggle-config-stack')), findsNothing);
     expect(find.byKey(const ValueKey('config-profile-stack')), findsNothing);
     profiles = [profile(1), profile(2)];
-    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.drag(find.byType(Scrollable), const Offset(0, 300));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('config-profile-stack')), findsOneWidget);
     expect(find.text('配置1'), findsOneWidget);

@@ -6,7 +6,6 @@ import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'add_action_button.dart';
 import 'package:flutter/material.dart';
-import 'glass_style.dart';
 
 class AddNodePage extends StatefulWidget {
   const AddNodePage({
@@ -132,8 +131,7 @@ class _AddNodePageState extends State<AddNodePage> {
             insetPadding:
                 const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
             title: const Text('添加节点'),
-            titleTextStyle: Theme.of(context).textTheme.titleMedium?.copyWith(
-                fontSize: 18, height: 1.45, fontWeight: FontWeight.w600),
+            titleTextStyle: pulseDialogTitleStyle(context),
             contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
             scrollable: true,
             actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -217,19 +215,16 @@ class _AddNodePageState extends State<AddNodePage> {
                             _saving ? null : () => Navigator.of(context).pop(),
                         child: const Text('取消')),
                     FilledButton(
-                        style: MiuixTheme.saveButtonStyle(
-                            context,
-                            FilledButton.styleFrom(
-                                minimumSize: const Size(0, 44),
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 2),
-                                textStyle: Theme.of(context)
-                                    .textTheme
-                                    .labelLarge
-                                    ?.copyWith(
-                                        fontSize: 14,
-                                        height: 1.45,
-                                        fontWeight: FontWeight.normal))),
+                        style: FilledButton.styleFrom(
+                            minimumSize: const Size(0, 44),
+                            padding: const EdgeInsets.symmetric(horizontal: 2),
+                            textStyle: Theme.of(context)
+                                .textTheme
+                                .labelLarge
+                                ?.copyWith(
+                                    fontSize: 14,
+                                    height: 1.45,
+                                    fontWeight: FontWeight.normal)),
                         onPressed: _saving
                             ? null
                             : () async {

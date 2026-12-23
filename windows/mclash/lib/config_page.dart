@@ -264,8 +264,7 @@ class _ConfigPageState extends State<ConfigPage> {
           context: context,
           builder: (dialogContext) =>
               _watchAccess((dialogContext) => DialogTypography(
-                  regularWeight: true,
-                  child: AlertDialog(
+                      child: AlertDialog(
                     title: const Text('删除配置'),
                     content: Text('确定删除“${profile.name}”吗？'),
                     actions: [
@@ -312,7 +311,6 @@ class _ConfigPageState extends State<ConfigPage> {
       context: context,
       showDragHandle: true,
       builder: (sheetContext) => DialogTypography(
-          regularWeight: true,
           child: _watchAccess((sheetContext) => SafeArea(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -347,10 +345,17 @@ class _ConfigPageState extends State<ConfigPage> {
                               children: [
                                 Text(
                                   profile.name,
-                                  style: const TextStyle(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.normal,
-                                  ),
+                                  style: InterfaceTheme.isStandard(sheetContext)
+                                      ? Theme.of(sheetContext)
+                                          .textTheme
+                                          .titleMedium
+                                      : Theme.of(sheetContext)
+                                          .textTheme
+                                          .titleMedium
+                                          ?.copyWith(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
@@ -424,14 +429,8 @@ class _ConfigPageState extends State<ConfigPage> {
           StatefulBuilder(
             builder: (dialogContext, setDialogState) =>
                 _watchAccess((dialogContext) => DialogTypography(
-                    regularWeight: true,
-                    child: AlertDialog(
-                      title: Text('配置名称',
-                          style: Theme.of(dialogContext)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(
-                                  fontSize: 18, fontWeight: FontWeight.normal)),
+                        child: AlertDialog(
+                      title: const Text('配置名称'),
                       content: TextField(
                         style: Theme.of(dialogContext).textTheme.bodyMedium,
                         enabled: !_locked,
@@ -452,7 +451,6 @@ class _ConfigPageState extends State<ConfigPage> {
                       ),
                       actions: [
                         FilledButton(
-                          style: MiuixTheme.saveButtonStyle(context),
                           onPressed: _locked
                               ? null
                               : () {
@@ -808,8 +806,7 @@ class _ConfigPageState extends State<ConfigPage> {
             context: context,
             builder: (dialogContext) =>
                 _watchAccess((dialogContext) => DialogTypography(
-                    regularWeight: true,
-                    child: AlertDialog(
+                        child: AlertDialog(
                       title: const Text('删除机场'),
                       content: Text(
                           '确定删除“$name”吗？${links.length == 1 ? '\n这是最后一个机场，会同时删除该配置。' : ''}'),
@@ -844,15 +841,8 @@ class _ConfigPageState extends State<ConfigPage> {
             StatefulBuilder(
               builder: (dialogContext, setDialogState) =>
                   _watchAccess((dialogContext) => DialogTypography(
-                      regularWeight: true,
-                      child: AlertDialog(
-                        title: Text(link == null ? '添加机场' : '编辑机场',
-                            style: Theme.of(dialogContext)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.normal)),
+                          child: AlertDialog(
+                        title: Text(link == null ? '添加机场' : '编辑机场'),
                         insetPadding: const EdgeInsets.symmetric(
                             horizontal: 16, vertical: 24),
                         titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
@@ -860,8 +850,7 @@ class _ConfigPageState extends State<ConfigPage> {
                             const EdgeInsets.symmetric(horizontal: 20),
                         actionsPadding:
                             const EdgeInsets.fromLTRB(20, 8, 20, 12),
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16)),
+                        shape: pulseDialogShape(dialogContext, radius: 16),
                         content: SizedBox(
                             width: 420,
                             child: SingleChildScrollView(
@@ -919,15 +908,13 @@ class _ConfigPageState extends State<ConfigPage> {
                                 ]))),
                         actions: [
                           FilledButton(
-                              style: MiuixTheme.saveButtonStyle(
-                                  dialogContext,
-                                  FilledButton.styleFrom(
-                                      textStyle: Theme.of(dialogContext)
-                                          .textTheme
-                                          .bodyMedium
-                                          ?.copyWith(
-                                              fontSize: 14,
-                                              fontWeight: FontWeight.normal))),
+                              style: FilledButton.styleFrom(
+                                  textStyle: Theme.of(dialogContext)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.normal)),
                               onPressed: _locked
                                   ? null
                                   : () {
@@ -1079,7 +1066,6 @@ class _ConfigPageState extends State<ConfigPage> {
       showDragHandle: true,
       isScrollControlled: true,
       builder: (sheetContext) => DialogTypography(
-          regularWeight: true,
           child: _watchAccess((sheetContext) => SafeArea(
                 child: ConstrainedBox(
                   constraints: BoxConstraints(
@@ -1088,14 +1074,6 @@ class _ConfigPageState extends State<ConfigPage> {
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        if (!profile.isSubscription) ...[
-                          ListTile(
-                            leading: const Icon(Icons.description_outlined),
-                            title: Text(profile.name),
-                            subtitle: const Text('本地 YAML 配置'),
-                          ),
-                          const Divider(height: 1),
-                        ],
                         for (final action in editingActions)
                           menuTile(sheetContext, action),
                         if (editingActions.isNotEmpty &&
@@ -1220,93 +1198,107 @@ class _ConfigPageState extends State<ConfigPage> {
         ..._profiles.where((profile) => !profile.active),
       ];
 
-  Widget _configCard(ConfigProfile profile, {bool stacked = false}) => Card(
-      key: ValueKey('config-card-${profile.id}'),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(20),
-        onTap: _working
-            ? null
-            : () {
-                if (!stacked && profile.active && _profiles.length > 1) {
-                  setState(() => _profilesExpanded = false);
-                  return;
-                }
-                if (stacked || _profiles.length == 1) {
-                  _showActions(profile);
-                  return;
-                }
-                if (_locked || profile.active) {
-                  _showConfigDetails(profile);
-                } else {
-                  _select(profile);
-                }
-              },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            ConstrainedBox(
-                constraints: BoxConstraints(
-                    minHeight:
-                        (MediaQuery.textScalerOf(context).scale(14) * 1.45 + 16)
-                            .clamp(48, double.infinity)),
-                child: Row(children: [
-                  Expanded(
-                      child: Text(profile.name,
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.normal),
+  Widget _configCard(ConfigProfile profile, {bool stacked = false}) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final standard = InterfaceTheme.isStandard(context);
+    final activeColor = theme.brightness == Brightness.dark
+        ? const Color(0xFFA6D7B8)
+        : const Color(0xFF367151);
+    return Card(
+        key: ValueKey('config-card-${profile.id}'),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(standard ? 12 : 20),
+          onTap: _working
+              ? null
+              : () {
+                  if (!stacked && profile.active && _profiles.length > 1) {
+                    setState(() => _profilesExpanded = false);
+                    return;
+                  }
+                  if (stacked || _profiles.length == 1) {
+                    _showActions(profile);
+                    return;
+                  }
+                  if (_locked || profile.active) {
+                    _showConfigDetails(profile);
+                  } else {
+                    _select(profile);
+                  }
+                },
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+                horizontal: standard ? 16 : 14, vertical: 12),
+            child:
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              ConstrainedBox(
+                  constraints: BoxConstraints(
+                      minHeight: (MediaQuery.textScalerOf(context)
+                                      .scale(standard ? 16 : 14) *
+                                  1.45 +
+                              16)
+                          .clamp(48, double.infinity)),
+                  child: Row(children: [
+                    Expanded(
+                        child: Text(profile.name,
+                            style: standard
+                                ? theme.textTheme.titleMedium
+                                : theme.textTheme.bodyMedium,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis)),
+                    if (stacked)
+                      TextButton(
+                        key: const ValueKey('toggle-config-stack'),
+                        style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                            textStyle:
+                                standard ? null : theme.textTheme.bodyMedium),
+                        onPressed: _working || widget.proxyRunning
+                            ? null
+                            : () => setState(() => _profilesExpanded = true),
+                        child: const Text('展开'),
+                      ),
+                    if (!stacked && _profiles.length > 1)
+                      IconButton(
+                        tooltip: '管理配置',
+                        icon: const Icon(Icons.more_horiz, size: 20),
+                        onPressed:
+                            _working ? null : () => _showActions(profile),
+                      ),
+                  ])),
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                  constraints: BoxConstraints(
+                      minHeight: MediaQuery.textScalerOf(context)
+                              .scale(standard ? 14 : 12) *
+                          1.45),
+                  child: Row(children: [
+                    Expanded(
+                      child: Text(
+                          profile.isSubscription
+                              ? '${_airportLinks(profile).length} 个机场${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}'
+                              : '本地 YAML${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}',
                           maxLines: 1,
-                          overflow: TextOverflow.ellipsis)),
-                  if (stacked)
-                    TextButton(
-                      key: const ValueKey('toggle-config-stack'),
-                      style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 8),
-                          textStyle: Theme.of(context).textTheme.bodyMedium),
-                      onPressed: _working || widget.proxyRunning
-                          ? null
-                          : () => setState(() => _profilesExpanded = true),
-                      child: const Text('展开'),
+                          overflow: TextOverflow.ellipsis,
+                          style: standard
+                              ? theme.textTheme.bodyMedium
+                                  ?.copyWith(color: colors.onSurfaceVariant)
+                              : theme.textTheme.bodySmall),
                     ),
-                  if (!stacked && _profiles.length > 1)
-                    IconButton(
-                      tooltip: '管理配置',
-                      icon: const Icon(Icons.more_horiz, size: 20),
-                      onPressed: _working ? null : () => _showActions(profile),
-                    ),
-                ])),
-            const SizedBox(height: 4),
-            ConstrainedBox(
-                constraints: BoxConstraints(
-                    minHeight:
-                        MediaQuery.textScalerOf(context).scale(12) * 1.45),
-                child: Row(children: [
-                  Expanded(
-                    child: Text(
-                        profile.isSubscription
-                            ? '${_airportLinks(profile).length} 个机场${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}'
-                            : '本地 YAML${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall),
-                  ),
-                  if (profile.active) ...[
-                    const SizedBox(width: 8),
-                    Text('当前使用',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color:
-                                Theme.of(context).brightness == Brightness.dark
-                                    ? const Color(0xFFA6D7B8)
-                                    : const Color(0xFF367151))),
-                  ],
-                ])),
-          ]),
-        ),
-      ));
+                    if (profile.active) ...[
+                      const SizedBox(width: 8),
+                      Text('当前使用',
+                          style: standard
+                              ? theme.textTheme.labelMedium
+                                  ?.copyWith(color: activeColor)
+                              : TextStyle(fontSize: 12, color: activeColor)),
+                    ],
+                  ])),
+            ]),
+          ),
+        ));
+  }
 
   Widget _configCards() {
     final profiles = _displayProfiles;
@@ -1318,6 +1310,12 @@ class _ConfigPageState extends State<ConfigPage> {
           _configCard(profiles[i]),
         ],
       ]);
+    }
+    if (InterfaceTheme.isStandard(context)) {
+      return KeyedSubtree(
+        key: const ValueKey('config-profile-stack'),
+        child: _configCard(profiles.first, stacked: true),
+      );
     }
     final depth = (profiles.length - 1).clamp(0, 2).toInt();
     final colors = Theme.of(context).colorScheme;
@@ -1403,61 +1401,67 @@ class _ConfigPageState extends State<ConfigPage> {
         popUpAnimationStyle: AnimationStyle.noAnimation,
         elevation: 0,
         shadowColor: Colors.transparent,
-        borderRadius: AddActionIcon.borderRadius,
+        borderRadius:
+            InterfaceTheme.isStandard(context) ? null : AddActionIcon.borderRadius,
         enabled: !_working && !_locked,
         tooltip: '添加配置',
         onSelected: _handleAdd,
         offset: const Offset(0, -224),
-        itemBuilder: (context) => const [
-          PopupMenuItem(
-            value: _AddConfigAction.scan,
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.qr_code_scanner_rounded, size: 21),
-                SizedBox(width: 11),
-                Text('扫描二维码'),
-              ],
+        itemBuilder: (context) {
+          final style = InterfaceTheme.isStandard(context)
+              ? null
+              : Theme.of(context).textTheme.bodyMedium;
+          return [
+            PopupMenuItem(
+              value: _AddConfigAction.scan,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.qr_code_scanner_rounded, size: 21),
+                  const SizedBox(width: 11),
+                  Text('扫描二维码', style: style),
+                ],
+              ),
             ),
-          ),
-          PopupMenuItem(
-            value: _AddConfigAction.clipboard,
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.content_paste_rounded, size: 21),
-                SizedBox(width: 11),
-                Text('从粘贴板导入'),
-              ],
+            PopupMenuItem(
+              value: _AddConfigAction.clipboard,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.content_paste_rounded, size: 21),
+                  const SizedBox(width: 11),
+                  Text('从粘贴板导入', style: style),
+                ],
+              ),
             ),
-          ),
-          PopupMenuItem(
-            value: _AddConfigAction.local,
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.file_open_outlined, size: 21),
-                SizedBox(width: 11),
-                Text('添加本地配置'),
-              ],
+            PopupMenuItem(
+              value: _AddConfigAction.local,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.file_open_outlined, size: 21),
+                  const SizedBox(width: 11),
+                  Text('添加本地配置', style: style),
+                ],
+              ),
             ),
-          ),
-          PopupMenuItem(
-            value: _AddConfigAction.subscription,
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.cloud_download_outlined, size: 21),
-                SizedBox(width: 11),
-                Text('添加机场配置'),
-              ],
+            PopupMenuItem(
+              value: _AddConfigAction.subscription,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.cloud_download_outlined, size: 21),
+                  const SizedBox(width: 11),
+                  Text('添加机场配置', style: style),
+                ],
+              ),
             ),
-          ),
-        ],
+          ];
+        },
         child: AddActionIcon(enabled: !_working && !_locked),
       ),
     );

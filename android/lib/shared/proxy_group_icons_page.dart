@@ -10,7 +10,6 @@ import 'management_style.dart';
 import 'proxy_group_icon.dart';
 import 'proxy_group_icon_config.dart';
 import 'top_notice.dart';
-import 'glass_style.dart';
 
 void _showNotice(BuildContext context, String message, {bool error = false}) {
   final colors = Theme.of(context).colorScheme;
@@ -362,11 +361,8 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
     return DialogTypography(
       child: AlertDialog(
         title: Text(widget.originalGroup == null ? '新增图标' : '编辑图标',
-            style: Theme.of(context)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontSize: 18)),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+            style: pulseDialogTitleStyle(context)),
+        shape: pulseDialogShape(context, radius: 20),
         content: SizedBox(
           width: 420,
           child: SingleChildScrollView(
@@ -467,7 +463,6 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                         )),
                 child: const Text('删除')),
           FilledButton(
-              style: MiuixTheme.saveButtonStyle(context),
               onPressed: _picking ? null : _save,
               child: const Text('保存')),
         ],

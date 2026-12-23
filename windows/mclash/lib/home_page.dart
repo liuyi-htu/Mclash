@@ -9,7 +9,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'glass_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -528,9 +527,7 @@ class _HomePageState extends State<HomePage> {
             animation:
                 Listenable.merge([_statusNotifier, _coreBusy, _settingsBusy]),
             builder: (_, child) => SettingsSheetContent(
-                  title: Text('开发者选项',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontSize: 18, fontWeight: FontWeight.w600)),
+                  title: Text('开发者选项', style: pulseDialogTitleStyle(context)),
                   content: Column(mainAxisSize: MainAxisSize.min, children: [
                     ListTile(
                         leading: const Icon(Icons.settings_ethernet_rounded),
@@ -799,11 +796,8 @@ class _HomePageState extends State<HomePage> {
       context: context,
       builder: (dialogContext) => DialogTypography(
           child: SettingsSheetContent(
-        title: Text('$name 内核更新失败',
-            style: Theme.of(dialogContext)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontSize: 18)),
+        title:
+            Text('$name 内核更新失败', style: pulseDialogTitleStyle(dialogContext)),
         content: SizedBox(
           width: 640,
           child: ConstrainedBox(
@@ -831,8 +825,6 @@ class _HomePageState extends State<HomePage> {
     );
   }
 
-  late final Future<String> _workingVersion = _readAppVersion();
-
   Future<String> _readAppVersion() async {
     final packageInfo = await PackageInfo.fromPlatform();
     final buildSuffix =
@@ -847,11 +839,7 @@ class _HomePageState extends State<HomePage> {
       context: context,
       builder: (dialogContext) => DialogTypography(
           child: SettingsSheetContent(
-        title: Text('关于',
-            style: Theme.of(dialogContext)
-                .textTheme
-                .titleMedium
-                ?.copyWith(fontSize: 18)),
+        title: Text('关于', style: pulseDialogTitleStyle(dialogContext)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1021,11 +1009,7 @@ class _HomePageState extends State<HomePage> {
         builder: (_, child) => StatefulBuilder(
           builder: (dialogContext, setDialogState) => DialogTypography(
               child: SettingsSheetContent(
-            title: Text('调试日志',
-                style: Theme.of(dialogContext)
-                    .textTheme
-                    .titleMedium
-                    ?.copyWith(fontSize: 18)),
+            title: Text('调试日志', style: pulseDialogTitleStyle(dialogContext)),
             content: SizedBox(
               width: 400,
               child: Column(
@@ -1102,11 +1086,8 @@ class _HomePageState extends State<HomePage> {
                 Listenable.merge([_statusNotifier, _coreBusy, _settingsBusy]),
             builder: (_, child) => DialogTypography(
                 child: SettingsSheetContent(
-              title: Text('清除调试日志',
-                  style: Theme.of(dialogContext)
-                      .textTheme
-                      .titleMedium
-                      ?.copyWith(fontSize: 18)),
+              title:
+                  Text('清除调试日志', style: pulseDialogTitleStyle(dialogContext)),
               content: const Text(
                 '将清空服务日志、mihomo 日志和内核更新日志。'
                 '此操作不会删除配置文件。',
@@ -1149,10 +1130,7 @@ class _HomePageState extends State<HomePage> {
         builder: (dialogContext) => DialogTypography(
             child: SettingsSheetContent(
           title: Text(file.displayName,
-              style: Theme.of(dialogContext)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontSize: 18)),
+              style: pulseDialogTitleStyle(dialogContext)),
           content: SizedBox(
             width: double.maxFinite,
             child: ConstrainedBox(
@@ -1240,10 +1218,6 @@ class _HomePageState extends State<HomePage> {
           index: tab,
           children: [
             PulseDashboard(
-              serviceMode: serviceMode,
-              appVersion: running && !dashboardBusy && MiuixTheme.of(context)
-                  ? _workingVersion
-                  : null,
               running: running,
               busy: dashboardBusy,
               status: _statusText,
@@ -1270,6 +1244,7 @@ class _HomePageState extends State<HomePage> {
                   MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
                   18),
               children: [
+                const PulseSectionLabel('代理接管'),
                 PulseSettingsGroup(children: [
                   SettingsCard(
                       icon: Icons.tune_rounded,
@@ -1282,6 +1257,7 @@ class _HomePageState extends State<HomePage> {
                           _networkMode == NetworkMode.proxy ? '系统代理' : 'TUN',
                       onTap: _canEditSettings ? _showRunModeDialog : null),
                 ]),
+                const PulseSectionLabel('工具'),
                 PulseSettingsGroup(children: [
                   SettingsCard(
                       icon: Icons.system_update_alt_rounded,
@@ -1289,16 +1265,16 @@ class _HomePageState extends State<HomePage> {
                       subtitle: 'Mihomo',
                       onTap: _showCoreUpdate),
                 ]),
+                const PulseSectionLabel('外观'),
                 PulseSettingsGroup(children: [
                   const AppearanceTile(),
                 ]),
+                const PulseSectionLabel('关于'),
                 PulseSettingsGroup(children: [
                   SettingsCard(
                       icon: Icons.developer_mode_rounded,
                       title: '开发者选项',
                       onTap: _showDeveloperSettings),
-                ]),
-                PulseSettingsGroup(children: [
                   SettingsCard(
                       icon: Icons.info_outline_rounded,
                       title: '关于 Mclash',

@@ -21,7 +21,7 @@ const profile = ConfigProfile(
 );
 
 void main() {
-  testWidgets('only Miuix uses per-quota colors and fills unlimited quota',
+  testWidgets('subscription traffic bar shows finite quota progress',
       (tester) async {
     tester.view.physicalSize = const Size(600, 950);
     tester.view.devicePixelRatio = 1;
@@ -47,73 +47,18 @@ void main() {
       },
     );
 
-    Future<void> show(ThemeData theme) async {
-      await tester.pumpWidget(MaterialApp(
-        theme: theme,
-        home: Scaffold(
-          body: SubscriptionManagementPage(
-            profile: trafficProfile,
-            proxyRunning: false,
-            onEdit: (current, _) async => current,
-            onReorder: (current, _) async => current,
-          ),
+    await tester.pumpWidget(MaterialApp(
+      theme: buildPulseTheme(Brightness.light),
+      home: Scaffold(
+        body: SubscriptionManagementPage(
+          profile: trafficProfile,
+          proxyRunning: false,
+          onEdit: (current, _) async => current,
+          onReorder: (current, _) async => current,
         ),
-      ));
-      await tester.pumpAndSettle();
-    }
-
-    final bars = find.byWidgetPredicate(
-        (widget) => widget is Semantics && widget.properties.label == '剩余流量');
-    for (final brightness in Brightness.values) {
-      final theme = buildPulseTheme(brightness, style: InterfaceStyle.miuix);
-      await show(theme);
-      expect(find.byType(LinearProgressIndicator), findsNothing);
-      expect(bars, findsNWidgets(5));
-      expect(
-          tester.widgetList<Semantics>(bars).map((bar) => bar.properties.value),
-          ['0%', '20%', '50%', '80%', '100%']);
-      expect(find.textContaining('剩余流量：不限量'), findsOneWidget);
-      expect(find.textContaining('剩余流量：未提供'), findsOneWidget);
-
-      const fractions = [0.0, .2, .5, .8, 1.0];
-      for (var index = 0; index < fractions.length; index++) {
-        final bar = bars.at(index);
-        final clip = find.descendant(
-          of: bar,
-          matching: find.byWidgetPredicate(
-              (widget) => widget is ClipRRect && widget.clipper != null),
-        );
-        final size = tester.getSize(clip);
-        final bounds = tester.widget<ClipRRect>(clip).clipper!.getClip(size);
-        expect(bounds.width / size.width, closeTo(fractions[index], .001));
-
-        final fill = tester
-            .widget<ColoredBox>(find.descendant(
-              of: clip,
-              matching: find.byType(ColoredBox),
-            ))
-            .color;
-        final red = brightness == Brightness.dark
-            ? const Color(0xFFF56B70)
-            : const Color(0xFFB72937);
-        final orange = brightness == Brightness.dark
-            ? const Color(0xFFF3A052)
-            : const Color(0xFFA8540D);
-        const green = Color(0xFF36D167);
-        expect(fill, [red, red, orange, green, green][index]);
-        // Light mode uses the exact working check color on its neutral track.
-        if (brightness == Brightness.light && fill == green) continue;
-        final track = theme.colorScheme.outlineVariant.computeLuminance();
-        final luminance = fill.computeLuminance();
-        final ratio = luminance > track
-            ? (luminance + .05) / (track + .05)
-            : (track + .05) / (luminance + .05);
-        expect(ratio, greaterThanOrEqualTo(3));
-      }
-    }
-
-    await show(buildPulseTheme(Brightness.light));
-    expect(bars, findsNothing);
+      ),
+    ));
+    await tester.pumpAndSettle();
     expect(
         tester
             .widgetList<LinearProgressIndicator>(

@@ -3,7 +3,6 @@ import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 import 'dialog_typography.dart';
 import 'management_style.dart';
-import 'glass_style.dart';
 
 const managedDnsKeys = {'ipv6'};
 
@@ -105,7 +104,6 @@ Future<bool> showDnsManagementDialog({
                           saving ? null : () => Navigator.pop(context, false),
                       child: const Text('取消')),
                   FilledButton(
-                    style: MiuixTheme.saveButtonStyle(context),
                     onPressed: saving
                         ? null
                         : () async {

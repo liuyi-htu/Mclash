@@ -1,6 +1,5 @@
 import 'settings_sheet.dart';
 import 'dialog_typography.dart';
-import 'glass_style.dart';
 import 'package:flutter/material.dart';
 
 class CoreUpdatePanel extends StatelessWidget {
@@ -27,7 +26,6 @@ class CoreUpdatePanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final miuix = MiuixTheme.of(context);
     Widget version(String label, String? value) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -84,8 +82,6 @@ class CoreUpdatePanel extends StatelessWidget {
             final update = FilledButton(
                 onPressed: busy || !proxyEnabled ? null : onUpdate,
                 style: FilledButton.styleFrom(
-                    backgroundColor: miuix ? MiuixTheme.actionBlue : null,
-                    foregroundColor: miuix ? Colors.white : null,
                     minimumSize: const Size(0, 44),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     textStyle:
@@ -132,7 +128,7 @@ class CoreUpdateDialogContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DialogTypography(
           child: SettingsSheetContent(
-        title: const Text('更新内核', style: TextStyle(fontSize: 18)),
+        title: Text('更新内核', style: pulseDialogTitleStyle(context)),
         content:
             SizedBox(width: 400, child: SingleChildScrollView(child: panel)),
         actions: onClose == null

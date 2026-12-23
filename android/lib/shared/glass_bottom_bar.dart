@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_appearance.dart';
@@ -21,7 +22,9 @@ class PulseBottomBar extends StatefulWidget {
   static const _floatingPanelPadding = 6.0;
 
   static double? floatingHeightOf(BuildContext context) {
-    if (MediaQuery.sizeOf(context).width >= 720 || !_isFloating(context)) {
+    if (InterfaceTheme.isStandard(context) ||
+        MediaQuery.sizeOf(context).width >= 720 ||
+        !_isFloating(context)) {
       return null;
     }
     return _destinationHeight(context, floating: true) +
@@ -35,6 +38,9 @@ class PulseBottomBar extends StatefulWidget {
           {required bool floating}) =>
       math.max(floating ? 54.0 : 44.0,
           26 + MediaQuery.textScalerOf(context).scale(11) * 1.45);
+
+  static double dockedHeightOf(BuildContext context) =>
+      _destinationHeight(context, floating: false) + 20;
 
   @override
   State<PulseBottomBar> createState() => _PulseBottomBarState();
@@ -66,19 +72,25 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final miuix = MiuixTheme.of(context);
+    if (InterfaceTheme.isStandard(context)) {
+      return NavigationBar(
+        selectedIndex: widget.index,
+        onDestinationSelected: widget.onSelected,
+        destinations: [
+          for (var i = 0; i < PulseBottomBar.labels.length; i++)
+            NavigationDestination(
+              icon: Icon(PulseBottomBar.icons[i]),
+              selectedIcon: Icon(PulseBottomBar.icons[i]),
+              label: PulseBottomBar.labels[i],
+            ),
+        ],
+      );
+    }
     final floating = PulseBottomBar._isFloating(context);
+    final translucent =
+        AppearanceScope.maybeOf(context)?.translucentBars ?? false;
     Color destinationColor(int destination, bool selected) {
-      final inactive = miuix
-          ? MiuixTheme.navigationInk(colors.brightness)
-          : colors.onSurfaceVariant;
-      if (floating && _dragPosition != null) {
-        return selected ? MiuixTheme.controlBlue : inactive;
-      }
-      final active = miuix ? destination == widget.index : selected;
-      return active
-          ? (miuix ? MiuixTheme.controlBlue : colors.primary)
-          : inactive;
+      return selected ? colors.primary : colors.onSurfaceVariant;
     }
 
     final height =
@@ -89,44 +101,42 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
         _dragPosition != null || MediaQuery.disableAnimationsOf(context)
             ? Duration.zero
             : const Duration(milliseconds: 220);
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: EdgeInsets.only(
-            top: floating ? 8 : 0,
-            bottom: floating ? PulseBottomBar.floatingBottomInset : 0),
-        child: LayoutBuilder(builder: (context, constraints) {
-          final width = floating
-              ? math.min(440.0, constraints.maxWidth - 32)
-              : constraints.maxWidth;
-          Widget bar = Padding(
-            padding: EdgeInsets.symmetric(
-                horizontal: 6,
-                vertical: floating ? floatingVerticalPadding : 10),
-            child: LayoutBuilder(builder: (context, inner) {
-              final cellWidth = inner.maxWidth / 4;
-              final position = _dragPosition ?? widget.index.toDouble();
-              final selected = position.round();
-              return Listener(
-                  onPointerDown: (_) => _pointerCancelled = false,
-                  onPointerCancel: (_) {
-                    _pointerCancelled = true;
-                    setState(() => _dragPosition = null);
-                  },
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragStart: (d) =>
-                        _move(d.localPosition.dx, cellWidth),
-                    onHorizontalDragUpdate: (d) =>
-                        _move(d.localPosition.dx, cellWidth),
-                    onHorizontalDragEnd: (_) => _commit(),
-                    onHorizontalDragCancel: () =>
-                        setState(() => _dragPosition = null),
-                    child: SizedBox(
-                        height: height,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
+    final content = Padding(
+      padding: EdgeInsets.only(
+          top: floating ? 8 : 0,
+          bottom: floating ? PulseBottomBar.floatingBottomInset : 0),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final width = floating
+            ? math.min(440.0, constraints.maxWidth - 32)
+            : constraints.maxWidth;
+        Widget bar = Padding(
+          padding: EdgeInsets.symmetric(
+              horizontal: 6, vertical: floating ? floatingVerticalPadding : 10),
+          child: LayoutBuilder(builder: (context, inner) {
+            final cellWidth = inner.maxWidth / 4;
+            final position = _dragPosition ?? widget.index.toDouble();
+            final selected = position.round();
+            return Listener(
+                onPointerDown: (_) => _pointerCancelled = false,
+                onPointerCancel: (_) {
+                  _pointerCancelled = true;
+                  setState(() => _dragPosition = null);
+                },
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragStart: (d) =>
+                      _move(d.localPosition.dx, cellWidth),
+                  onHorizontalDragUpdate: (d) =>
+                      _move(d.localPosition.dx, cellWidth),
+                  onHorizontalDragEnd: (_) => _commit(),
+                  onHorizontalDragCancel: () =>
+                      setState(() => _dragPosition = null),
+                  child: SizedBox(
+                      height: height,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          if (translucent)
                             AnimatedPositioned(
                               key: const ValueKey('bottom-glass-indicator'),
                               duration: duration,
@@ -163,118 +173,94 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                                                   lifted: _dragPosition != null,
                                                   showShadow: progress > 0,
                                                   selected: true,
-                                                  navigation: miuix,
                                                   radius: floating ? height / 2 : 15,
                                                   dragProgress: floating ? progress : null,
                                                   borderRadius: floating && progress > 0 ? BorderRadius.lerp(BorderRadius.circular(height / 2), BorderRadius.circular(height * .44), progress) : null,
                                                   child: const SizedBox.expand()))))),
                             ),
-                            Row(children: [
-                              for (var i = 0; i < 4; i++)
-                                Expanded(
-                                    child: Focus(
-                                  onKeyEvent: (_, event) {
-                                    if (event is! KeyDownEvent) {
-                                      return KeyEventResult.ignored;
-                                    }
-                                    final key = event.logicalKey;
-                                    final next = key ==
-                                            LogicalKeyboardKey.arrowRight
-                                        ? (i + 1) % 4
-                                        : key == LogicalKeyboardKey.arrowLeft
-                                            ? (i + 3) % 4
-                                            : key == LogicalKeyboardKey.home
-                                                ? 0
-                                                : key == LogicalKeyboardKey.end
-                                                    ? 3
-                                                    : null;
-                                    if (next == null) {
-                                      return KeyEventResult.ignored;
-                                    }
-                                    widget.onSelected(next);
-                                    _nodes[next].requestFocus();
-                                    return KeyEventResult.handled;
-                                  },
-                                  child: Semantics(
-                                    selected: selected == i,
-                                    button: true,
-                                    child: InkWell(
-                                      key: ValueKey('bottom-destination-$i'),
-                                      focusNode: _nodes[i],
-                                      borderRadius: BorderRadius.circular(
-                                          floating ? height / 2 : 15),
-                                      onTap: () {
-                                        _nodes[i].requestFocus();
-                                        widget.onSelected(i);
-                                      },
-                                      child: SizedBox(
-                                          height: height,
-                                          child: Column(
-                                            mainAxisAlignment:
-                                                MainAxisAlignment.center,
-                                            children: [
-                                              PulseIcon(PulseBottomBar.icons[i],
-                                                  size: 18,
-                                                  color: destinationColor(
-                                                      i, selected == i)),
-                                              const SizedBox(height: 2),
-                                              Text(PulseBottomBar.labels[i],
-                                                  maxLines: 1,
-                                                  style: TextStyle(
-                                                      fontSize: 11,
-                                                      height: 1.45,
-                                                      color: destinationColor(
-                                                          i, selected == i),
-                                                      fontWeight: selected == i
-                                                          ? FontWeight.w600
-                                                          : FontWeight.w400)),
-                                            ],
-                                          )),
-                                    ),
+                          Row(children: [
+                            for (var i = 0; i < 4; i++)
+                              Expanded(
+                                  child: Focus(
+                                onKeyEvent: (_, event) {
+                                  if (event is! KeyDownEvent) {
+                                    return KeyEventResult.ignored;
+                                  }
+                                  final key = event.logicalKey;
+                                  final next = key ==
+                                          LogicalKeyboardKey.arrowRight
+                                      ? (i + 1) % 4
+                                      : key == LogicalKeyboardKey.arrowLeft
+                                          ? (i + 3) % 4
+                                          : key == LogicalKeyboardKey.home
+                                              ? 0
+                                              : key == LogicalKeyboardKey.end
+                                                  ? 3
+                                                  : null;
+                                  if (next == null) {
+                                    return KeyEventResult.ignored;
+                                  }
+                                  widget.onSelected(next);
+                                  _nodes[next].requestFocus();
+                                  return KeyEventResult.handled;
+                                },
+                                child: Semantics(
+                                  selected: selected == i,
+                                  button: true,
+                                  child: InkWell(
+                                    key: ValueKey('bottom-destination-$i'),
+                                    focusNode: _nodes[i],
+                                    borderRadius: BorderRadius.circular(
+                                        floating ? height / 2 : 15),
+                                    onTap: () {
+                                      _nodes[i].requestFocus();
+                                      widget.onSelected(i);
+                                    },
+                                    child: SizedBox(
+                                        height: height,
+                                        child: Column(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          children: [
+                                            PulseIcon(PulseBottomBar.icons[i],
+                                                size: 18,
+                                                color: destinationColor(
+                                                    i, selected == i)),
+                                            const SizedBox(height: 2),
+                                            Text(PulseBottomBar.labels[i],
+                                                maxLines: 1,
+                                                style: TextStyle(
+                                                    fontSize: 11,
+                                                    height: 1.45,
+                                                    color: destinationColor(
+                                                        i, selected == i),
+                                                    fontWeight: selected == i
+                                                        ? FontWeight.w600
+                                                        : FontWeight.w400)),
+                                          ],
+                                        )),
                                   ),
-                                )),
-                            ]),
-                          ],
-                        )),
-                  ));
-            }),
-          );
-          final dockedOutline =
-              BorderSide(color: colors.outlineVariant.withValues(alpha: .65));
-          bar = floating || miuix
-              ? Stack(clipBehavior: Clip.none, children: [
-                  Positioned.fill(
-                      child: GlassSurface(
-                          key: ValueKey(floating
-                              ? 'floating-bottom-surface'
-                              : 'docked-bottom-surface'),
-                          blur: true,
-                          navigation: miuix,
-                          showShadow: false,
-                          radius: floating ? floatingRadius : 0,
-                          borderSide: floating ? null : BorderSide.none,
-                          child: floating
-                              ? const SizedBox.shrink()
-                              : DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    border: Border(
-                                      top: dockedOutline,
-                                      left: dockedOutline,
-                                      right: dockedOutline,
-                                    ),
-                                  ),
-                                ))),
-                  Material(type: MaterialType.transparency, child: bar),
-                ])
-              : Material(
-                  key: const ValueKey('docked-bottom-surface'),
-                  color: colors.surfaceContainerLow,
-                  child: DecoratedBox(
-                      decoration: BoxDecoration(
-                          border: Border(
-                              top: BorderSide(color: colors.outlineVariant))),
-                      child: bar));
-          if (floating) {
+                                ),
+                              )),
+                          ]),
+                        ],
+                      )),
+                ));
+          }),
+        );
+        if (floating) {
+          bar = Stack(clipBehavior: Clip.none, children: [
+            Positioned.fill(
+                child: GlassSurface(
+                    key: const ValueKey('floating-bottom-surface'),
+                    blur: translucent,
+                    navigation: true,
+                    showShadow: false,
+                    radius: floatingRadius,
+                    child: const SizedBox.shrink())),
+            Material(type: MaterialType.transparency, child: bar),
+          ]);
+          if (translucent) {
             bar = DecoratedBox(
               key: const ValueKey('floating-bottom-shadow'),
               decoration: BoxDecoration(
@@ -293,8 +279,55 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
           }
           return Align(
               heightFactor: 1, child: SizedBox(width: width, child: bar));
-        }),
-      ),
+        }
+        final bottomInset = MediaQuery.paddingOf(context).bottom;
+        final dark = colors.brightness == Brightness.dark;
+        final docked = Material(
+          key: const ValueKey('docked-bottom-surface'),
+          color: translucent
+              ? colors.surfaceContainer.withValues(alpha: dark ? .44 : .28)
+              : colors.surfaceContainer,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(
+                top: BorderSide(
+                    color: colors.outlineVariant
+                        .withValues(alpha: translucent ? .5 : .65)),
+              ),
+            ),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              SizedBox(width: width, child: bar),
+              if (bottomInset > 0) SizedBox(height: bottomInset),
+            ]),
+          ),
+        );
+        if (!translucent) return docked;
+        return ClipRect(
+          child: BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+            child: docked,
+          ),
+        );
+      }),
+    );
+    if (!floating) return content;
+    final bottomBlockHeight = MediaQuery.paddingOf(context).bottom +
+        PulseBottomBar.floatingBottomInset;
+    return Stack(
+      alignment: Alignment.bottomCenter,
+      children: [
+        Positioned(
+          left: 0,
+          right: 0,
+          bottom: 0,
+          height: bottomBlockHeight,
+          child: const Listener(
+            behavior: HitTestBehavior.opaque,
+            child: SizedBox.expand(),
+          ),
+        ),
+        SafeArea(top: false, child: content),
+      ],
     );
   }
 }

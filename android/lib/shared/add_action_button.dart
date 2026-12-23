@@ -5,25 +5,41 @@ import 'glass_style.dart';
 import 'glass_bottom_bar.dart';
 
 class AddActionIcon extends StatelessWidget {
-  const AddActionIcon({super.key, this.enabled = true});
+  const AddActionIcon(
+      {super.key, this.enabled = true, this.icon = Icons.add_rounded});
   final bool enabled;
+  final IconData icon;
   static const borderRadius = BorderRadius.all(Radius.circular(16));
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final miuix = MiuixTheme.of(context);
+    if (InterfaceTheme.isStandard(context)) {
+      return IgnorePointer(
+        child: FloatingActionButton(
+          heroTag: null,
+          onPressed: () {},
+          elevation: enabled ? 6 : 0,
+          backgroundColor: enabled
+              ? colors.primaryContainer
+              : colors.surfaceContainerHighest,
+          foregroundColor: enabled
+              ? colors.onPrimaryContainer
+              : colors.onSurface.withValues(alpha: .38),
+          child: Icon(icon, size: 24),
+        ),
+      );
+    }
     return Opacity(
       opacity: enabled ? 1 : .4,
       child: Container(
         width: 48,
         height: 48,
         decoration: BoxDecoration(
-          color: miuix ? MiuixTheme.actionBlue : colors.primaryContainer,
+          color: colors.primaryContainer,
           borderRadius: borderRadius,
         ),
-        child: Icon(Icons.add_rounded,
-            color: miuix ? Colors.white : colors.primary, size: 24),
+        child: Icon(icon, color: colors.primary, size: 24),
       ),
     );
   }
@@ -34,9 +50,11 @@ class AddActionButton extends StatelessWidget {
     super.key,
     required this.tooltip,
     required this.onPressed,
+    this.icon = Icons.add_rounded,
   });
   final String tooltip;
   final VoidCallback? onPressed;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) => Tooltip(
@@ -51,7 +69,7 @@ class AddActionButton extends StatelessWidget {
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: onPressed,
-              child: AddActionIcon(enabled: onPressed != null),
+              child: AddActionIcon(enabled: onPressed != null, icon: icon),
             ),
           ),
         ),
@@ -60,10 +78,12 @@ class AddActionButton extends StatelessWidget {
 
 FloatingActionButtonLocation managementAddButtonLocation(
         BuildContext context) =>
-    floatingActionLocation(context, reserveDockedSpace: true);
+    floatingActionLocation(context);
 
-FloatingActionButtonLocation floatingActionLocation(BuildContext context,
-    {bool reserveDockedSpace = false}) {
+FloatingActionButtonLocation floatingActionLocation(BuildContext context) {
+  if (!_hasBottomNavigationBar(context)) {
+    return FloatingActionButtonLocation.endFloat;
+  }
   final barHeight = PulseBottomBar.floatingHeightOf(context);
   if (barHeight != null) {
     final view = View.of(context);
@@ -71,12 +91,26 @@ FloatingActionButtonLocation floatingActionLocation(BuildContext context,
         PulseBottomBar.floatingBottomInset + 2 * barHeight,
         systemBottomInset: view.viewPadding.bottom / view.devicePixelRatio);
   }
-  if (reserveDockedSpace) {
-    return _BottomAlignedActionLocation(
-        (NavigationBarTheme.of(context).height ?? 80) +
-            kFloatingActionButtonMargin);
-  }
-  return FloatingActionButtonLocation.endFloat;
+  final view = View.of(context);
+  final dockedHeight = InterfaceTheme.isStandard(context)
+      ? (NavigationBarTheme.of(context).height ?? 80)
+      : PulseBottomBar.dockedHeightOf(context);
+  return _BottomAlignedActionLocation(
+      dockedHeight + kFloatingActionButtonMargin,
+      systemBottomInset: view.viewPadding.bottom / view.devicePixelRatio);
+}
+
+bool _hasBottomNavigationBar(BuildContext context) {
+  var found = false;
+  context.visitAncestorElements((element) {
+    final widget = element.widget;
+    if (widget is Scaffold && widget.bottomNavigationBar != null) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
 }
 
 double floatingActionBottomPadding(BuildContext context, double minimum,

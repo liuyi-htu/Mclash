@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'core_connection_settings.dart';
-import 'glass_style.dart';
 
 class CoreConnectionForm extends StatefulWidget {
   const CoreConnectionForm(
@@ -98,7 +97,6 @@ class _CoreConnectionFormState extends State<CoreConnectionForm> {
                                 color: Theme.of(context).colorScheme.error))),
                   const SizedBox(height: 16),
                   FilledButton(
-                      style: MiuixTheme.saveButtonStyle(context),
                       onPressed: _saving ? null : _save,
                       child: Text(_saving ? '正在保存…' : '保存')),
                 ]))),
