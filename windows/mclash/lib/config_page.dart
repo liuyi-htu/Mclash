@@ -5,10 +5,10 @@ import 'config_qr_value.dart';
 import 'dns_management.dart';
 import 'subscription_changes.dart';
 import 'dialog_typography.dart';
-import 'rule_provider_page.dart';
 import 'app_appearance.dart';
 import 'proxy_edit_access.dart';
 import 'management_style.dart';
+import 'mclash_refresh_indicator.dart';
 import 'add_action_button.dart';
 import 'config_management.dart' show configActionOrder;
 import 'config_management_page.dart';
@@ -564,40 +564,6 @@ class _ConfigPageState extends State<ConfigPage> {
     }
   }
 
-  Future<void> _manageRuleProviders(ConfigProfile profile) async {
-    if (!_ensureEditable()) return;
-    try {
-      setState(() {
-        _working = true;
-        _readingConfig = true;
-      });
-      final content = await _service.getConfigContent(profile.id);
-      if (!mounted) return;
-      setState(() {
-        _working = false;
-        _readingConfig = false;
-      });
-      await Navigator.of(context).push<void>(MaterialPageRoute(
-          builder: (_) => _watchAccess((_) => RuleProviderPage(
-                content: content,
-                onSave: (value) async {
-                  if (!_ensureEditable()) throw StateError('配置正在加载，请稍后再试');
-                  await _saveContent(id: profile.id, content: value);
-                },
-              ))));
-      if (mounted) await _load();
-    } catch (error) {
-      if (mounted) _showError(error);
-    } finally {
-      if (mounted) {
-        setState(() {
-          _working = false;
-          _readingConfig = false;
-        });
-      }
-    }
-  }
-
   Future<void> _editSubscriptionHost(ConfigProfile profile) async {
     if (!_ensureEditable()) return;
     try {
@@ -1113,10 +1079,6 @@ class _ConfigPageState extends State<ConfigPage> {
         await _load();
         await _returnToActions(profile);
         return;
-      case 'ruleProviders':
-        await _manageRuleProviders(profile);
-        await _returnToActions(profile);
-        return;
       case 'dns':
         await _manageDns(profile);
         await _returnToActions(profile);
@@ -1198,7 +1160,8 @@ class _ConfigPageState extends State<ConfigPage> {
         ..._profiles.where((profile) => !profile.active),
       ];
 
-  Widget _configCard(ConfigProfile profile, {bool stacked = false}) {
+  Widget _configCard(ConfigProfile profile,
+      {bool stacked = false, Color? cardColor}) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final standard = InterfaceTheme.isStandard(context);
@@ -1207,6 +1170,7 @@ class _ConfigPageState extends State<ConfigPage> {
         : const Color(0xFF367151);
     return Card(
         key: ValueKey('config-card-${profile.id}'),
+        color: cardColor,
         child: InkWell(
           borderRadius: BorderRadius.circular(standard ? 12 : 20),
           onTap: _working
@@ -1257,7 +1221,7 @@ class _ConfigPageState extends State<ConfigPage> {
                         onPressed: _working || widget.proxyRunning
                             ? null
                             : () => setState(() => _profilesExpanded = true),
-                        child: const Text('展开'),
+                        child: Text('展开 (${_profiles.length})'),
                       ),
                     if (!stacked && _profiles.length > 1)
                       IconButton(
@@ -1318,25 +1282,41 @@ class _ConfigPageState extends State<ConfigPage> {
       );
     }
     final depth = (profiles.length - 1).clamp(0, 2).toInt();
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final baseCardColor = theme.cardTheme.color ?? colors.surfaceContainerLow;
+    final topCardColor = baseCardColor.a < 1.0
+        ? Color.alphaBlend(baseCardColor, colors.surface)
+        : baseCardColor;
     return Stack(key: const ValueKey('config-profile-stack'), children: [
       for (var layer = depth; layer > 0; layer--)
         Positioned(
-          left: layer * 6.0,
-          right: layer * 6.0,
-          top: layer * 8.0,
-          bottom: (depth - layer) * 8.0,
+          left: layer * 10.0,
+          right: layer * 10.0,
+          top: layer * 7.0 + 10.0,
+          bottom: (depth - layer) * 7.0,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              color: colors.primaryContainer
-                  .withValues(alpha: layer == 2 ? .45 : .75),
-              borderRadius: BorderRadius.circular(20),
+              color: colors.surfaceContainerHigh.withValues(
+                alpha:
+                    dark ? (layer == 2 ? .55 : .85) : (layer == 2 ? .50 : .82),
+              ),
+              borderRadius: BorderRadius.circular(20.0 - layer * 2.0),
+              border: Border.all(
+                color: colors.outlineVariant
+                    .withValues(alpha: layer == 2 ? .45 : .72),
+              ),
             ),
           ),
         ),
       Padding(
-        padding: EdgeInsets.only(bottom: depth * 8.0),
-        child: _configCard(profiles.first, stacked: true),
+        padding: EdgeInsets.only(bottom: depth * 7.0),
+        child: _configCard(
+          profiles.first,
+          stacked: true,
+          cardColor: topCardColor,
+        ),
       ),
     ]);
   }
@@ -1351,7 +1331,7 @@ class _ConfigPageState extends State<ConfigPage> {
           Expanded(
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
-                : RefreshIndicator(
+                : MclashRefreshIndicator(
                     onRefresh: _load,
                     child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),

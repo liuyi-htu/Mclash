@@ -25,6 +25,7 @@
 # Downloaded Android runtime files
 **/android/app/src/main/jniLibs/
 **/android/app/src/main/assets/geodata/
+**/android/app/src/main/assets/ruleset/
 
 # Local agent instructions and workspace state
 /AGENTS.md

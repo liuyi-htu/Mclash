@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/shared/config_management_page.dart';
 import 'package:mclash/shared/config_management.dart';
+import 'package:mclash/shared/rule_provider_management.dart';
 import 'package:mclash/shared/subscription_filter.dart';
 import 'package:yaml/yaml.dart';
 import 'config_management_test.dart' show source;
@@ -442,6 +443,201 @@ rules:
     expect(find.text('广告过滤'), findsOneWidget);
   });
 
+  testWidgets(
+      'RULE-SET rule toggle bidirectionally syncs provider and inline dialog manages provider',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    var saved = '''
+dns:
+  nameserver-policy:
+    "rule-set:geosite-cn": ["https://dns.alidns.com/dns-query"]
+rule-providers:
+  geosite-ads:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/ads.mrs
+    mclash-disabled: true
+  geosite-ai:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/ai.mrs
+  geosite-cn:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/cn.mrs
+rules:
+  - mclash-disabled: RULE-SET,geosite-ads,REJECT
+  - mclash-disabled: AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,geosite-cn)))),REJECT
+  - RULE-SET,geosite-ai,DIRECT
+  - MATCH,DIRECT
+''';
+    await tester.pumpWidget(MaterialApp(
+      home: ConfigManagementPage(
+        content: saved,
+        mode: ConfigManagementMode.rules,
+        onSave: (content) async => saved = content,
+      ),
+    ));
+    expect(find.text('广告过滤'), findsOneWidget);
+    expect(find.text('国外 UDP 443 拦截'), findsOneWidget);
+    expect(find.text('国外 AI 服务'), findsOneWidget);
+
+    // Enabling ads rule enables geosite-ads provider.
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(saved, isNot(contains('mclash-disabled: true')));
+
+    // Disabling ads rule again marks geosite-ads provider mclash-disabled: true.
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+    expect(saved, contains('mclash-disabled: true'));
+
+    // Non-RULE-SET rule dialog does not show or require URL field.
+    await tester.tap(find.byTooltip('新增规则'));
+    await tester.pumpAndSettle();
+    expect(find.text('下载链接'), findsNothing);
+    expect(find.text('规则集配置'), findsNothing);
+
+    // Switching rule type to RULE-SET reveals inline rule-provider section.
+    await tester.tap(find.text('DOMAIN-SUFFIX').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('RULE-SET').last);
+    await tester.tap(find.text('RULE-SET').last);
+    await tester.pumpAndSettle();
+    expect(find.text('规则集配置'), findsOneWidget);
+    expect(find.text('下载链接'), findsOneWidget);
+
+    await tester.enterText(
+        find.widgetWithText(TextField, '规则集名称'), 'my-custom');
+    await tester.enterText(find.widgetWithText(TextField, '下载链接'),
+        'https://v6.gh-proxy.org/https://example.org/custom.mrs');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final afterAdd = loadYaml(saved) as Map;
+    expect(afterAdd['rule-providers']['my-custom']['path'],
+        './ruleset/my-custom.mrs');
+    expect((afterAdd['rules'] as List), contains('RULE-SET,my-custom,DIRECT'));
+
+    // Editing my-custom rule and deleting it cleans up the orphaned provider.
+    await tester.tap(find.text('my-custom'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    final afterDelete = loadYaml(saved) as Map;
+    expect((afterDelete['rule-providers'] as Map).containsKey('my-custom'),
+        isFalse);
+
+    // Editing a rule referencing a shared DNS provider shows a hint and renames both.
+    const withShared = '''
+dns:
+  nameserver-policy:
+    "rule-set:geosite-cn": ["https://dns.alidns.com/dns-query"]
+rule-providers:
+  geosite-cn:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/cn.mrs
+rules:
+  - RULE-SET,geosite-cn,DIRECT
+  - MATCH,DIRECT
+''';
+    var renamedSaved = withShared;
+    await tester.pumpWidget(MaterialApp(
+      key: const ValueKey('rename-shared'),
+      home: ConfigManagementPage(
+        content: withShared,
+        mode: ConfigManagementMode.rules,
+        onSave: (content) async => renamedSaved = content,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('geosite-cn'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('DNS 策略'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, '规则集名称'), 'geosite-cn-renamed');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final afterRename = loadYaml(renamedSaved) as Map;
+    expect(
+        (afterRename['rule-providers'] as Map)
+            .containsKey('geosite-cn-renamed'),
+        isTrue);
+    expect(
+        (afterRename['dns']['nameserver-policy'] as Map)
+            .containsKey('rule-set:geosite-cn-renamed'),
+        isTrue);
+    expect((afterRename['rules'] as List),
+        contains('RULE-SET,geosite-cn-renamed,DIRECT'));
+
+    // Switching dropdown to shared DNS provider then typing a new name aligns
+    // reference hint and rename target with initialProviderName (geosite-ai).
+    var switchSaved = '''
+dns:
+  nameserver-policy:
+    "rule-set:geosite-cn": ["https://dns.alidns.com/dns-query"]
+rule-providers:
+  geosite-ai:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/ai.mrs
+  geosite-cn:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/cn.mrs
+rules:
+  - RULE-SET,geosite-ai,DIRECT
+  - RULE-SET,geosite-cn,DIRECT
+  - MATCH,DIRECT
+''';
+    await tester.pumpWidget(MaterialApp(
+      key: const ValueKey('hint-align'),
+      home: ConfigManagementPage(
+        content: switchSaved,
+        mode: ConfigManagementMode.rules,
+        onSave: (content) async => switchSaved = content,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('国外 AI 服务'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('DNS 策略'), findsNothing);
+    await tester.tap(find.byTooltip('选择已有规则集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('geosite-cn').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('DNS 策略'), findsOneWidget);
+    await tester.enterText(
+        find.widgetWithText(TextField, '规则集名称'), 'geosite-ai-new');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('DNS 策略'), findsNothing);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    final afterSwitchRename = loadYaml(switchSaved) as Map;
+    expect(
+        (afterSwitchRename['rule-providers'] as Map)
+            .containsKey('geosite-ai-new'),
+        isTrue);
+    expect(
+        (afterSwitchRename['rule-providers'] as Map).containsKey('geosite-cn'),
+        isTrue);
+    expect(
+        (afterSwitchRename['dns']['nameserver-policy'] as Map)
+            .containsKey('rule-set:geosite-cn'),
+        isTrue);
+  });
+
   testWidgets('MATCH stays last and only its policy can be changed',
       (tester) async {
     var saves = 0;
@@ -813,6 +1009,71 @@ rules:
     expect(tester.takeException(), isNull);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
+  });
+
+  testWidgets(
+      'switching to existing file provider then typing new name resets to http without clobbering original provider',
+      (tester) async {
+    tester.view.physicalSize = const Size(1200, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    const yaml = '''
+proxy-groups:
+  - name: 自选
+    type: select
+    proxies: [DIRECT]
+rule-providers:
+  foo:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/foo.mrs
+    path: ./ruleset/foo.mrs
+  bar:
+    type: file
+    behavior: domain
+    format: yaml
+    path: ./ruleset/bar.yaml
+rules:
+  - RULE-SET,foo,DIRECT
+  - MATCH,DIRECT
+''';
+    var saved = yaml;
+    await tester.pumpWidget(MaterialApp(
+      home: ConfigManagementPage(
+        content: yaml,
+        mode: ConfigManagementMode.rules,
+        onSave: (content) async => saved = content,
+      ),
+    ));
+    await tester.tap(find.text('foo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('选择已有规则集'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('bar').last);
+    await tester.pumpAndSettle();
+    expect(find.text('来源：file'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextField, '规则集名称'),
+      'baz',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('来源：file'), findsNothing);
+    expect(find.widgetWithText(TextField, '下载链接'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, '下载链接'),
+      'https://example.org/baz.mrs',
+    );
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+
+    final providers = configRuleProviders(saved);
+    expect(providers.containsKey('baz'), isTrue);
+    expect(providers['baz']!['type'], 'http');
+    expect(providers['baz']!['url'], 'https://example.org/baz.mrs');
+    expect(providers['bar']!['type'], 'file');
+    expect(providers.containsKey('foo'), isFalse);
   });
 }
 

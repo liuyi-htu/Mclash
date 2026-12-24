@@ -18,13 +18,18 @@ cleanup_build_files() {
   rm -f \
     "$SOURCE_DIR/android/app/src/main/jniLibs/$ABI/libmihomo.so" \
     "$SOURCE_DIR/android/app/src/main/jniLibs/$ABI/libhev-socks5-tunnel.so" \
-    "$SOURCE_DIR/android/app/src/main/assets/geodata/geosite.dat" \
-    "$SOURCE_DIR/android/app/src/main/assets/geodata/geoip.dat" \
-    "$SOURCE_DIR/android/app/src/main/assets/geodata/country.mmdb"
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-ai.mrs" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-youtube.mrs" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-telegram.mrs" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geoip-telegram.mrs" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-google.mrs" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-cn.mrs" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-non-cn.mrs" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset/geoip-cn.mrs"
   rmdir \
     "$SOURCE_DIR/android/app/src/main/jniLibs/$ABI" \
     "$SOURCE_DIR/android/app/src/main/jniLibs" \
-    "$SOURCE_DIR/android/app/src/main/assets/geodata" \
+    "$SOURCE_DIR/android/app/src/main/assets/ruleset" \
     2>/dev/null || true
 }
 trap cleanup_build_files EXIT
@@ -49,9 +54,14 @@ done
 required_runtime_files=(
   "android/app/src/main/jniLibs/$ABI/libmihomo.so"
   "android/app/src/main/jniLibs/$ABI/libhev-socks5-tunnel.so"
-  "android/app/src/main/assets/geodata/geosite.dat"
-  "android/app/src/main/assets/geodata/geoip.dat"
-  "android/app/src/main/assets/geodata/country.mmdb"
+  "android/app/src/main/assets/ruleset/geosite-ai.mrs"
+  "android/app/src/main/assets/ruleset/geosite-youtube.mrs"
+  "android/app/src/main/assets/ruleset/geosite-telegram.mrs"
+  "android/app/src/main/assets/ruleset/geoip-telegram.mrs"
+  "android/app/src/main/assets/ruleset/geosite-google.mrs"
+  "android/app/src/main/assets/ruleset/geosite-cn.mrs"
+  "android/app/src/main/assets/ruleset/geosite-non-cn.mrs"
+  "android/app/src/main/assets/ruleset/geoip-cn.mrs"
 )
 for required_file in "${required_runtime_files[@]}"; do
   [ -s "$SOURCE_DIR/$required_file" ] || {

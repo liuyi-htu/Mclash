@@ -10,6 +10,7 @@ import 'add_action_button.dart';
 import 'package:flutter/material.dart';
 import 'config_management.dart';
 import 'config_rule.dart';
+import 'rule_provider_management.dart';
 import 'proxy_chain.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
@@ -115,16 +116,26 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
       );
 
   Future<void> _rule([int? index]) async {
-    final rules = managedConfigRules(_content);
-    final initial = index == null ? null : rules[index];
-    final result = await _ruleDialog(
-      context,
-      initial?.text,
-      configPolicies(_content, enabledGroupsOnly: true),
-      canAddMatch: !rules.any((rule) => rule.isMatch),
-    );
+    final List<ConfigRule> rules;
+    final ConfigRule? initial;
+    final _RuleDialogResult? result;
+    try {
+      rules = managedConfigRules(_content);
+      initial = index == null ? null : rules[index];
+      result = await _ruleDialog(
+        context,
+        _content,
+        initial?.text,
+        configPolicies(_content, enabledGroupsOnly: true),
+        canAddMatch: !rules.any((rule) => rule.isMatch),
+      );
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+      return;
+    }
     if (result == null || !mounted) return;
-    final text = result.text;
+    final dialogResult = result;
+    final text = dialogResult.text;
     if (text == null) {
       if (index == null || rules[index].isMatch) return;
       rules.removeAt(index);
@@ -133,13 +144,29 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
     } else {
       rules[index] = ConfigRule(text, enabled: rules[index].enabled);
     }
-    await _change(() => updateConfigRules(_content, rules));
+    final ruleEnabled =
+        text == null ? false : (index == null ? true : rules[index].enabled);
+    await _change(() => applyRuleEditWithProvider(
+          _content,
+          nextRules: rules,
+          saveRules: updateConfigRules,
+          oldRuleText: initial?.text,
+          newRuleText: text,
+          ruleEnabled: ruleEnabled,
+          providerName: dialogResult.providerName,
+          providerOldName: dialogResult.providerOldName,
+          provider: dialogResult.provider,
+        ));
   }
 
   Future<void> _setRuleEnabled(int index, bool enabled) => _change(() {
         final rules = managedConfigRules(_content);
-        rules[index] = ConfigRule(rules[index].text, enabled: enabled);
-        return updateConfigRules(_content, rules);
+        final ruleText = rules[index].text;
+        rules[index] = ConfigRule(ruleText, enabled: enabled);
+        final next = updateConfigRules(_content, rules);
+        return enabled
+            ? enableRuleProvidersForRule(next, ruleText)
+            : disableUnusedRuleProvidersForRule(next, ruleText);
       });
 
   Future<void> _group([Map<String, dynamic>? group]) async {
@@ -342,10 +369,16 @@ class _RuleRow extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final muted = colors.onSurfaceVariant.withValues(alpha: 0.75);
     final title = switch (rule.text) {
-      'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT' =>
+      'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT' ||
+      'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,geosite-cn)))),REJECT' =>
         '国外 UDP 443 拦截',
-      'GEOSITE,category-ads-all,REJECT' => '广告过滤',
-      _ when type == 'GEOSITE' && expression == 'category-ai-!cn' => '国外 AI 服务',
+      'GEOSITE,category-ads-all,REJECT' ||
+      'RULE-SET,geosite-ads,REJECT' =>
+        '广告过滤',
+      _
+          when (type == 'GEOSITE' && expression == 'category-ai-!cn') ||
+              (type == 'RULE-SET' && expression == 'geosite-ai') =>
+        '国外 AI 服务',
       _ when type == 'MATCH' => '匹配其余流量',
       _ => expression.isEmpty ? rule.text : expression,
     };
@@ -517,8 +550,26 @@ const _ruleTypes = [
   'MATCH'
 ];
 
-Future<({String? text})?> _ruleDialog(
-    BuildContext context, String? initial, List<String> policies,
+typedef _RuleDialogResult = ({
+  String? text,
+  String? providerName,
+  String? providerOldName,
+  Map<String, dynamic>? provider,
+});
+
+String? _formatRuleProviderRefHint(String content, String name) {
+  final refs = countRuleProviderReferences(content, name);
+  if (refs.total <= 1 && refs.dns == 0 && refs.subRules == 0) return null;
+  final parts = <String>[
+    if (refs.rules > 0) '${refs.rules} 条规则',
+    if (refs.subRules > 0) '${refs.subRules} 条子规则',
+    if (refs.dns > 0) '${refs.dns} 条 DNS 策略',
+  ];
+  return '该规则集当前被 ${parts.join('、')}引用，修改或改名将同步影响所有引用处。';
+}
+
+Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
+    String? initial, List<String> policies,
     {required bool canAddMatch}) async {
   final protectedMatch = initial != null && isMatchRule(initial);
   final parts = initial?.split(',') ?? [];
@@ -536,161 +587,635 @@ Future<({String? text})?> _ruleDialog(
   if (advanced) type = 'DOMAIN-SUFFIX';
   var noResolve = parts.isNotEmpty && parts.last == 'no-resolve';
   var target = missingPolicy ? 'DIRECT' : savedPolicy ?? 'DIRECT';
+  final existingProviders = configRuleProviders(content);
   final expression = TextEditingController(
       text: parts.length > 2 && !advanced ? parts[1] : '');
   final raw = TextEditingController(text: initial ?? '');
+
+  final initialProviderName =
+      !advanced && type == 'RULE-SET' && parts.length > 2
+          ? parts[1].trim()
+          : null;
+  String? activeProviderKey = initialProviderName != null &&
+          existingProviders.containsKey(initialProviderName)
+      ? initialProviderName
+      : null;
+  var editingInitialProvider = activeProviderKey != null;
+  Map<String, dynamic>? loadedProvider =
+      activeProviderKey != null ? existingProviders[activeProviderKey] : null;
+  var providerType = loadedProvider?['type'] as String? ?? 'http';
+  if (!['http', 'file', 'inline'].contains(providerType)) {
+    providerType = 'http';
+  }
+  var providerFormat = loadedProvider?['format'] as String? ??
+      (loadedProvider == null ? 'mrs' : 'yaml');
+  if (providerType == 'inline' && providerFormat == 'mrs') {
+    providerFormat = 'yaml';
+  }
+  var providerBehavior = loadedProvider?['behavior'] as String? ?? 'domain';
+  if (providerFormat == 'mrs' && providerBehavior == 'classical') {
+    providerBehavior = 'domain';
+  }
+  final providerUrl =
+      TextEditingController(text: '${loadedProvider?['url'] ?? ''}');
+  final providerInterval =
+      TextEditingController(text: '${loadedProvider?['interval'] ?? 86400}');
+  final providerPath =
+      TextEditingController(text: '${loadedProvider?['path'] ?? ''}');
+  final providerProxy =
+      TextEditingController(text: '${loadedProvider?['proxy'] ?? ''}');
+  final providerPayload = TextEditingController(
+      text: (loadedProvider?['payload'] as List? ?? const []).join('\n'));
+
+  void applyExistingProvider(String name) {
+    final data = existingProviders[name];
+    if (data == null) return;
+    activeProviderKey = name;
+    editingInitialProvider =
+        initialProviderName != null && name == initialProviderName;
+    loadedProvider = data;
+    providerType = data['type'] as String? ?? 'http';
+    if (!['http', 'file', 'inline'].contains(providerType)) {
+      providerType = 'http';
+    }
+    providerFormat = data['format'] as String? ?? 'yaml';
+    if (providerType == 'inline' && providerFormat == 'mrs') {
+      providerFormat = 'yaml';
+    }
+    providerBehavior = data['behavior'] as String? ?? 'domain';
+    if (providerFormat == 'mrs' && providerBehavior == 'classical') {
+      providerBehavior = 'domain';
+    }
+    providerUrl.text = '${data['url'] ?? ''}';
+    providerInterval.text = '${data['interval'] ?? 86400}';
+    providerPath.text = '${data['path'] ?? ''}';
+    providerProxy.text = '${data['proxy'] ?? ''}';
+    providerPayload.text = (data['payload'] as List? ?? const []).join('\n');
+  }
+
+  void resetNewProvider() {
+    activeProviderKey = null;
+    editingInitialProvider = false;
+    loadedProvider = null;
+    providerType = 'http';
+    providerFormat = 'mrs';
+    providerBehavior = 'domain';
+    providerUrl.clear();
+    providerInterval.text = '86400';
+    providerPath.clear();
+    providerProxy.clear();
+    providerPayload.clear();
+  }
+
+  void syncProviderForTypedName(String value) {
+    final trimmed = value.trim();
+    if (existingProviders.containsKey(trimmed)) {
+      if (trimmed != activeProviderKey) {
+        applyExistingProvider(trimmed);
+      }
+    } else if (initialProviderName != null &&
+        existingProviders.containsKey(initialProviderName)) {
+      if (activeProviderKey != initialProviderName) {
+        applyExistingProvider(initialProviderName);
+      }
+    } else if (activeProviderKey != null) {
+      resetNewProvider();
+    }
+  }
+
   String? error;
   try {
-    return await showDialog<({String? text})>(
+    return await showDialog<_RuleDialogResult>(
         context: context,
-        builder: (context) => StatefulBuilder(
-            builder: (context, update) => DialogTypography(
-                    child: AlertDialog(
-                  title: Text(initial == null ? '新增规则' : '编辑规则',
-                      style: pulseDialogTitleStyle(context)),
-                  shape: pulseDialogShape(context, radius: 20),
-                  content: SizedBox(
-                      width: 420,
-                      child: SingleChildScrollView(
-                          child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                            SwitchListTile(
-                                contentPadding: EdgeInsets.zero,
-                                title: Text('编辑完整单条规则',
-                                    style:
-                                        Theme.of(context).textTheme.bodyMedium),
-                                value: advanced,
+        builder: (context) => StatefulBuilder(builder: (context, update) {
+              final isRuleSet = !advanced && type == 'RULE-SET';
+              final typedName = expression.text.trim();
+              final lookupName = existingProviders.containsKey(typedName)
+                  ? typedName
+                  : (editingInitialProvider &&
+                          initialProviderName != null &&
+                          existingProviders.containsKey(initialProviderName)
+                      ? initialProviderName
+                      : null);
+              final refHint = isRuleSet && lookupName != null
+                  ? _formatRuleProviderRefHint(content, lookupName)
+                  : null;
+              final formatOptions = providerType == 'inline'
+                  ? const ['yaml', 'text']
+                  : const ['mrs', 'yaml', 'text'];
+              if (!formatOptions.contains(providerFormat)) {
+                providerFormat = formatOptions.first;
+              }
+              final behaviorOptions = providerFormat == 'mrs'
+                  ? const ['domain', 'ipcidr']
+                  : const ['domain', 'ipcidr', 'classical'];
+              if (!behaviorOptions.contains(providerBehavior)) {
+                providerBehavior = 'domain';
+              }
+              final autoPathHint = defaultRuleProviderPath(
+                  typedName.isEmpty ? 'example' : typedName, providerFormat);
+              final colors = Theme.of(context).colorScheme;
+              return DialogTypography(
+                  child: AlertDialog(
+                title: Text(initial == null ? '新增规则' : '编辑规则',
+                    style: pulseDialogTitleStyle(context)),
+                shape: pulseDialogShape(context, radius: 20),
+                content: SizedBox(
+                    width: 420,
+                    child: SingleChildScrollView(
+                        child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                          SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text('编辑完整单条规则',
+                                  style:
+                                      Theme.of(context).textTheme.bodyMedium),
+                              value: advanced,
+                              onChanged: protectedMatch
+                                  ? null
+                                  : (value) => update(() {
+                                        advanced = value;
+                                        if (!advanced && type == 'RULE-SET') {
+                                          syncProviderForTypedName(
+                                              expression.text);
+                                        }
+                                        error = null;
+                                      })),
+                          const SizedBox(height: 10),
+                          if (advanced)
+                            TextField(
+                                style: Theme.of(context).textTheme.bodyMedium,
+                                controller: raw,
+                                minLines: 2,
+                                maxLines: 6,
+                                decoration: managementFieldDecoration(
+                                    context, 'Mihomo 规则'))
+                          else ...[
+                            DropdownButtonFormField<String>(
+                                style: Theme.of(context).textTheme.bodyMedium,
+                                value: type,
+                                isExpanded: true,
+                                decoration:
+                                    managementFieldDecoration(context, '规则类型'),
+                                items: [
+                                  for (final item in _ruleTypes)
+                                    if (item != 'MATCH' ||
+                                        canAddMatch ||
+                                        protectedMatch)
+                                      DropdownMenuItem(
+                                          value: item,
+                                          child: Text(item,
+                                              overflow: TextOverflow.ellipsis))
+                                ],
                                 onChanged: protectedMatch
                                     ? null
-                                    : (value) =>
-                                        update(() => advanced = value)),
-                            const SizedBox(height: 10),
-                            if (advanced)
+                                    : (value) => update(() {
+                                          type = value!;
+                                          if (type == 'RULE-SET') {
+                                            syncProviderForTypedName(
+                                                expression.text);
+                                          }
+                                          error = null;
+                                        })),
+                            if (type != 'MATCH') ...[
+                              const SizedBox(height: 10),
                               TextField(
                                   style: Theme.of(context).textTheme.bodyMedium,
-                                  controller: raw,
-                                  minLines: 2,
-                                  maxLines: 6,
+                                  controller: expression,
+                                  onChanged: type == 'RULE-SET'
+                                      ? (value) => update(() {
+                                            syncProviderForTypedName(value);
+                                          })
+                                      : null,
                                   decoration: managementFieldDecoration(
-                                      context, 'Mihomo 规则'))
-                            else ...[
-                              DropdownButtonFormField<String>(
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                  value: type,
-                                  isExpanded: true,
-                                  decoration: managementFieldDecoration(
-                                      context, '规则类型'),
-                                  items: [
-                                    for (final item in _ruleTypes)
-                                      if (item != 'MATCH' ||
-                                          canAddMatch ||
-                                          protectedMatch)
-                                        DropdownMenuItem(
-                                            value: item,
-                                            child: Text(item,
-                                                overflow:
-                                                    TextOverflow.ellipsis))
-                                  ],
-                                  onChanged: protectedMatch
-                                      ? null
-                                      : (value) => update(() => type = value!)),
-                              if (type != 'MATCH') ...[
-                                const SizedBox(height: 10),
-                                TextField(
-                                    style:
-                                        Theme.of(context).textTheme.bodyMedium,
-                                    controller: expression,
-                                    decoration: managementFieldDecoration(
-                                        context, '匹配内容')),
-                              ],
-                              const SizedBox(height: 10),
-                              DropdownButtonFormField<String>(
-                                  style: Theme.of(context).textTheme.bodyMedium,
-                                  value: target,
-                                  isExpanded: true,
-                                  decoration: managementFieldDecoration(
-                                      context, '目标策略'),
-                                  items: [
-                                    for (final policy in policies)
-                                      DropdownMenuItem(
-                                          value: policy,
-                                          child: Text(policy,
-                                              overflow: TextOverflow.ellipsis))
-                                  ],
-                                  onChanged: (value) => target = value!),
-                              if (['GEOIP', 'IP-CIDR', 'IP-CIDR6', 'RULE-SET']
-                                  .contains(type))
-                                CheckboxListTile(
-                                    title: Text('不触发 DNS 解析（no-resolve）',
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .bodyMedium),
-                                    value: noResolve,
-                                    onChanged: (value) =>
-                                        update(() => noResolve = value!)),
+                                    context,
+                                    type == 'RULE-SET' ? '规则集名称' : '匹配内容',
+                                  ).copyWith(
+                                    hintText: type == 'RULE-SET'
+                                        ? '输入新名称或点右侧选择已有规则集'
+                                        : null,
+                                    suffixIcon: type == 'RULE-SET' &&
+                                            existingProviders.isNotEmpty
+                                        ? PopupMenuButton<String>(
+                                            tooltip: '选择已有规则集',
+                                            icon: const Icon(
+                                                Icons.arrow_drop_down),
+                                            onSelected: (name) => update(() {
+                                              expression.text = name;
+                                              applyExistingProvider(name);
+                                              error = null;
+                                            }),
+                                            itemBuilder: (context) => [
+                                              for (final name
+                                                  in existingProviders.keys)
+                                                PopupMenuItem(
+                                                  value: name,
+                                                  child: Text(name,
+                                                      overflow: TextOverflow
+                                                          .ellipsis),
+                                                ),
+                                            ],
+                                          )
+                                        : null,
+                                  )),
                             ],
-                            if (error != null)
-                              Text(error!,
-                                  style: TextStyle(
-                                      color:
-                                          Theme.of(context).colorScheme.error)),
-                          ]))),
-                  actions: [
+                            const SizedBox(height: 10),
+                            DropdownButtonFormField<String>(
+                                style: Theme.of(context).textTheme.bodyMedium,
+                                value: target,
+                                isExpanded: true,
+                                decoration:
+                                    managementFieldDecoration(context, '目标策略'),
+                                items: [
+                                  for (final policy in policies)
+                                    DropdownMenuItem(
+                                        value: policy,
+                                        child: Text(policy,
+                                            overflow: TextOverflow.ellipsis))
+                                ],
+                                onChanged: (value) => target = value!),
+                            if (['GEOIP', 'IP-CIDR', 'IP-CIDR6', 'RULE-SET']
+                                .contains(type))
+                              CheckboxListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text('不触发 DNS 解析（no-resolve）',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodyMedium),
+                                  value: noResolve,
+                                  onChanged: (value) =>
+                                      update(() => noResolve = value!)),
+                            if (isRuleSet) ...[
+                              const SizedBox(height: 6),
+                              Container(
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: colors.surfaceContainerHighest
+                                      .withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: colors.outlineVariant
+                                        .withValues(alpha: 0.7),
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Icon(Icons.folder_copy_outlined,
+                                            size: 16, color: colors.primary),
+                                        const SizedBox(width: 6),
+                                        Text('规则集配置',
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelLarge
+                                                ?.copyWith(
+                                                    color: colors.primary)),
+                                        if (providerType != 'http') ...[
+                                          const Spacer(),
+                                          Text('来源：$providerType',
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodySmall
+                                                  ?.copyWith(
+                                                      color: colors
+                                                          .onSurfaceVariant)),
+                                        ],
+                                      ],
+                                    ),
+                                    if (refHint != null) ...[
+                                      const SizedBox(height: 8),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 8),
+                                        decoration: BoxDecoration(
+                                          color: colors.secondaryContainer
+                                              .withValues(alpha: 0.55),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          refHint,
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall
+                                              ?.copyWith(
+                                                  color: colors
+                                                      .onSecondaryContainer),
+                                        ),
+                                      ),
+                                    ],
+                                    const SizedBox(height: 10),
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child:
+                                              DropdownButtonFormField<String>(
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodyMedium,
+                                            value: providerFormat,
+                                            isExpanded: true,
+                                            decoration:
+                                                managementFieldDecoration(
+                                                    context, '文件格式'),
+                                            items: [
+                                              for (final item in formatOptions)
+                                                DropdownMenuItem(
+                                                    value: item,
+                                                    child: Text(item))
+                                            ],
+                                            onChanged: (value) => update(() {
+                                              providerFormat = value!;
+                                              if (providerFormat == 'mrs' &&
+                                                  providerBehavior ==
+                                                      'classical') {
+                                                providerBehavior = 'domain';
+                                              }
+                                            }),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child:
+                                              DropdownButtonFormField<String>(
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodyMedium,
+                                            value: providerBehavior,
+                                            isExpanded: true,
+                                            decoration:
+                                                managementFieldDecoration(
+                                                    context, '规则行为'),
+                                            items: [
+                                              for (final item
+                                                  in behaviorOptions)
+                                                DropdownMenuItem(
+                                                    value: item,
+                                                    child: Text(item))
+                                            ],
+                                            onChanged: (value) => update(() =>
+                                                providerBehavior = value!),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    if (providerType == 'http') ...[
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
+                                          controller: providerUrl,
+                                          decoration: managementFieldDecoration(
+                                                  context, '下载链接')
+                                              .copyWith(
+                                                  hintText:
+                                                      'https://v6.gh-proxy.org/https://...')),
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
+                                          controller: providerInterval,
+                                          keyboardType: TextInputType.number,
+                                          decoration: managementFieldDecoration(
+                                              context, '更新间隔（秒）')),
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
+                                          controller: providerPath,
+                                          decoration: managementFieldDecoration(
+                                                  context, '缓存路径（可选）')
+                                              .copyWith(
+                                                  hintText: autoPathHint)),
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
+                                          controller: providerProxy,
+                                          decoration: managementFieldDecoration(
+                                                  context, '下载策略（可选）')
+                                              .copyWith(
+                                                  hintText: 'DIRECT 或代理组名称')),
+                                    ] else if (providerType == 'file') ...[
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
+                                          controller: providerPath,
+                                          decoration: managementFieldDecoration(
+                                                  context, '本地文件路径')
+                                              .copyWith(
+                                                  hintText: autoPathHint)),
+                                    ] else if (providerType == 'inline') ...[
+                                      const SizedBox(height: 10),
+                                      TextField(
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodyMedium,
+                                          controller: providerPayload,
+                                          minLines: 3,
+                                          maxLines: 6,
+                                          keyboardType: TextInputType.multiline,
+                                          decoration: managementFieldDecoration(
+                                              context, '内嵌规则（每行一条）')),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
+                          if (error != null) ...[
+                            const SizedBox(height: 8),
+                            Text(error!,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: colors.error)),
+                          ],
+                        ]))),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('取消')),
+                  if (initial != null && !protectedMatch)
                     TextButton(
-                        onPressed: () => Navigator.pop(context),
-                        child: const Text('取消')),
-                    if (initial != null && !protectedMatch)
-                      TextButton(
-                        style: TextButton.styleFrom(
-                            foregroundColor:
-                                Theme.of(context).colorScheme.error),
-                        onPressed: () => Navigator.pop(context, (text: null)),
-                        child: const Text('删除'),
-                      ),
-                    FilledButton(
-                        onPressed: () {
-                          if (!advanced &&
-                              type != 'MATCH' &&
-                              expression.text.trim().isEmpty) {
-                            update(() => error = '请填写匹配内容');
+                      style: TextButton.styleFrom(
+                          foregroundColor: Theme.of(context).colorScheme.error),
+                      onPressed: () => Navigator.pop(context, (
+                        text: null,
+                        providerName: null,
+                        providerOldName: null,
+                        provider: null,
+                      )),
+                      child: const Text('删除'),
+                    ),
+                  FilledButton(
+                      onPressed: () {
+                        if (!advanced &&
+                            type != 'MATCH' &&
+                            expression.text.trim().isEmpty) {
+                          update(() => error =
+                              type == 'RULE-SET' ? '请填写规则集名称' : '请填写匹配内容');
+                          return;
+                        }
+                        if (isRuleSet) {
+                          final pName = expression.text.trim();
+                          if (RegExp(r'[,()\r\n]').hasMatch(pName)) {
+                            update(() => error = '名称不能为空，且不能包含逗号、括号或换行');
                             return;
                           }
-                          final rule = advanced
-                              ? raw.text.trim()
-                              : [
-                                  type,
-                                  if (type != 'MATCH') expression.text.trim(),
-                                  target,
-                                  if (noResolve &&
-                                      [
-                                        'GEOIP',
-                                        'IP-CIDR',
-                                        'IP-CIDR6',
-                                        'RULE-SET'
-                                      ].contains(type))
-                                    'no-resolve'
-                                ].join(',');
-                          if (rule.isEmpty) {
-                            update(() => error = '请填写规则');
+                          final isExistingTarget =
+                              existingProviders.containsKey(pName);
+                          final oldName = isExistingTarget
+                              ? pName
+                              : (editingInitialProvider &&
+                                      initialProviderName != null &&
+                                      existingProviders
+                                          .containsKey(initialProviderName)
+                                  ? initialProviderName
+                                  : null);
+                          final base = oldName != null
+                              ? existingProviders[oldName]
+                              : null;
+                          final nextProvider = <String, dynamic>{
+                            ...?base,
+                            'type': providerType,
+                            'behavior': providerBehavior,
+                            'format': providerFormat,
+                          };
+                          for (final key in [
+                            'url',
+                            'interval',
+                            'path',
+                            'proxy',
+                            'payload',
+                          ]) {
+                            nextProvider.remove(key);
+                          }
+                          if (providerType == 'http') {
+                            final rawUrl = providerUrl.text.trim();
+                            final uri = Uri.tryParse(rawUrl);
+                            if (uri == null ||
+                                !['http', 'https'].contains(uri.scheme) ||
+                                uri.host.isEmpty) {
+                              update(() => error = '请输入有效的 HTTP / HTTPS 下载链接');
+                              return;
+                            }
+                            final intervalText = providerInterval.text.trim();
+                            final seconds = intervalText.isEmpty
+                                ? 86400
+                                : int.tryParse(intervalText);
+                            if (seconds == null || seconds < 0) {
+                              update(() => error = '更新间隔必须是非负整数');
+                              return;
+                            }
+                            nextProvider['url'] = rawUrl;
+                            nextProvider['interval'] = seconds;
+                            if (providerProxy.text.trim().isNotEmpty) {
+                              nextProvider['proxy'] = providerProxy.text.trim();
+                            }
+                            final pathText = providerPath.text.trim();
+                            if (pathText.isNotEmpty) {
+                              nextProvider['path'] = pathText;
+                            } else if (oldName == null) {
+                              nextProvider['path'] = defaultRuleProviderPath(
+                                  pName, providerFormat);
+                            }
+                          } else if (providerType == 'file') {
+                            final pathText = providerPath.text.trim();
+                            if (pathText.isEmpty) {
+                              update(() => error = '请输入本地文件路径');
+                              return;
+                            }
+                            nextProvider['path'] = pathText;
+                          } else if (providerType == 'inline') {
+                            final lines = providerPayload.text
+                                .split('\n')
+                                .map((line) => line.trim())
+                                .where((line) => line.isNotEmpty)
+                                .toList();
+                            if (lines.isEmpty) {
+                              update(() => error = '请填写内嵌规则，每行一条');
+                              return;
+                            }
+                            nextProvider['payload'] = lines;
+                          }
+                          final nextPath = nextProvider['path'];
+                          if (nextPath is String &&
+                              nextPath.isNotEmpty &&
+                              existingProviders.entries.any((entry) =>
+                                  entry.key != oldName &&
+                                  entry.value['path'] == nextPath)) {
+                            update(() => error = '规则集文件路径已被使用');
                             return;
                           }
-                          if (isMatchRule(rule) &&
-                              !protectedMatch &&
-                              !canAddMatch) {
-                            update(() => error = '只能添加一条 MATCH 兜底规则');
-                            return;
-                          }
-                          Navigator.pop(context, (text: rule));
-                        },
-                        child: const Text('保存'))
-                  ],
-                ))));
+                          final isRename = oldName != null && oldName != pName;
+                          final rule = [
+                            'RULE-SET',
+                            isRename ? oldName : pName,
+                            target,
+                            if (noResolve) 'no-resolve',
+                          ].join(',');
+                          Navigator.pop(context, (
+                            text: rule,
+                            providerName: pName,
+                            providerOldName: oldName,
+                            provider: nextProvider,
+                          ));
+                          return;
+                        }
+                        final rule = advanced
+                            ? raw.text.trim()
+                            : [
+                                type,
+                                if (type != 'MATCH') expression.text.trim(),
+                                target,
+                                if (noResolve &&
+                                    ['GEOIP', 'IP-CIDR', 'IP-CIDR6']
+                                        .contains(type))
+                                  'no-resolve'
+                              ].join(',');
+                        if (rule.isEmpty) {
+                          update(() => error = '请填写规则');
+                          return;
+                        }
+                        if (isMatchRule(rule) &&
+                            !protectedMatch &&
+                            !canAddMatch) {
+                          update(() => error = '只能添加一条 MATCH 兜底规则');
+                          return;
+                        }
+                        Navigator.pop(context, (
+                          text: rule,
+                          providerName: null,
+                          providerOldName: null,
+                          provider: null,
+                        ));
+                      },
+                      child: const Text('保存'))
+                ],
+              ));
+            }));
   } finally {
     await Future<void>.delayed(const Duration(milliseconds: 300));
     expression.dispose();
     raw.dispose();
+    providerUrl.dispose();
+    providerInterval.dispose();
+    providerPath.dispose();
+    providerProxy.dispose();
+    providerPayload.dispose();
   }
 }
 

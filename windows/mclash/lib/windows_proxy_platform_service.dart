@@ -14,6 +14,8 @@ import 'config_management.dart'
         orderRuntimeMetadata,
         runtimeConfigGroups;
 import 'config_rule.dart';
+import 'rule_provider_management.dart'
+    show referencedRuleProvidersInConfigMap, runtimeConfigRuleProviders;
 import 'proxy_chain.dart' show runtimeProxyChainComments;
 import 'subscription_links.dart';
 import 'subscription_network.dart';
@@ -87,6 +89,14 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
     '172.31.*',
   ];
   static const _defaultProfileId = 'default.yaml';
+  static const _defaultGeoxUrl = <String, String>{
+    'geoip':
+        'https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat',
+    'geosite':
+        'https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat',
+    'mmdb':
+        'https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb',
+  };
 
   String get _dataDir =>
       _dataDirOverride ??
@@ -874,6 +884,23 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       if (rules != null) editor.update(['rules'], rules);
       final groups = runtimeConfigGroups(document['proxy-groups']);
       if (groups != null) editor.update(['proxy-groups'], groups);
+      final ruleProviders = runtimeConfigRuleProviders(
+        document['rule-providers'],
+        requiredNames: referencedRuleProvidersInConfigMap(
+          document,
+          includeDisabledRules: false,
+        ),
+      );
+      if (ruleProviders != null) {
+        if (ruleProviders.isEmpty) {
+          editor.remove(['rule-providers']);
+        } else {
+          editor.update(['rule-providers'], ruleProviders);
+        }
+      }
+      if (document['geox-url'] == null) {
+        editor.update(['geox-url'], _defaultGeoxUrl);
+      }
       if (document.containsKey(configGroupDefaultsVersionKey)) {
         editor.remove([configGroupDefaultsVersionKey]);
       }
@@ -960,6 +987,23 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     if (rules != null) runtime['rules'] = rules;
     final groups = runtimeConfigGroups(runtime['proxy-groups']);
     if (groups != null) runtime['proxy-groups'] = groups;
+    final ruleProviders = runtimeConfigRuleProviders(
+      runtime['rule-providers'],
+      requiredNames: referencedRuleProvidersInConfigMap(
+        runtime,
+        includeDisabledRules: false,
+      ),
+    );
+    if (ruleProviders != null) {
+      if (ruleProviders.isEmpty) {
+        runtime.remove('rule-providers');
+      } else {
+        runtime['rule-providers'] = ruleProviders;
+      }
+    }
+    if (runtime['geox-url'] == null) {
+      runtime['geox-url'] = Map<String, String>.from(_defaultGeoxUrl);
+    }
     runtime.remove(configGroupDefaultsVersionKey);
     runtime['external-controller'] =
         connection?.controller ?? CoreConnectionSettings.defaultController;

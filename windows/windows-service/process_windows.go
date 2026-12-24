@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -13,10 +14,28 @@ func debugLoggingEnabled(paths appPaths) bool {
 	return readSettings(paths)["debugLoggingEnabled"] == true
 }
 
+const (
+	mihomoGOGC       = "30"
+	mihomoGOMEMLIMIT = "64MiB"
+)
+
+func withLowMemoryEnv(base []string) []string {
+	env := make([]string, 0, len(base)+2)
+	for _, item := range base {
+		key, _, hasEq := strings.Cut(item, "=")
+		if hasEq && (strings.EqualFold(key, "GOGC") || strings.EqualFold(key, "GOMEMLIMIT")) {
+			continue
+		}
+		env = append(env, item)
+	}
+	return append(env, "GOGC="+mihomoGOGC, "GOMEMLIMIT="+mihomoGOMEMLIMIT)
+}
+
 func startCoreProcess(paths appPaths, executable, logPath, workingDir string, args []string) (*mihomoProcess, error) {
 	logWriter := &debugLogWriter{paths: paths, path: logPath}
 	cmd := exec.Command(executable, args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = workingDir, logWriter, logWriter
+	cmd.Env = withLowMemoryEnv(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -67,13 +86,9 @@ func validateMihomoConfig(paths appPaths) error {
 	if err := validateRegularNonEmpty(paths.Config, ".yaml"); err != nil {
 		return err
 	}
-	for _, geodata := range []string{paths.GeoSite, paths.GeoIP, paths.CountryDB} {
-		if err := validateRegularNonEmpty(geodata, ""); err != nil {
-			return fmt.Errorf("required geodata is unavailable: %w", err)
-		}
-	}
 	cmd := exec.Command(paths.MihomoExe, "-t", "-d", paths.DataDir, "-f", paths.Config)
 	cmd.Dir = paths.DataDir
+	cmd.Env = withLowMemoryEnv(os.Environ())
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := cmd.CombinedOutput()
 	if err != nil {

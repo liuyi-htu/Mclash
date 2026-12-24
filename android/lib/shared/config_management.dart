@@ -4,6 +4,7 @@ import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
 import 'proxy_chain.dart';
 import 'config_rule.dart';
+import 'rule_provider_management.dart';
 
 const builtinPolicies = [
   'DIRECT',
@@ -163,7 +164,6 @@ List<String> configActionOrder(String content) {
     for (final section in sections)
       for (final entry in _configActionSections.entries)
         if (entry.value == section) ...[
-          if (entry.key == 'rules') 'ruleProviders',
           entry.key,
           if (entry.key == 'rules') 'dns',
         ],
@@ -306,7 +306,46 @@ String restoreDefaultConfigRules(String content, String template) {
   if (missing.isNotEmpty) {
     throw FormatException('当前配置缺少默认规则使用的策略：${missing.join('、')}');
   }
-  return updateConfigRules(content, defaults);
+  var result = updateConfigRules(content, defaults);
+  final defaultProviders = configRuleProviders(template);
+  if (defaultProviders.isEmpty) return result;
+  final currentProviders = configRuleProviders(result);
+  final parsed = loadYaml(result);
+  final needed = referencedRuleProvidersInConfigMap(
+    parsed,
+    includeDisabledRules: false,
+  );
+  final merged = Map<String, Map<String, dynamic>>.from(currentProviders);
+  var changed = false;
+  for (final entry in defaultProviders.entries) {
+    final name = entry.key;
+    final existing = merged[name];
+    if (existing == null) {
+      final copy = Map<String, dynamic>.from(entry.value);
+      if (needed.contains(name)) {
+        copy.remove(ruleProviderDisabledKey);
+      } else if (!isConfigRuleProviderEnabled(copy)) {
+        copy[ruleProviderDisabledKey] = true;
+      }
+      merged[name] = copy;
+      changed = true;
+    } else if (needed.contains(name) &&
+        !isConfigRuleProviderEnabled(existing)) {
+      merged[name] = Map<String, dynamic>.from(existing)
+        ..remove(ruleProviderDisabledKey);
+      changed = true;
+    } else if (!needed.contains(name) &&
+        !isConfigRuleProviderEnabled(entry.value) &&
+        isConfigRuleProviderEnabled(existing) &&
+        !isRuleProviderReferencedInConfig(result, name,
+            includeDisabledRules: false)) {
+      merged[name] = Map<String, dynamic>.from(existing)
+        ..[ruleProviderDisabledKey] = true;
+      changed = true;
+    }
+  }
+  if (!changed) return result;
+  return (YamlEditor(result)..update(['rule-providers'], merged)).toString();
 }
 
 void _validateGraph(String content) {

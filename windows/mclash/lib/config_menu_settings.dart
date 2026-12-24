@@ -14,7 +14,6 @@ enum ConfigMenuAction {
   prependProxy('链式节点', Icons.link),
   groups('代理组管理', Icons.account_tree_outlined),
   groupIcons('代理组图标', Icons.image_outlined),
-  ruleProviders('规则集管理', Icons.folder_copy_outlined),
   rules('规则管理', Icons.rule),
   dns('DNS 管理', Icons.dns_outlined),
   rename('修改配置名称', Icons.drive_file_rename_outline),
@@ -27,13 +26,7 @@ enum ConfigMenuAction {
   final String label;
   final IconData icon;
 
-  static const defaultHidden = {
-    host,
-    prependProxy,
-    groupIcons,
-    ruleProviders,
-    dns
-  };
+  static const defaultHidden = {host, prependProxy, groupIcons, dns};
 }
 
 class ConfigMenuPreferences {

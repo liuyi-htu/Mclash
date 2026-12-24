@@ -2,7 +2,6 @@ package com.liuyihtu.mclash
 
 import android.content.Context
 import java.io.File
-import java.io.FileNotFoundException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
@@ -16,16 +15,38 @@ internal object RootCoreProcess {
         val directory = File(context.filesDir, "mihomo-root").apply { mkdirs() }
         home = directory
         BundledDashboard.install(context, directory)
-        for ((asset, name) in listOf("geosite.dat" to "GeoSite.dat", "geoip.dat" to "GeoIP.dat", "country.mmdb" to "Country.mmdb")) {
-            val target = File(directory, name)
-            if (target.isFile && target.length() > 0) continue
-            try {
-                context.assets.open("geodata/$asset").use { input -> target.outputStream().use(input::copyTo) }
-            } catch (_: FileNotFoundException) {
-                // Configurations that do not use geodata can still be validated locally.
-            }
-        }
+        ensureRulesetWritable(directory)
+        BundledRulesets.install(context, directory)
         return directory
+    }
+
+    private fun ensureRulesetWritable(directory: File) {
+        val rulesetDir = File(directory, "ruleset")
+        if (!rulesetDir.exists()) return
+        val entries = rulesetDir.listFiles()
+        val needsRepair = !rulesetDir.isDirectory ||
+            !rulesetDir.canRead() ||
+            !rulesetDir.canWrite() ||
+            !rulesetDir.canExecute() ||
+            entries == null ||
+            entries.any { !it.canRead() || !it.canWrite() }
+        if (!needsRepair) return
+        RootShell.run(rulesetOwnershipFixScript(directory, android.os.Process.myUid()), 10)
+    }
+
+    internal fun rulesetOwnershipFixScript(directory: File, appUid: Int): String {
+        val home = RootShell.quote(directory.absolutePath)
+        val ruleset = RootShell.quote(File(directory, "ruleset").absolutePath)
+        return """
+            set -eu
+            if [ -d $ruleset ]; then
+                chown -R $appUid:$appUid $ruleset
+                chmod 0755 $ruleset
+                find $ruleset -type f -exec chmod 0644 {} + 2>/dev/null || chmod 0644 $ruleset/* 2>/dev/null || true
+                ctx=${'$'}(ls -Zd $home 2>/dev/null | awk '{print ${'$'}1}')
+                case "${'$'}ctx" in *:*:*) chcon -R "${'$'}ctx" $ruleset 2>/dev/null || true ;; esac
+            fi
+        """.trimIndent()
     }
 
     fun previewConfig(context: Context, source: File): String {
@@ -46,7 +67,7 @@ internal object RootCoreProcess {
                 ProcessBuilder(core.absolutePath, "-t", "-d", directory.absolutePath, "-f", config.absolutePath)
                     .redirectErrorStream(true).redirectOutput(log).start()
             } else RootShell.start("${RootShell.quote(core.absolutePath)} -t -d ${RootShell.quote(directory.absolutePath)} -f ${RootShell.quote(config.absolutePath)} > ${RootShell.quote(log.absolutePath)} 2>&1")
-            check(validator.waitFor(30, TimeUnit.SECONDS)) { "配置校验超时" }
+            check(validator.waitFor(CONFIG_VALIDATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "配置校验超时" }
             check(validator.exitValue() == 0) { "运行配置校验失败：\n${log.readText().takeLast(16384)}" }
         } finally {
             validator?.let { if (it.isAlive) it.destroyForcibly() }
@@ -329,7 +350,8 @@ internal object RootCoreProcess {
     fun recover(context: Context): String {
         initialize(context)
         check(!daemonAlive(home!!)) { "请先停止代理" }
-        val directory = prepare(context)
+        val directory = File(context.filesDir, "mihomo-root").apply { mkdirs() }
+        home = directory
         // Keep orphan identification separate from stale state files; never signal
         // a reused supervisor PID. Cleanup remains scoped to private rules/chains.
         RootShell.run(RootSupervisor.orphanHelper(directory, "sharing"), 10)
@@ -337,6 +359,7 @@ internal object RootCoreProcess {
         RootShell.run(orphanCleanup(directory))
         RootShell.run(RootSupervisor.orphanHelper(directory, "logger"), 10)
         RootShell.run("rmdir " + RootShell.quote(File(directory, "daemon.lock").absolutePath) + " 2>/dev/null || true")
+        runCatching { RootShell.run(rulesetOwnershipFixScript(directory, android.os.Process.myUid()), 10) }
         val marker = File(directory, "ready.tmp").apply { writeText("stopped") }
         check(marker.renameTo(File(directory, "ready")))
         lastHealth = false; lastHealthAt = 0

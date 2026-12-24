@@ -34,6 +34,7 @@ class GlassSurface extends StatelessWidget {
       this.proxy = false,
       this.borderSide,
       this.blur = false,
+      this.glassFill = false,
       this.navigation = false,
       this.lifted = false,
       this.showShadow = true,
@@ -41,7 +42,7 @@ class GlassSurface extends StatelessWidget {
       this.borderRadius,
       this.dragProgress});
   final Widget child;
-  final bool selected, proxy, blur, navigation, lifted, showShadow;
+  final bool selected, proxy, blur, glassFill, navigation, lifted, showShadow;
   final double radius;
   final BorderSide? borderSide;
   final BorderRadius? borderRadius;
@@ -61,12 +62,13 @@ class GlassSurface extends StatelessWidget {
     }
     final dark = Theme.of(context).brightness == Brightness.dark;
     final drag = dragProgress?.clamp(0.0, 1.0);
+    final useGlass = blur || glassFill;
     final baseFill = navigation
         ? (blur
             ? colors.surfaceContainerLow.withValues(alpha: dark ? .44 : .28)
             : colors.surfaceContainerLow)
         : proxy
-            ? (blur ? pulseGlassFill(context) : colors.surfaceContainerLow)
+            ? (useGlass ? pulseGlassFill(context) : colors.surfaceContainerLow)
             : selected
                 ? pulseGlassFill(context)
                 : colors.surfaceContainerLow;
@@ -81,15 +83,14 @@ class GlassSurface extends StatelessWidget {
           borderRadius: rounding,
           border: Border.fromBorderSide(borderSide ??
               BorderSide(
-                  width: proxy && selected
-                      ? 1.5
-                      : (proxy && !blur ? 1.5 : 1),
+                  width:
+                      proxy && selected ? 1.5 : (proxy && !useGlass ? 1.5 : 1),
                   color: selected && proxy
                       ? colors.primary
                       : selected
                           ? const Color(0xFFA0A0A0).withValues(
                               alpha: drag == null ? .16 : .16 - .10 * drag)
-                          : (proxy && blur
+                          : (proxy && useGlass
                               ? colors.outlineVariant
                                   .withValues(alpha: dark ? .7 : .85)
                               : colors.outlineVariant))),

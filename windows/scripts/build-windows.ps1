@@ -108,51 +108,45 @@ if (-not $cachedCoreMatches) {
     }
 }
 
-Write-Host "Resolving the latest MetaCubeX geodata release..."
-$geodataRelease = Invoke-RestMethod `
-    -Headers $releaseHeaders `
-    -Uri "https://api.github.com/repos/MetaCubeX/meta-rules-dat/releases/latest"
-$geodataFiles = @(
-    @{ Asset = "geosite.dat"; Installed = "GeoSite.dat" },
-    @{ Asset = "geoip.dat"; Installed = "GeoIP.dat" },
-    @{ Asset = "country.mmdb"; Installed = "Country.mmdb" }
+Write-Host "Downloading default MetaCubeX MRS rulesets..."
+$rulesetDir = Join-Path $packageDir "ruleset"
+New-Item -ItemType Directory -Path $rulesetDir -Force | Out-Null
+$mrsBaseUrl = if ($env:MCLASH_MRS_BASE_URL) { $env:MCLASH_MRS_BASE_URL.TrimEnd('/') } else { "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo" }
+$defaultRulesets = @(
+    @{ Local = "geosite-ai.mrs"; Remote = "geosite/category-ai-!cn.mrs" },
+    @{ Local = "geosite-youtube.mrs"; Remote = "geosite/youtube.mrs" },
+    @{ Local = "geosite-telegram.mrs"; Remote = "geosite/telegram.mrs" },
+    @{ Local = "geoip-telegram.mrs"; Remote = "geoip/telegram.mrs" },
+    @{ Local = "geosite-google.mrs"; Remote = "geosite/google.mrs" },
+    @{ Local = "geosite-cn.mrs"; Remote = "geosite/cn.mrs" },
+    @{ Local = "geosite-non-cn.mrs"; Remote = "geosite/geolocation-!cn.mrs" },
+    @{ Local = "geoip-cn.mrs"; Remote = "geoip/cn.mrs" }
 )
 
-foreach ($entry in $geodataFiles) {
-    $asset = $geodataRelease.assets | Where-Object {
-        $_.name -ieq $entry.Asset
-    } | Select-Object -First 1
-    if (-not $asset) {
-        throw "The latest MetaCubeX geodata release does not contain $($entry.Asset)."
-    }
-    if (-not $asset.digest -or -not $asset.digest.StartsWith("sha256:")) {
-        throw "The geodata asset $($entry.Asset) has no SHA-256 digest."
-    }
-
-    $expectedHash = $asset.digest.Substring(7).ToUpperInvariant()
-    $destination = Join-Path $packageDir $entry.Asset
-    $validCachedFile = (Test-Path -LiteralPath $destination -PathType Leaf) -and `
-        ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -eq $expectedHash)
-    if (-not $validCachedFile) {
-        $temporary = "$destination.download"
-        try {
-            Invoke-WebRequest `
-                -Headers @{ "User-Agent" = "Mclash-Windows-Build" } `
-                -Uri $asset.browser_download_url `
-                -OutFile $temporary
-            $actualHash = (Get-FileHash -LiteralPath $temporary -Algorithm SHA256).Hash
-            if ($actualHash -ne $expectedHash) {
-                throw "$($entry.Asset) SHA-256 mismatch: expected=$expectedHash actual=$actualHash"
-            }
-            Move-Item -LiteralPath $temporary -Destination $destination -Force
+foreach ($entry in $defaultRulesets) {
+    $destination = Join-Path $rulesetDir $entry.Local
+    $temporary = "$destination.download"
+    try {
+        Invoke-WebRequest `
+            -Headers @{ "User-Agent" = "Mclash-Windows-Build" } `
+            -Uri "$mrsBaseUrl/$($entry.Remote)" `
+            -OutFile $temporary
+        if (-not (Test-Path -LiteralPath $temporary -PathType Leaf) -or
+            (Get-Item -LiteralPath $temporary).Length -lt 4) {
+            throw "Downloaded ruleset is empty: $($entry.Local)"
         }
-        finally {
-            if (Test-Path -LiteralPath $temporary) {
-                Remove-Item -LiteralPath $temporary -Force
-            }
+        $header = [System.IO.File]::ReadAllBytes($temporary)[0..3]
+        if ($header[0] -ne 0x28 -or $header[1] -ne 0xB5 -or $header[2] -ne 0x2F -or $header[3] -ne 0xFD) {
+            throw "Downloaded ruleset is not a valid MRS (zstd) file: $($entry.Local)"
+        }
+        Move-Item -LiteralPath $temporary -Destination $destination -Force
+    }
+    finally {
+        if (Test-Path -LiteralPath $temporary) {
+            Remove-Item -LiteralPath $temporary -Force
         }
     }
-    Write-Host "Geodata ready: $($entry.Installed)"
+    Write-Host "Ruleset ready: $($entry.Local)"
 }
 
 # Bundle the shared template under a project-local Flutter asset path.

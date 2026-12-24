@@ -9,6 +9,7 @@ import 'package:mclash/main.dart';
 import 'package:mclash/pages/proxy_panel_page.dart';
 import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/proxy_group_icon.dart';
+import 'package:mclash/shared/mclash_refresh_indicator.dart';
 
 class _Controller extends HttpOverrides {
   final writes = <Map<String, Object>>[];
@@ -476,7 +477,7 @@ void main() {
     expect(find.text('Test group'), findsOneWidget);
     expect(controller.proxyReads, 2);
     await tester
-        .widget<RefreshIndicator>(find.byType(RefreshIndicator))
+        .widget<MclashRefreshIndicator>(find.byType(MclashRefreshIndicator))
         .onRefresh();
     await tester.pumpAndSettle();
     expect(controller.proxyReads, 3);

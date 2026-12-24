@@ -57,7 +57,7 @@ func migrateLegacyData(paths appPaths) error {
 		if !entry.Type().IsRegular() {
 			return fmt.Errorf("legacy data contains an unsupported file: %s", path)
 		}
-		if isPackagedGeoData(entry.Name()) {
+		if isPackagedDataFile(relative) {
 			if _, statErr := os.Stat(destination); statErr == nil {
 				return nil
 			}
@@ -73,13 +73,13 @@ func migrateLegacyData(paths appPaths) error {
 	return nil
 }
 
-func isPackagedGeoData(name string) bool {
-	switch strings.ToLower(name) {
+func isPackagedDataFile(relative string) bool {
+	cleaned := strings.ToLower(filepath.ToSlash(relative))
+	switch cleaned {
 	case "geosite.dat", "geoip.dat", "country.mmdb":
 		return true
-	default:
-		return false
 	}
+	return strings.HasPrefix(cleaned, "ruleset/") && strings.HasSuffix(cleaned, ".mrs")
 }
 
 func copyMigratedFile(source, destination string) error {

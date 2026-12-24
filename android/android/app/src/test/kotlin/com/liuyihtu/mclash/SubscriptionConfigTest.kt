@@ -74,8 +74,8 @@ class SubscriptionConfigTest {
         val yaml = Yaml()
         val initial = yaml.load<Map<String, Any>>(SubscriptionConfig.build(template, subscription)).toMutableMap()
         val rules = (initial["rules"] as List<*>).toMutableList()
-        val ads = "GEOSITE,category-ads-all,REJECT"
-        val github = mapOf("mclash-disabled" to "GEOSITE,github,🌍 国外")
+        val ads = "RULE-SET,geosite-ads,REJECT"
+        val github = mapOf("mclash-disabled" to "RULE-SET,geosite-github,🌍 国外")
         assertEquals(mapOf("mclash-disabled" to ads), rules.first())
         assertTrue(rules.remove(github))
         rules[0] = ads

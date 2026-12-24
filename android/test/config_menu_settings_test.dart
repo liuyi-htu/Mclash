@@ -38,7 +38,6 @@ void main() {
       ConfigMenuAction.host,
       ConfigMenuAction.prependProxy,
       ConfigMenuAction.groupIcons,
-      ConfigMenuAction.ruleProviders,
       ConfigMenuAction.dns,
     });
     await preferences().save({ConfigMenuAction.runtime});

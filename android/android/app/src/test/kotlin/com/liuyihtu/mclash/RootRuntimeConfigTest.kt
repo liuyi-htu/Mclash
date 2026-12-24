@@ -38,6 +38,71 @@ class RootRuntimeConfigTest {
         assertEquals(listOf("DOMAIN,enabled.example,DIRECT", "match,DIRECT"), runtime["rules"])
     }
 
+    @Test fun runtimeFiltersDisabledRuleProvidersAndStripsFlag() {
+        val content = """
+            rule-providers:
+              active:
+                type: http
+                behavior: domain
+                format: mrs
+                url: https://example.org/a.mrs
+                mclash-disabled: false
+              disabled:
+                type: http
+                behavior: domain
+                format: mrs
+                url: https://example.org/b.mrs
+                mclash-disabled: true
+            rules: ['RULE-SET,active,DIRECT', 'MATCH,DIRECT']
+        """.trimIndent()
+        val runtime = Yaml().load<Map<String, Any>>(RootRuntimeConfig.build(content, false))
+        val providers = runtime["rule-providers"] as Map<*, *>
+        assertEquals(setOf("active"), providers.keys)
+        val active = providers["active"] as Map<*, *>
+        assertFalse(active.containsKey("mclash-disabled"))
+        assertEquals(DefaultGeoxUrl.ENTRIES, runtime["geox-url"])
+
+        val customSource = """
+            geox-url:
+              geoip: https://mirror.example/geoip.dat
+            rules: ['MATCH,DIRECT']
+        """.trimIndent()
+        val customRuntime = Yaml().load<Map<String, Any>>(RootRuntimeConfig.build(customSource, false))
+        assertEquals(mapOf("geoip" to "https://mirror.example/geoip.dat"), customRuntime["geox-url"])
+
+        val referencedDisabled = """
+            dns:
+              nameserver-policy:
+                'rule-set:dns-ref': ['223.5.5.5']
+            rule-providers:
+              rule-ref:
+                type: http
+                behavior: domain
+                format: mrs
+                url: https://example.org/r.mrs
+                mclash-disabled: true
+              dns-ref:
+                type: http
+                behavior: domain
+                format: mrs
+                url: https://example.org/d.mrs
+                mclash-disabled: true
+              unused:
+                type: http
+                behavior: domain
+                format: mrs
+                url: https://example.org/u.mrs
+                mclash-disabled: true
+            rules:
+              - RULE-SET,rule-ref,DIRECT
+              - MATCH,DIRECT
+        """.trimIndent()
+        val keptRuntime = Yaml().load<Map<String, Any>>(RootRuntimeConfig.build(referencedDisabled, false))
+        val keptProviders = keptRuntime["rule-providers"] as Map<*, *>
+        assertEquals(setOf("rule-ref", "dns-ref"), keptProviders.keys)
+        assertTrue(keptProviders.values.all { !(it as Map<*, *>).containsKey("mclash-disabled") })
+    }
+
     @Test fun defaultTunStackIsMips() {
         val runtime = Yaml().load<Map<String, Any>>(RootRuntimeConfig.build("proxies: []\n", false, tun = true))
         assertEquals("mips", (runtime["tun"] as Map<*, *>)["stack"])

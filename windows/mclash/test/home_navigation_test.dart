@@ -104,10 +104,22 @@ class _Service implements ProxyPlatformService {
   Future<bool> getIpv6Enabled() async => false;
   @override
   Future<bool> getBypassLanEnabled() async => true;
+  NetworkMode networkMode = NetworkMode.proxy;
+  CoreType coreType = CoreType.mihomo;
   @override
-  Future<NetworkMode> getNetworkMode() async => NetworkMode.proxy;
+  Future<NetworkMode> getNetworkMode() async => networkMode;
   @override
-  Future<CoreType> getCoreType() async => CoreType.mihomo;
+  Future<void> setNetworkMode(NetworkMode mode) async {
+    networkMode = mode;
+  }
+
+  @override
+  Future<CoreType> getCoreType() async => coreType;
+  @override
+  Future<void> setCoreType(CoreType type) async {
+    coreType = type;
+  }
+
   @override
   Future<void> syncSystemProxy() async {}
   @override
@@ -172,8 +184,34 @@ void main() {
       await tester.pump();
       final editable =
           status == ProxyStatus.stopped || status == ProxyStatus.running;
-      expect(settingsEntry(tester, '常规设置').onTap != null, editable);
-      expect(settingsEntry(tester, '运行模式').onTap != null, editable);
+      expect(
+          tester
+                  .widget<SwitchListTile>(
+                      find.widgetWithText(SwitchListTile, '绕过局域网'))
+                  .onChanged !=
+              null,
+          editable);
+      expect(
+          tester
+                  .widget<SwitchListTile>(
+                      find.widgetWithText(SwitchListTile, 'IPv6'))
+                  .onChanged !=
+              null,
+          editable);
+      expect(
+          tester
+                  .widget<SwitchListTile>(
+                      find.widgetWithText(SwitchListTile, '开机自启'))
+                  .onChanged !=
+              null,
+          editable);
+      expect(
+          tester
+                  .widget<SettingsDropdown<NetworkMode>>(
+                      find.byType(SettingsDropdown<NetworkMode>))
+                  .onSelected !=
+              null,
+          editable);
       expect(find.text('调试日志'), findsNothing);
       expect(settingsEntry(tester, '开发者选项').onTap, isNotNull);
       expect(settingsEntry(tester, '更新内核').onTap, isNotNull);
@@ -187,7 +225,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       expect(
           tester
-                  .widget<SwitchListTile>(find.byType(SwitchListTile))
+                  .widget<SwitchListTile>(find.descendant(
+                      of: find.byType(SettingsSheetContent).last,
+                      matching: find.byType(SwitchListTile)))
                   .onChanged !=
               null,
           editable);
@@ -219,9 +259,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('常规设置'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('启用 IPv6'));
+    await tester.tap(find.text('IPv6'));
     await tester.pumpAndSettle();
     expect(service.ipv6Changes, 1);
     expect(find.text('设置已保存，下次启动代理生效'), findsOneWidget);
@@ -242,19 +280,15 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('常规设置'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     service.statusOverride = ProxyStatus.starting;
     // The UI still shows stopped, but the save must probe the service again.
-    await tester.tap(find.text('启用 IPv6'));
+    await tester.tap(find.text('IPv6'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(service.ipv6Changes, 0);
     expect(
         tester
-            .widget<SwitchListTile>(
-                find.widgetWithText(SwitchListTile, '启用 IPv6'))
+            .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'IPv6'))
             .onChanged,
         isNull);
     service.statusOverride = ProxyStatus.stopped;
@@ -263,17 +297,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(
         tester
-            .widget<SwitchListTile>(
-                find.widgetWithText(SwitchListTile, '启用 IPv6'))
+            .widget<SwitchListTile>(find.widgetWithText(SwitchListTile, 'IPv6'))
             .onChanged,
         isNotNull);
-    await tester.tap(find.text('启用 IPv6'));
+    await tester.tap(find.text('IPv6'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(service.ipv6Changes, 1);
-    await tester.tapAt(const Offset(5, 5));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 5));
   });
@@ -542,30 +572,21 @@ void main() {
         await tester.tap(find.text('设置'));
         await tester.pumpAndSettle();
         expectHeaderHidden();
-        expect(find.text('常规设置'), findsOneWidget);
+        expect(find.text('常规设置'), findsNothing);
+        expect(find.text('代理模式'), findsOneWidget);
         expect(find.text('系统代理'), findsOneWidget);
+        expect(find.text('绕过局域网'), findsOneWidget);
+        expect(find.text('IPv6'), findsOneWidget);
+        expect(find.text('开机自启'), findsOneWidget);
         expect(find.text('更新内核'), findsOneWidget);
-        await tester.tap(find.text('常规设置'));
-        await tester.pumpAndSettle();
-        final sheet = find.byType(SettingsSheetContent);
-        expect(sheet, findsOneWidget);
-        expect(find.byType(BottomSheet), findsOneWidget);
-        expect(tester.getBottomRight(find.byType(BottomSheet)).dy,
-            closeTo(height, 1));
-        expect(
-            find.descendant(of: sheet, matching: find.byType(SwitchListTile)),
-            findsNWidgets(3));
-        for (final title in ['开机自启', '启用 IPv6', '绕过局域网']) {
-          expect(find.descendant(of: sheet, matching: find.text(title)),
-              findsOneWidget);
-        }
-        for (final title in ['运行模式', '更新内核', '调试日志', '关于']) {
-          expect(find.descendant(of: sheet, matching: find.text(title)),
-              findsNothing);
-        }
-        expect(find.text('关闭'), findsNothing);
-        await tester.tapAt(const Offset(5, 5));
-        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(find.text('代理模式')).dy,
+            lessThan(tester.getTopLeft(find.text('绕过局域网')).dy));
+        expect(tester.getTopLeft(find.text('绕过局域网')).dy,
+            lessThan(tester.getTopLeft(find.text('IPv6')).dy));
+        expect(tester.getTopLeft(find.text('IPv6')).dy,
+            lessThan(tester.getTopLeft(find.text('开机自启')).dy));
+        expect(tester.getTopLeft(find.text('开机自启')).dy,
+            lessThan(tester.getTopLeft(find.text('更新内核')).dy));
         await tester.tap(find.text('更新内核'));
         await tester.pumpAndSettle();
         expect(find.byType(BottomSheet), findsOneWidget);
@@ -655,5 +676,35 @@ void main() {
     expect(launches.single.method, 'launch');
     expect(launches.single.arguments['url'], url);
     expect(launches.single.arguments['useWebView'], isFalse);
+  });
+
+  testWidgets(
+      'switching proxy mode while running reflects saved mode and can revert',
+      (tester) async {
+    final service = _Service()..running = true;
+    await tester.pumpWidget(MaterialApp(
+      theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
+      home: HomePage(service: service),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('系统代理'), findsOneWidget);
+    await tester.tap(find.text('代理模式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('TUN').last);
+    await tester.pumpAndSettle();
+    expect(service.networkMode, NetworkMode.tun);
+    expect(find.text('TUN'), findsOneWidget);
+
+    await tester.tap(find.text('代理模式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('系统代理').last);
+    await tester.pumpAndSettle();
+    expect(service.networkMode, NetworkMode.proxy);
+    expect(find.text('系统代理'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(seconds: 5));
   });
 }

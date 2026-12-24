@@ -18,6 +18,8 @@ internal object VpnDnsRuntime {
         val config = loaded.entries.associateTo(linkedMapOf<String, Any?>()) { (k, v) -> k.toString() to v }
         filterRuntimeRules(config)
         filterRuntimeGroups(config)
+        filterRuntimeRuleProviders(config)
+        DefaultGeoxUrl.applyIfMissing(config)
         val dns = (config["dns"] as? Map<*, *>)?.entries
             ?.associateTo(linkedMapOf<String, Any?>()) { (k, v) -> k.toString() to v }
             ?: linkedMapOf()
