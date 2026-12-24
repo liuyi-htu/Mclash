@@ -618,6 +618,148 @@ class _ThemeSettingsSheet extends StatelessWidget {
   }
 }
 
+class SettingsDropdown<T> extends StatefulWidget {
+  const SettingsDropdown({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.options,
+    required this.onSelected,
+  });
+
+  final String label;
+  final T value;
+  final Map<T, String> options;
+  final ValueChanged<T>? onSelected;
+
+  @override
+  State<SettingsDropdown<T>> createState() => _SettingsDropdownState<T>();
+}
+
+class _SettingsDropdownState<T> extends State<SettingsDropdown<T>> {
+  bool _expanded = false;
+
+  Future<void> _showOptions() async {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final standard = InterfaceTheme.isStandard(context);
+    final anchor = context.findRenderObject()! as RenderBox;
+    final overlay =
+        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
+    final right = Directionality.of(context) == TextDirection.ltr;
+    final edge = Offset(right ? anchor.size.width : 0, anchor.size.height);
+    final position = anchor.localToGlobal(edge, ancestor: overlay);
+    setState(() => _expanded = true);
+    try {
+      final selected = await showMenu<T>(
+        context: context,
+        position: RelativeRect.fromSize(position & Size.zero, overlay.size),
+        constraints: standard
+            ? null
+            : const BoxConstraints(minWidth: 164, maxWidth: 240),
+        shape: standard
+            ? null
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        color: standard ? null : colors.surfaceContainerLow,
+        surfaceTintColor: standard ? null : Colors.transparent,
+        items: [
+          for (final entry in widget.options.entries)
+            PopupMenuItem<T>(
+              key: ValueKey(entry.key),
+              value: entry.key,
+              child: Semantics(
+                selected: entry.key == widget.value,
+                child: Row(children: [
+                  Expanded(
+                    child: Text(
+                      entry.value,
+                      style: (standard
+                              ? theme.textTheme.labelLarge
+                              : theme.textTheme.bodyMedium)
+                          ?.copyWith(
+                        color: entry.key == widget.value
+                            ? colors.primary
+                            : colors.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (entry.key == widget.value)
+                    Icon(Icons.check_rounded,
+                        size: standard ? 24 : 19, color: colors.primary),
+                ]),
+              ),
+            ),
+        ],
+      );
+      if (mounted && selected != null && selected != widget.value) {
+        widget.onSelected?.call(selected);
+      }
+    } finally {
+      if (mounted) setState(() => _expanded = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final enabled = widget.onSelected != null;
+    final canOpen = !_expanded && enabled;
+    if (InterfaceTheme.isStandard(context)) {
+      return ListTile(
+        title: Text(widget.label),
+        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          Text(widget.options[widget.value]!,
+              style: theme.textTheme.bodyMedium
+                  ?.copyWith(color: colors.onSurfaceVariant)),
+          const SizedBox(width: 4),
+          const Icon(Icons.arrow_drop_down),
+        ]),
+        onTap: canOpen ? _showOptions : null,
+        enabled: enabled,
+      );
+    }
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: canOpen ? _showOptions : null,
+      child: Opacity(
+        opacity: enabled ? 1 : .4,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(children: [
+              Expanded(
+                child: Text(widget.label, style: theme.textTheme.bodyMedium),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Flexible(
+                      child: Text(
+                        widget.options[widget.value]!,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                        textAlign: TextAlign.end,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Icon(Icons.unfold_more_rounded,
+                        size: 17, color: colors.onSurfaceVariant),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SettingsCard extends StatelessWidget {
   const SettingsCard(
       {super.key,

@@ -86,9 +86,14 @@ GitHub 手动构建直接编译此目录，无需下载 HEV 或应用补丁；�
 ```text
 android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
 android/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so
-android/app/src/main/assets/geodata/geosite.dat
-android/app/src/main/assets/geodata/geoip.dat
-android/app/src/main/assets/geodata/country.mmdb
+android/app/src/main/assets/ruleset/geosite-ai.mrs
+android/app/src/main/assets/ruleset/geosite-youtube.mrs
+android/app/src/main/assets/ruleset/geosite-telegram.mrs
+android/app/src/main/assets/ruleset/geoip-telegram.mrs
+android/app/src/main/assets/ruleset/geosite-google.mrs
+android/app/src/main/assets/ruleset/geosite-cn.mrs
+android/app/src/main/assets/ruleset/geosite-non-cn.mrs
+android/app/src/main/assets/ruleset/geoip-cn.mrs
 ```
 
 缺少运行资源时 APK 可能仍能完成普通 Flutter 编译，但对应的代理模式无法
@@ -117,7 +122,7 @@ Visual Studio C++ 构建工具和 Inno Setup 6。请在 PowerShell 中从仓库�
 .\windows\scripts\build-windows.ps1
 ```
 
-脚本会下载并校验 mihomo、GeoSite、GeoIP 和 Country 数据，运行
+脚本会下载并校验 mihomo 与内置的 8 个默认 `.mrs` 规则集（可通过 `$env:MCLASH_MRS_BASE_URL` 覆盖下载源），运行
 Dart 与 Go 检查，并将安装程序写入 `windows\installer\Output\`。Windows
 客户端支持 mihomo/Clash YAML 配置，支持
 TUN 与系统代理模式。
@@ -166,8 +171,7 @@ Android 客户端的签名配置为 `android/android/key.properties`，其
 
 `android/build-mclash-android.sh` 在成功或失败退出时，都会删除客户端目录下
 的 `build/`、`.dart_tool/`、`.pub/`、`android/.gradle/` 和 `android/.kotlin/`，
-最终产物默认保留在 `android/dist/`。预先准备的 mihomo、HevSocks5Tunnel
-和 geodata 文件也会在退出时删除。
+最终产物默认保留在 `android/dist/`。预先准备的 mihomo、HevSocks5Tunnel 和 ruleset（`.mrs`）文件也会在退出时删除。
 
 ## 版本信息
 

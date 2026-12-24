@@ -33,6 +33,7 @@ internal object RootRuntimeConfig {
         }
         filterRuntimeRules(config)
         filterRuntimeGroups(config)
+        DefaultGeoxUrl.applyIfMissing(config)
         if (mode != null && RootRuntimeMode.valid(mode)) config["mode"] = mode
         val dns = linkedMapOf<String, Any?>()
         (original["dns"] as? Map<*, *>)?.forEach { (key, value) ->
@@ -49,6 +50,7 @@ internal object RootRuntimeConfig {
             dns["nameserver"] = listOf("114.114.114.114")
         }
         config["dns"] = dns
+        filterRuntimeRuleProviders(config)
         val injected = linkedMapOf<String, Any?>(
             "mixed-port" to connection.mixedPort,
             "tproxy-port" to TPROXY_PORT,

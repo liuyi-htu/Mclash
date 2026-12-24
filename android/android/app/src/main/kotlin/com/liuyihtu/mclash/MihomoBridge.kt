@@ -2,7 +2,6 @@ package com.liuyihtu.mclash
 
 import android.content.Context
 import java.io.File
-import java.io.FileNotFoundException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.util.concurrent.TimeUnit
@@ -10,11 +9,13 @@ import java.util.concurrent.TimeUnit
 /** Runs the official prebuilt mihomo Android executable shipped in jniLibs. */
 internal object MihomoProcess {
     private const val START_TIMEOUT_MS = 90_000L
-    private val BUNDLED_GEODATA = listOf(
-        "geosite.dat" to "GeoSite.dat",
-        "geoip.dat" to "GeoIP.dat",
-        "country.mmdb" to "Country.mmdb",
-    )
+    internal const val LOW_MEMORY_GOGC = "30"
+    internal const val LOW_MEMORY_GOMEMLIMIT = "64MiB"
+
+    internal fun applyLowMemoryEnv(env: MutableMap<String, String>) {
+        env["GOGC"] = LOW_MEMORY_GOGC
+        env["GOMEMLIMIT"] = LOW_MEMORY_GOMEMLIMIT
+    }
 
     private var errorReader: Thread? = null
     private val recentErrors = java.util.ArrayDeque<String>()
@@ -40,7 +41,7 @@ internal object MihomoProcess {
         require(binary.canExecute()) { "mihomo 内核不可执行：${binary.absolutePath}" }
 
         val home = File(context.filesDir, "mihomo").apply { mkdirs() }
-        installBundledGeodata(context, home)
+        BundledRulesets.install(context, home)
         BundledDashboard.install(context, home)
         val preferences = AppPreferences(context)
         val debugLoggingEnabled = preferences.debugLoggingEnabled
@@ -72,6 +73,7 @@ internal object MihomoProcess {
         )
             .directory(home)
             .redirectErrorStream(true)
+        applyLowMemoryEnv(processBuilder.environment())
 
         processBuilder.redirectOutput(
             if (debugLoggingEnabled) {
@@ -155,7 +157,7 @@ internal object MihomoProcess {
 
     fun validateConfig(context: Context, source: File) {
         val home = File(context.filesDir, "mihomo").apply { mkdirs() }
-        installBundledGeodata(context, home)
+        BundledRulesets.install(context, home)
         BundledDashboard.install(context, home)
         val candidate = File.createTempFile("validate-", ".yaml", home)
         val diagnostics = File.createTempFile("validate-", ".log", home)
@@ -167,7 +169,7 @@ internal object MihomoProcess {
             validatorCommand = listOf(binary.absolutePath, "-t", "-d", home.absolutePath, "-f", candidate.absolutePath)
             validator = ProcessBuilder(validatorCommand)
                 .directory(home).redirectErrorStream(true).redirectOutput(diagnostics).start()
-            check(validator.waitFor(30, TimeUnit.SECONDS)) { "配置校验超时，原配置未修改" }
+            check(validator.waitFor(CONFIG_VALIDATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "配置校验超时，原配置未修改" }
             check(validator.exitValue() == 0) {
                 "运行配置校验失败（行号对应生成的运行配置，不是编辑器原文）：\n" +
                     diagnostics.readText().takeLast(32768)
@@ -208,33 +210,6 @@ internal object MihomoProcess {
             logFile.writeText("", Charsets.UTF_8)
         }
     }
-
-    private fun installBundledGeodata(context: Context, home: File) {
-        BUNDLED_GEODATA.forEach { (assetName, targetName) ->
-            val target = File(home, targetName)
-            if (target.isFile && target.length() > 0L) return@forEach
-
-            val temporary = File(home, ".$targetName.tmp")
-            try {
-                context.assets.open("geodata/$assetName").use { input ->
-                    temporary.outputStream().use { output -> input.copyTo(output) }
-                }
-                require(temporary.length() > 0L) { "内置 $targetName 为空" }
-                if (!temporary.renameTo(target)) {
-                    temporary.copyTo(target, overwrite = true)
-                    temporary.delete()
-                }
-            } catch (_: FileNotFoundException) {
-                temporary.delete()
-                // Source-only local builds may omit generated workflow assets.
-                return@forEach
-            } catch (cause: Throwable) {
-                temporary.delete()
-                error("无法安装内置 $targetName：${cause.message}")
-            }
-        }
-    }
-
 
     internal fun prepareRuntimeConfig(
         importedConfig: File,

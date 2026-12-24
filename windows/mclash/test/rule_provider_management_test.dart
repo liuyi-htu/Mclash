@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mclash/config_rule.dart';
 import 'package:mclash/rule_provider_management.dart';
 import 'package:mclash/config_management.dart';
 import 'package:yaml/yaml.dart';
@@ -59,16 +60,255 @@ void main() {
         throwsFormatException);
     expect(loadYaml(next)['rules'], loadYaml(empty)['rules']);
   });
-  test(
-      'ruleset entry always immediately precedes rules regardless of YAML order',
-      () {
+  test('config action order omits standalone ruleProviders entry', () {
     for (final content in [
       '',
       source,
       'rules: []\nrule-providers: {}\nproxies: []\n'
     ]) {
       final actions = configActionOrder(content);
-      expect(actions.indexOf('ruleProviders') + 1, actions.indexOf('rules'));
+      expect(actions, isNot(contains('ruleProviders')));
+      expect(actions, contains('rules'));
     }
+  });
+  test('auto path, bidirectional toggle linkage, and orphan cleanup', () {
+    const yaml = '''
+dns:
+  nameserver-policy:
+    "rule-set:shared-dns": ["https://dns.alidns.com/dns-query"]
+rule-providers:
+  only-one:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/one.mrs
+  shared-dns:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/dns.mrs
+  shared-two:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/two.mrs
+rules:
+  - RULE-SET,only-one,DIRECT
+  - RULE-SET,shared-dns,DIRECT
+  - RULE-SET,shared-two,DIRECT
+  - RULE-SET,shared-two,REJECT
+  - MATCH,DIRECT
+''';
+    final added = updateConfigRuleProvider(yaml, 'auto-mrs', {
+      'type': 'http',
+      'behavior': 'domain',
+      'format': 'mrs',
+      'url': 'https://v6.gh-proxy.org/https://example.org/auto.mrs',
+      'interval': 86400,
+    });
+    expect(configRuleProviders(added)['auto-mrs']!['path'],
+        './ruleset/auto-mrs.mrs');
+
+    expect(countRuleProviderReferences(yaml, 'shared-dns').dns, 1);
+    expect(countRuleProviderReferences(yaml, 'shared-two').rules, 2);
+
+    final disabledOne = disableUnusedRuleProvidersForRule(
+      yaml.replaceFirst('- RULE-SET,only-one,DIRECT',
+          '- mclash-disabled: RULE-SET,only-one,DIRECT'),
+      'RULE-SET,only-one,DIRECT',
+    );
+    expect(
+        isConfigRuleProviderEnabled(
+            configRuleProviders(disabledOne)['only-one']!),
+        isFalse);
+
+    final disabledDnsRule = disableUnusedRuleProvidersForRule(
+      yaml.replaceFirst('- RULE-SET,shared-dns,DIRECT',
+          '- mclash-disabled: RULE-SET,shared-dns,DIRECT'),
+      'RULE-SET,shared-dns,DIRECT',
+    );
+    expect(
+        isConfigRuleProviderEnabled(
+            configRuleProviders(disabledDnsRule)['shared-dns']!),
+        isTrue);
+
+    final deletedOrphan = deleteOrphanedRuleProvidersForRule(
+      yaml.replaceFirst('  - RULE-SET,only-one,DIRECT\n', ''),
+      'RULE-SET,only-one,DIRECT',
+    );
+    expect(configRuleProviders(deletedOrphan).containsKey('only-one'), isFalse);
+
+    final deletedShared = deleteOrphanedRuleProvidersForRule(
+      yaml.replaceFirst('  - RULE-SET,shared-two,REJECT\n', ''),
+      'RULE-SET,shared-two,REJECT',
+    );
+    expect(
+        configRuleProviders(deletedShared).containsKey('shared-two'), isTrue);
+  });
+  test('editing disabled rule to create new provider keeps it disabled', () {
+    const yaml = '''
+rule-providers:
+  existing-off:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/off.mrs
+    mclash-disabled: true
+rules:
+  - mclash-disabled: RULE-SET,existing-off,REJECT
+  - MATCH,DIRECT
+''';
+    final next = applyRuleEditWithProvider(
+      yaml,
+      nextRules: const [],
+      saveRules: (c, __) => c.replaceFirst(
+          'RULE-SET,existing-off,REJECT', 'RULE-SET,new-disabled,REJECT'),
+      oldRuleText: 'RULE-SET,existing-off,REJECT',
+      newRuleText: 'RULE-SET,new-disabled,REJECT',
+      ruleEnabled: false,
+      providerName: 'new-disabled',
+      providerOldName: null,
+      provider: const {
+        'type': 'http',
+        'behavior': 'domain',
+        'format': 'mrs',
+        'url': 'https://example.org/new-disabled.mrs',
+        'interval': 86400,
+      },
+    );
+    final providers = configRuleProviders(next);
+    expect(providers.containsKey('existing-off'), isFalse);
+    expect(providers.containsKey('new-disabled'), isTrue);
+    expect(isConfigRuleProviderEnabled(providers['new-disabled']!), isFalse);
+  });
+  test('toggle protection, DNS rename sync, rule linkage and runtime filter',
+      () {
+    const yaml = '''
+dns:
+  nameserver-policy:
+    "rule-set:cn": ["https://dns.alidns.com/dns-query"]
+rule-providers:
+  active:
+    type: http
+    behavior: domain
+    url: https://example.org/active.mrs
+    format: mrs
+  cn:
+    type: http
+    behavior: domain
+    url: https://example.org/cn.mrs
+    format: mrs
+  only-disabled-ref:
+    type: http
+    behavior: domain
+    url: https://example.org/off.mrs
+    format: mrs
+  turned-off:
+    type: http
+    behavior: domain
+    url: https://example.org/turned-off.mrs
+    format: mrs
+    mclash-disabled: true
+rules:
+  - RULE-SET,active,DIRECT
+  - mclash-disabled: RULE-SET,only-disabled-ref,REJECT
+  - MATCH,DIRECT
+''';
+    expect(() => setConfigRuleProviderEnabled(yaml, 'active', false),
+        throwsFormatException);
+    expect(() => setConfigRuleProviderEnabled(yaml, 'cn', false),
+        throwsFormatException);
+
+    final disabled =
+        setConfigRuleProviderEnabled(yaml, 'only-disabled-ref', false);
+    expect(
+        isConfigRuleProviderEnabled(
+            configRuleProviders(disabled)['only-disabled-ref']!),
+        isFalse);
+
+    final renamedCn = updateConfigRuleProvider(
+      disabled,
+      'cn-renamed',
+      configRuleProviders(disabled)['cn']!,
+      oldName: 'cn',
+    );
+    expect(
+        (loadYaml(renamedCn)['dns']['nameserver-policy'] as Map)
+            .containsKey('rule-set:cn-renamed'),
+        isTrue);
+
+    final linked = enableRuleProvidersForRule(
+      disabled,
+      'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,turned-off)))),REJECT',
+    );
+    expect(
+        isConfigRuleProviderEnabled(configRuleProviders(linked)['turned-off']!),
+        isTrue);
+
+    final runtime = runtimeConfigRuleProviders(
+        (loadYaml(disabled) as Map)['rule-providers'])!;
+    expect(runtime.containsKey('only-disabled-ref'), isFalse);
+    expect(runtime.containsKey('turned-off'), isFalse);
+    expect(runtime.containsKey('active'), isTrue);
+    expect(
+        runtime.values.every((v) => !(v as Map).containsKey('mclash-disabled')),
+        isTrue);
+  });
+
+  test(
+      'deleting last enabled RULE-SET disables provider still referenced by disabled rule, supports spaces and default path conflict checks',
+      () {
+    const content = '''
+rule-providers:
+  my list:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/my.mrs
+    path: ./ruleset/existing.mrs
+rules:
+  - RULE-SET,my list,DIRECT
+  - mclash-disabled: RULE-SET,my list,REJECT
+  - MATCH,DIRECT
+''';
+    expect(
+        referencedRuleProvidersInRule('RULE-SET,my list,DIRECT'), ['my list']);
+    expect(
+        referencedRuleProvidersInDnsKey('rule-set:my list,rule-set:other set'),
+        ['my list', 'other set']);
+
+    final afterDelete = applyRuleEditWithProvider(
+      content,
+      nextRules: const [
+        ConfigRule('RULE-SET,my list,REJECT', enabled: false),
+        ConfigRule('MATCH,DIRECT'),
+      ],
+      saveRules: updateConfigRules,
+      oldRuleText: 'RULE-SET,my list,DIRECT',
+      newRuleText: null,
+      ruleEnabled: false,
+    );
+    expect(configRuleProviders(afterDelete).containsKey('my list'), isTrue);
+    expect(
+      isConfigRuleProviderEnabled(configRuleProviders(afterDelete)['my list']!),
+      isFalse,
+    );
+
+    final kept = runtimeConfigRuleProviders(
+      (loadYaml(afterDelete) as Map)['rule-providers'],
+      requiredNames: {'my list'},
+    )!;
+    expect(kept.containsKey('my list'), isTrue);
+    expect((kept['my list'] as Map).containsKey('mclash-disabled'), isFalse);
+
+    expect(
+      () => updateConfigRuleProvider(content, 'existing', {
+        'type': 'http',
+        'behavior': 'domain',
+        'format': 'mrs',
+        'url': 'https://example.org/new.mrs',
+      }),
+      throwsFormatException,
+    );
   });
 }

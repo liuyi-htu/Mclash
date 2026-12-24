@@ -123,35 +123,47 @@ rules: ['MATCH,Telegram']
   test('bundled rule order and default switches', () {
     final template =
         File('../../assets/default-config.yaml').readAsStringSync();
+    final parsed = loadYaml(template) as Map;
+    expect(parsed['disable-keep-alive'], isTrue);
+    expect(parsed.containsKey('keep-alive-idle'), isFalse);
+    expect(parsed.containsKey('keep-alive-interval'), isFalse);
+    expect(parsed['geodata-mode'], isTrue);
+    expect(parsed['geodata-loader'], 'memconservative');
+    expect(parsed['geo-auto-update'], isFalse);
+    expect(parsed.containsKey('external-ui'), isFalse);
+    expect(parsed.containsKey('external-ui-url'), isFalse);
+    final providers = parsed['rule-providers'] as Map;
+    expect(providers.length, 21);
+
     final rules = configRuleEntries(template);
-    const ads = 'GEOSITE,category-ads-all,REJECT';
+    const ads = 'RULE-SET,geosite-ads,REJECT';
     const udp =
-        'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT';
+        'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,geosite-cn)))),REJECT';
     const specificApps = [
-      'GEOSITE,github,🌍 国外',
-      'GEOSITE,microsoft@cn,🚀 国内',
-      'GEOSITE,apple@cn,🚀 国内',
-      'GEOSITE,steam@cn,🚀 国内',
-      'GEOSITE,steam,🌍 国外',
-      'GEOSITE,tiktok,🌍 国外',
-      'GEOSITE,netflix,🌍 国外',
-      'GEOSITE,spotify,🌍 国外',
-      'GEOSITE,twitter,🌍 国外',
-      'GEOSITE,facebook,🌍 国外',
-      'GEOSITE,instagram,🌍 国外',
-      'GEOSITE,discord,🌍 国外',
+      'RULE-SET,geosite-github,🌍 国外',
+      'RULE-SET,geosite-microsoft-cn,🚀 国内',
+      'RULE-SET,geosite-apple-cn,🚀 国内',
+      'RULE-SET,geosite-steam-cn,🚀 国内',
+      'RULE-SET,geosite-steam,🌍 国外',
+      'RULE-SET,geosite-tiktok,🌍 国外',
+      'RULE-SET,geosite-netflix,🌍 国外',
+      'RULE-SET,geosite-spotify,🌍 国外',
+      'RULE-SET,geosite-twitter,🌍 国外',
+      'RULE-SET,geosite-facebook,🌍 国外',
+      'RULE-SET,geosite-instagram,🌍 国外',
+      'RULE-SET,geosite-discord,🌍 国外',
     ];
     const commonApps = [
-      'GEOSITE,category-ai-!cn,🌍 国外',
-      'GEOSITE,youtube,🌍 国外',
-      'GEOSITE,telegram,🌍 国外',
-      'GEOIP,telegram,🌍 国外,no-resolve',
-      'GEOSITE,google,🌍 国外',
+      'RULE-SET,geosite-ai,🌍 国外',
+      'RULE-SET,geosite-youtube,🌍 国外',
+      'RULE-SET,geosite-telegram,🌍 国外',
+      'RULE-SET,geoip-telegram,🌍 国外,no-resolve',
+      'RULE-SET,geosite-google,🌍 国外',
     ];
     const general = [
-      'GEOSITE,CN,🚀 国内',
-      'GEOSITE,geolocation-!cn,🌍 国外',
-      'GEOIP,CN,🚀 国内,no-resolve',
+      'RULE-SET,geosite-cn,🚀 国内',
+      'RULE-SET,geosite-non-cn,🌍 国外',
+      'RULE-SET,geoip-cn,🚀 国内,no-resolve',
       'MATCH,🌍 国外',
     ];
     expect(rules.map((rule) => rule.text),
@@ -162,7 +174,9 @@ rules: ['MATCH,Telegram']
     }
   });
 
-  test('restoring bundled rules leaves other YAML sections intact', () {
+  test(
+      'restoring bundled rules syncs missing providers and keeps other sections intact',
+      () {
     final template =
         File('../../assets/default-config.yaml').readAsStringSync();
     final withPolicies = source.replaceFirst(
@@ -171,11 +185,15 @@ rules: ['MATCH,Telegram']
     final content =
         '${withPolicies}mode: global\nsub-rules: {custom: ["MATCH,DIRECT"]}\n';
     final updated = restoreDefaultConfigRules(content, template);
-    Map withoutRules(String value) =>
-        Map.of(loadYaml(value) as Map)..remove('rules');
+    Map withoutRulesAndProviders(String value) => Map.of(loadYaml(value) as Map)
+      ..remove('rules')
+      ..remove('rule-providers');
 
     expect(loadYaml(updated)['rules'], loadYaml(template)['rules']);
-    expect(withoutRules(updated), withoutRules(content));
+    expect(loadYaml(updated)['rule-providers'],
+        loadYaml(template)['rule-providers']);
+    expect(
+        withoutRulesAndProviders(updated), withoutRulesAndProviders(content));
     expect(updated, contains('# Mclash 国内正则: "北京"'));
     expect(
         () => restoreDefaultConfigRules(source, template),

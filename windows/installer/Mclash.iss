@@ -36,15 +36,21 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "{app}\data"; Permissions: users-modify
 Name: "{app}\data\profiles"; Permissions: users-modify
 Name: "{app}\data\logs"; Permissions: users-modify
+Name: "{app}\data\ruleset"; Permissions: users-modify
 
 [Files]
 Source: "..\mclash\build\windows\x64\runner\Release\Mclash.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\mclash\build\windows\x64\runner\Release\*"; Excludes: "*.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\windows-package\MclashService.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\windows-package\mihomo.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\windows-package\geosite.dat"; DestDir: "{app}\data"; DestName: "GeoSite.dat"; Flags: onlyifdoesntexist
-Source: "..\windows-package\geoip.dat"; DestDir: "{app}\data"; DestName: "GeoIP.dat"; Flags: onlyifdoesntexist
-Source: "..\windows-package\country.mmdb"; DestDir: "{app}\data"; DestName: "Country.mmdb"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geosite-ai.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geosite-youtube.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geosite-telegram.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geoip-telegram.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geosite-google.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geosite-cn.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geosite-non-cn.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
+Source: "..\windows-package\ruleset\geoip-cn.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
 Source: "..\mclash\windows\runner\resources\app_icon.ico"; DestDir: "{app}"; DestName: "{#MyAppIconName}"; Flags: ignoreversion
 
 [Icons]

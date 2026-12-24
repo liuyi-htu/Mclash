@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'pulse_icons.dart';
 import 'glass_style.dart';
+import 'mclash_refresh_indicator.dart';
 
 PreferredSizeWidget pulseAppBar(BuildContext context,
     {String badge = '',
@@ -159,7 +160,7 @@ class PulseDashboard extends StatelessWidget {
             overflow: TextOverflow.ellipsis),
       ],
     );
-    return RefreshIndicator(
+    return MclashRefreshIndicator(
         onRefresh: onRefresh,
         child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),

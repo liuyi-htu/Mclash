@@ -38,6 +38,30 @@ class VpnDnsRuntimeTest {
         assertEquals(listOf("DOMAIN,enabled.example,DIRECT", "match,DIRECT"), runtime["rules"])
     }
 
+    @Test fun runtimeFiltersDisabledRuleProvidersAndRemovesEmptyMap() {
+        val content = """
+            rule-providers:
+              only-disabled:
+                type: http
+                behavior: domain
+                format: mrs
+                url: https://example.org/b.mrs
+                mclash-disabled: true
+            rules: ['MATCH,DIRECT']
+        """.trimIndent()
+        val runtime = Yaml().load<Map<String, Any>>(VpnDnsRuntime.build(content, false))
+        assertFalse(runtime.containsKey("rule-providers"))
+        assertEquals(DefaultGeoxUrl.ENTRIES, runtime["geox-url"])
+
+        val customSource = """
+            geox-url:
+              geosite: https://mirror.example/geosite.dat
+            rules: ['MATCH,DIRECT']
+        """.trimIndent()
+        val customRuntime = Yaml().load<Map<String, Any>>(VpnDnsRuntime.build(customSource, false))
+        assertEquals(mapOf("geosite" to "https://mirror.example/geosite.dat"), customRuntime["geox-url"])
+    }
+
     @Test fun preservesDnsPoliciesRulesAndMetadata() {
         val original = """
             # Mclash 国内正则: 测试

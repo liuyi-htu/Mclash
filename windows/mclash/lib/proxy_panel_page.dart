@@ -3,6 +3,7 @@ import 'proxy_group_icon_config.dart';
 import 'glass_style.dart';
 import 'dialog_typography.dart';
 import 'pulse_dashboard.dart';
+import 'mclash_refresh_indicator.dart';
 import 'app_appearance.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -886,7 +887,7 @@ class _ProxyTab extends StatelessWidget {
         MediaQuery.sizeOf(context).width <= 768 && groups.length > 1;
     final hasCompactIcon =
         compactIcons && groups.any((group) => group.icon != null);
-    return RefreshIndicator(
+    return MclashRefreshIndicator(
       onRefresh: onRefresh,
       child: CustomScrollView(
         physics: const AlwaysScrollableScrollPhysics(),

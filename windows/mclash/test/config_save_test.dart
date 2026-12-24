@@ -361,4 +361,48 @@ rules: ['MATCH,🌍 国外']
           (await service.getRunningCoreConnectionSettings()).mixedPort, 17900);
     }
   });
+
+  test(
+      'runtime injects default geox-url when missing and filters disabled rule-providers',
+      () async {
+    final config = File('${dir.path}\\config.yaml');
+    final service = WindowsProxyPlatformService(
+        dataDir: dir.path,
+        serviceProcessRunner: (_, __) async =>
+            ProcessResult(1, 0, '{"state":"stopped"}', ''));
+    await config.writeAsString('''
+rule-providers:
+  active:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/a.mrs
+  disabled:
+    type: http
+    behavior: domain
+    format: mrs
+    url: https://example.org/b.mrs
+    mclash-disabled: true
+rules: ['RULE-SET,active,DIRECT', 'MATCH,DIRECT']
+''');
+    await service.setNetworkMode(NetworkMode.proxy);
+    final runtime = loadYaml(await config.readAsString());
+    expect((runtime['rule-providers'] as Map).keys, ['active']);
+    expect(runtime['geox-url']['geoip'],
+        'https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geoip.dat');
+    expect(runtime['geox-url']['geosite'],
+        'https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat');
+    expect(runtime['geox-url']['mmdb'],
+        'https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb');
+
+    await config.writeAsString('''
+geox-url:
+  geoip: https://custom.example/geoip.dat
+rules: [MATCH,DIRECT]
+''');
+    await service.setNetworkMode(NetworkMode.proxy);
+    final customRuntime = loadYaml(await config.readAsString());
+    expect(customRuntime['geox-url'],
+        {'geoip': 'https://custom.example/geoip.dat'});
+  });
 }

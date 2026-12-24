@@ -6,6 +6,7 @@ import 'pulse_icons.dart';
 import 'glass_bottom_bar.dart';
 export 'glass_bottom_bar.dart';
 import 'glass_style.dart';
+import 'mclash_refresh_indicator.dart';
 
 const _navigationRailMinWidth = 720.0;
 
@@ -246,9 +247,10 @@ class _PulseScrollingPageState extends State<PulseScrollingPage> {
     final standard = InterfaceTheme.isStandard(context);
     final landscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
-    final hasRail =
-        context.dependOnInheritedWidgetOfExactType<_PulseRailScope>()?.hasRail ??
-            MediaQuery.sizeOf(context).width >= _navigationRailMinWidth;
+    final hasRail = context
+            .dependOnInheritedWidgetOfExactType<_PulseRailScope>()
+            ?.hasRail ??
+        MediaQuery.sizeOf(context).width >= _navigationRailMinWidth;
     if (landscape || hasRail) {
       return Scaffold(
         appBar: pulseAppBar(context,
@@ -388,16 +390,14 @@ class _MclashCollapsingHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final bodyHeight =
-        toolbarHeight + largeTitleBand * (1 - collapse);
+    final bodyHeight = toolbarHeight + largeTitleBand * (1 - collapse);
     final fontSize = ui.lerpDouble(28, 18, collapse)!;
     final letterSpacing = ui.lerpDouble(-.6, -.2, collapse)!;
     final titleTop = ui.lerpDouble(toolbarHeight, 0, collapse)!;
     final titleHeight =
         ui.lerpDouble(largeTitleBand - 12.0, toolbarHeight, collapse)!;
     final horizontalCollapsed = actions.isNotEmpty ? 56.0 : 18.0;
-    final titleHorizontal =
-        ui.lerpDouble(18.0, horizontalCollapsed, collapse)!;
+    final titleHorizontal = ui.lerpDouble(18.0, horizontalCollapsed, collapse)!;
     final titleAlignment =
         Alignment.lerp(Alignment.centerLeft, Alignment.center, collapse)!;
 
@@ -504,7 +504,8 @@ class PulseDashboard extends StatelessWidget {
       child: CircularProgressIndicator(strokeWidth: 2, color: colors.primary),
     );
     final topInset = PulseScrollingPage.topInsetOf(context);
-    final horizontalPadding = MediaQuery.sizeOf(context).width < 380 ? 12.0 : 16.0;
+    final horizontalPadding =
+        MediaQuery.sizeOf(context).width < 380 ? 12.0 : 16.0;
 
     Widget buildStatusCard() {
       if (standard) {
@@ -565,8 +566,8 @@ class PulseDashboard extends StatelessWidget {
               : '未启动';
       final cardFill =
           glass ? pulseGlassFill(context) : colors.surfaceContainerLow;
-      final borderColor =
-          colors.outlineVariant.withValues(alpha: glass ? (dark ? .7 : .85) : 1);
+      final borderColor = colors.outlineVariant
+          .withValues(alpha: glass ? (dark ? .7 : .85) : 1);
 
       return Semantics(
         key: const ValueKey('service-toggle'),
@@ -682,7 +683,7 @@ class PulseDashboard extends StatelessWidget {
       );
     }
 
-    return RefreshIndicator(
+    return MclashRefreshIndicator(
         edgeOffset: topInset,
         onRefresh: onRefresh,
         child: CustomScrollView(
@@ -720,8 +721,9 @@ class PulseDashboard extends StatelessWidget {
                         child: _SpeedCard(
                             label: '上传速度',
                             value: upload,
-                            total:
-                                uploadTotal == null ? null : '本次 $uploadTotal')),
+                            total: uploadTotal == null
+                                ? null
+                                : '本次 $uploadTotal')),
                   ]),
                   const SizedBox(height: 12),
                 ]),

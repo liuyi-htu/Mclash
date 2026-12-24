@@ -96,6 +96,13 @@ internal object RootSupervisor {
                 if [ -n "${'$'}logger_pid" ]; then stop_child "${'$'}logger_pid" "${'$'}logger_stamp" ./log-writer.sh; fi
                 rm -f ./log.pipe
                 rmdir ./daemon.lock || true
+                if [ -d ./ruleset ]; then
+                    chown -R $appUid:$appUid ./ruleset 2>/dev/null || true
+                    chmod 0755 ./ruleset 2>/dev/null || true
+                    chmod 0644 ./ruleset/* 2>/dev/null || true
+                    ctx=${'$'}(ls -Zd . 2>/dev/null | awk '{print ${'$'}1}')
+                    case "${'$'}ctx" in *:*:*) chcon -R "${'$'}ctx" ./ruleset 2>/dev/null || true ;; esac
+                fi
                 if [ "${'$'}cleaned" = 1 ]; then publish stopped; else publish cleanup_failed; fi
             }
             dispatch_controls() {
@@ -141,8 +148,10 @@ internal object RootSupervisor {
             logger_pid=${'$'}!; logger_stamp=${'$'}(proc_stamp "${'$'}logger_pid")
             printf '%s %s\n' "${'$'}logger_pid" "${'$'}logger_stamp" > ./logger.identity.tmp
             mv ./logger.identity.tmp ./logger.identity
-            ${RootShell.quote(core.absolutePath)} -d $home -f ${RootShell.quote(File(directory, "runtime.yaml").absolutePath)} > ./log.pipe 2>&1 &
+            umask 022
+            GOGC=${MihomoProcess.LOW_MEMORY_GOGC} GOMEMLIMIT=${MihomoProcess.LOW_MEMORY_GOMEMLIMIT} ${RootShell.quote(core.absolutePath)} -d $home -f ${RootShell.quote(File(directory, "runtime.yaml").absolutePath)} > ./log.pipe 2>&1 &
             core_pid=${'$'}!; core_stamp=${'$'}(proc_stamp "${'$'}core_pid")
+            umask 077
             echo "${'$'}core_pid" > ./core.pid
             echo "${'$'}core_stamp" > ./core.stamp
             chown $appUid:$appUid ./core.pid ./core.stamp

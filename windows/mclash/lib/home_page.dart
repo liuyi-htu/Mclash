@@ -3,6 +3,7 @@ import 'settings_sheet.dart';
 import 'dialog_typography.dart';
 import 'core_update_panel.dart';
 import 'app_appearance.dart';
+import 'glass_style.dart';
 import 'pulse_dashboard.dart';
 import 'core_connection_form.dart';
 import 'dart:async';
@@ -20,8 +21,6 @@ import 'proxy_panel_page.dart';
 import 'models.dart';
 import 'native_proxy_service.dart';
 import 'proxy_platform_service.dart';
-
-enum _RunModeChoice { mihomoTun, mihomoProxy }
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, this.service, this.configMenuPreferences});
@@ -48,6 +47,7 @@ class _HomePageState extends State<HomePage> {
   bool _ipv6Enabled = false;
   bool _bypassLanEnabled = true;
   NetworkMode _networkMode = NetworkMode.proxy;
+  NetworkMode _savedNetworkMode = NetworkMode.proxy;
   CoreType _coreType = CoreType.mihomo;
   bool _operationDialogOpen = false;
   Timer? _statusTimer;
@@ -299,6 +299,7 @@ class _HomePageState extends State<HomePage> {
         _serviceAutoStartEnabled = serviceAutoStartEnabled;
         _ipv6Enabled = ipv6Enabled;
         _bypassLanEnabled = bypassLanEnabled;
+        _savedNetworkMode = networkMode;
         _networkMode = _status == ProxyStatus.running
             ? (config.runtimeMode == 'tun'
                 ? NetworkMode.tun
@@ -501,7 +502,9 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _switchRunMode(CoreType core, NetworkMode target) async {
     if (!_canEditSettings) return;
-    if (target == await _service.getNetworkMode() && core == _coreType) return;
+    final savedMode = await _service.getNetworkMode();
+    if (!mounted) return;
+    if (target == savedMode && core == _coreType) return;
     await _changeSetting(() async {
       await _service.setCoreType(core);
       await _service.setNetworkMode(target);
@@ -510,6 +513,7 @@ class _HomePageState extends State<HomePage> {
       }
       if (!mounted) return;
       setState(() {
+        _savedNetworkMode = target;
         if (_status == ProxyStatus.stopped) _networkMode = target;
         _coreType = core;
       });
@@ -578,128 +582,24 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
-  Future<void> _showGeneralSettings() async {
-    if (!_canEditSettings) return;
-    await showSettingsSheet<void>(
-      context: context,
-      barrierDismissible: true,
-      builder: (dialogContext) => AnimatedBuilder(
-        animation:
-            Listenable.merge([_statusNotifier, _coreBusy, _settingsBusy]),
-        builder: (_, child) => PopScope(
-          canPop: !_settingsBusy.value,
-          child: DialogTypography(
-              child: SettingsSheetContent(
-            title: const Text('常规设置'),
-            content: SizedBox(
-              width: 440,
-              child: SingleChildScrollView(
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  SwitchListTile(
-                    secondary: const Icon(Icons.power_settings_new_rounded),
-                    title: const Text('开机自启'),
-                    value: _serviceAutoStartEnabled,
-                    onChanged: !_canEditSettings
-                        ? null
-                        : (enabled) => _changeSetting(() async {
-                              await _service
-                                  .setServiceAutoStartEnabled(enabled);
-                              if (mounted) {
-                                setState(
-                                    () => _serviceAutoStartEnabled = enabled);
-                              }
-                            }),
-                  ),
-                  SwitchListTile(
-                    secondary: const Icon(Icons.language_rounded),
-                    title: const Text('启用 IPv6'),
-                    subtitle: const Text('允许代理内核使用 IPv6 网络'),
-                    value: _ipv6Enabled,
-                    onChanged: !_canEditSettings
-                        ? null
-                        : (enabled) => _changeSetting(() async {
-                              await _service.setIpv6Enabled(enabled);
-                              if (mounted) {
-                                setState(() => _ipv6Enabled = enabled);
-                              }
-                            }),
-                  ),
-                  SwitchListTile(
-                    secondary: const Icon(Icons.lan_outlined),
-                    title: const Text('绕过局域网'),
-                    subtitle: const Text('局域网和私有地址不经过代理'),
-                    value: _bypassLanEnabled,
-                    onChanged: !_canEditSettings
-                        ? null
-                        : (enabled) => _changeSetting(() async {
-                              await _service.setBypassLanEnabled(enabled);
-                              if (_status == ProxyStatus.stopped) {
-                                await _service.syncSystemProxy();
-                              }
-                              if (mounted) {
-                                setState(() => _bypassLanEnabled = enabled);
-                              }
-                            }),
-                  ),
-                ]),
-              ),
-            ),
-          )),
-        ),
+  Widget _settingsSwitchRow({
+    required BuildContext context,
+    required String title,
+    required bool value,
+    required ValueChanged<bool>? onChanged,
+  }) {
+    final standard = InterfaceTheme.isStandard(context);
+    return SwitchListTile.adaptive(
+      contentPadding: standard ? null : EdgeInsets.zero,
+      title: Text(
+        title,
+        style: standard ? null : Theme.of(context).textTheme.bodyMedium,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
       ),
+      value: value,
+      onChanged: onChanged,
     );
-  }
-
-  Future<void> _showRunModeDialog() async {
-    if (!_canEditSettings) return;
-    final savedMode = await _service.getNetworkMode();
-    if (!mounted) return;
-    final current = switch ((_coreType, savedMode)) {
-      (CoreType.mihomo, NetworkMode.tun) => _RunModeChoice.mihomoTun,
-      (CoreType.mihomo, NetworkMode.proxy) => _RunModeChoice.mihomoProxy,
-    };
-    final selected = await showSettingsSheet<_RunModeChoice>(
-      context: context,
-      builder: (dialogContext) => AnimatedBuilder(
-        animation:
-            Listenable.merge([_statusNotifier, _coreBusy, _settingsBusy]),
-        builder: (_, child) => DialogTypography(
-            child: SettingsSheetContent(
-          title: const Text('选择运行模式'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ListTile(
-                leading: Icon(current == _RunModeChoice.mihomoTun
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked),
-                onTap: !_canEditSettings
-                    ? null
-                    : () => Navigator.of(dialogContext)
-                        .pop(_RunModeChoice.mihomoTun),
-                title: const Text('TUN'),
-              ),
-              ListTile(
-                leading: Icon(current == _RunModeChoice.mihomoProxy
-                    ? Icons.radio_button_checked
-                    : Icons.radio_button_unchecked),
-                onTap: !_canEditSettings
-                    ? null
-                    : () => Navigator.of(dialogContext)
-                        .pop(_RunModeChoice.mihomoProxy),
-                title: const Text('系统代理'),
-              ),
-            ],
-          ),
-        )),
-      ),
-    );
-    if (selected == null || !mounted || !_canEditSettings) return;
-    const core = CoreType.mihomo;
-    final mode = selected == _RunModeChoice.mihomoTun
-        ? NetworkMode.tun
-        : NetworkMode.proxy;
-    await _switchRunMode(core, mode);
   }
 
   Future<void> _showCoreUpdate() async {
@@ -1246,19 +1146,64 @@ class _HomePageState extends State<HomePage> {
               children: [
                 const PulseSectionLabel('代理接管'),
                 PulseSettingsGroup(children: [
-                  SettingsCard(
-                      icon: Icons.tune_rounded,
-                      title: '常规设置',
-                      onTap: _canEditSettings ? _showGeneralSettings : null),
-                  SettingsCard(
-                      icon: Icons.swap_horiz_rounded,
-                      title: '运行模式',
-                      subtitle:
-                          _networkMode == NetworkMode.proxy ? '系统代理' : 'TUN',
-                      onTap: _canEditSettings ? _showRunModeDialog : null),
+                  SettingsDropdown<NetworkMode>(
+                    label: '代理模式',
+                    value: _savedNetworkMode,
+                    options: const {
+                      NetworkMode.proxy: '系统代理',
+                      NetworkMode.tun: 'TUN',
+                    },
+                    onSelected: _canEditSettings
+                        ? (mode) => _switchRunMode(CoreType.mihomo, mode)
+                        : null,
+                  ),
+                  _settingsSwitchRow(
+                    context: context,
+                    title: '绕过局域网',
+                    value: _bypassLanEnabled,
+                    onChanged: !_canEditSettings
+                        ? null
+                        : (enabled) => _changeSetting(() async {
+                              await _service.setBypassLanEnabled(enabled);
+                              if (_status == ProxyStatus.stopped) {
+                                await _service.syncSystemProxy();
+                              }
+                              if (mounted) {
+                                setState(() => _bypassLanEnabled = enabled);
+                              }
+                            }),
+                  ),
+                  _settingsSwitchRow(
+                    context: context,
+                    title: 'IPv6',
+                    value: _ipv6Enabled,
+                    onChanged: !_canEditSettings
+                        ? null
+                        : (enabled) => _changeSetting(() async {
+                              await _service.setIpv6Enabled(enabled);
+                              if (mounted) {
+                                setState(() => _ipv6Enabled = enabled);
+                              }
+                            }),
+                  ),
                 ]),
                 const PulseSectionLabel('工具'),
                 PulseSettingsGroup(children: [
+                  _settingsSwitchRow(
+                    context: context,
+                    title: '开机自启',
+                    value: _serviceAutoStartEnabled,
+                    onChanged: !_canEditSettings
+                        ? null
+                        : (enabled) => _changeSetting(() async {
+                              await _service
+                                  .setServiceAutoStartEnabled(enabled);
+                              if (mounted) {
+                                setState(
+                                    () => _serviceAutoStartEnabled = enabled);
+                              }
+                            }),
+                  ),
                   SettingsCard(
                       icon: Icons.system_update_alt_rounded,
                       title: '更新内核',

@@ -325,14 +325,30 @@ jobs:
 
           client = pathlib.Path(os.environ["CLIENT_DIR"])
           native = client / "android/app/src/main/jniLibs/arm64-v8a"
-          geodata = client / "android/app/src/main/assets/geodata"
+          ruleset = client / "android/app/src/main/assets/ruleset"
           native.mkdir(parents=True, exist_ok=True)
-          geodata.mkdir(parents=True, exist_ok=True)
+          ruleset.mkdir(parents=True, exist_ok=True)
 
           mihomo = asset("MetaCubeX/mihomo", r"mihomo-android-arm64-v8-v[^/]+\.gz", os.environ["MIHOMO_VERSION"])
           (native / "libmihomo.so").write_bytes(gzip.decompress(mihomo))
-          for name in ("geosite.dat", "geoip.dat", "country.mmdb"):
-              (geodata / name).write_bytes(asset("MetaCubeX/meta-rules-dat", re.escape(name)))
+          mrs_base = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo"
+          default_rulesets = (
+              ("geosite-ai.mrs", "geosite/category-ai-!cn.mrs"),
+              ("geosite-youtube.mrs", "geosite/youtube.mrs"),
+              ("geosite-telegram.mrs", "geosite/telegram.mrs"),
+              ("geoip-telegram.mrs", "geoip/telegram.mrs"),
+              ("geosite-google.mrs", "geosite/google.mrs"),
+              ("geosite-cn.mrs", "geosite/cn.mrs"),
+              ("geosite-non-cn.mrs", "geosite/geolocation-!cn.mrs"),
+              ("geoip-cn.mrs", "geoip/cn.mrs"),
+          )
+          mrs_magic = b"\x28\xb5\x2f\xfd"
+          for local_name, remote_path in default_rulesets:
+              with request(f"{mrs_base}/{remote_path}") as response:
+                  data = response.read()
+              if len(data) < 4 or data[:4] != mrs_magic:
+                  raise SystemExit(f"Downloaded ruleset is empty or invalid MRS (expected zstd magic): {local_name}")
+              (ruleset / local_name).write_bytes(data)
           PY
           chmod 0755 "$CLIENT_DIR/android/app/src/main/jniLibs/arm64-v8a/libmihomo.so"
 

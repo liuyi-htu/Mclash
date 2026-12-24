@@ -593,76 +593,83 @@ class _HomePageState extends State<HomePage>
         sheetContext,
         child: DialogTypography(
           child: SafeArea(
-              child: SingleChildScrollView(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '开发者选项',
-                style: InterfaceTheme.isStandard(sheetContext)
-                    ? Theme.of(sheetContext).textTheme.titleLarge
-                    : Theme.of(sheetContext)
-                        .textTheme
-                        .titleMedium
-                        ?.copyWith(fontSize: 18, fontWeight: FontWeight.w600),
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '开发者选项',
+                      style: InterfaceTheme.isStandard(sheetContext)
+                          ? Theme.of(sheetContext).textTheme.titleLarge
+                          : Theme.of(sheetContext)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(
+                                  fontSize: 18, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 10),
+                    _settingsTile(
+                      context: sheetContext,
+                      icon: Icons.devices_outlined,
+                      title: '设备登记',
+                      subtitle: '生成并导出本设备登记文件',
+                      onTap: _openDeviceRegistration,
+                    ),
+                    _settingsTile(
+                        context: sheetContext,
+                        icon: Icons.settings_ethernet_rounded,
+                        title: '内核连接设置',
+                        subtitle: '控制接口、密钥与代理端口',
+                        onTap: _showCoreConnectionSettings),
+                    _settingsTile(
+                      context: sheetContext,
+                      icon: Icons.visibility_off_outlined,
+                      title: '隐藏配置菜单项',
+                      onTap: () async {
+                        if (!mounted) return;
+                        await Navigator.of(context)
+                            .push<void>(MaterialPageRoute(
+                          builder: (_) => HiddenConfigMenuPage(
+                              preferences: _configMenuPreferences),
+                        ));
+                      },
+                    ),
+                    _settingsTile(
+                      context: sheetContext,
+                      icon: Icons.article_outlined,
+                      title: '调试日志',
+                      onTap: _showDebugLogSettings,
+                      dismissSheet: false,
+                    ),
+                    const Divider(height: 20),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                          textStyle: Theme.of(sheetContext)
+                              .textTheme
+                              .bodyMedium
+                              ?.copyWith(fontSize: 14)),
+                      onPressed: () async {
+                        await _service.disableDeveloperMode();
+                        if (!mounted) return;
+                        setState(() => _developerModeEnabled = false);
+                        if (sheetContext.mounted) {
+                          Navigator.of(sheetContext).pop();
+                        }
+                        showTopSnackBar(
+                          context,
+                          const SnackBar(content: Text('开发者选项已关闭')),
+                        );
+                      },
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      label: const Text('关闭开发者选项'),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 10),
-              _settingsTile(
-                context: sheetContext,
-                title: '设备登记',
-                subtitle: '生成并导出本设备登记文件',
-                onTap: _openDeviceRegistration,
-              ),
-              _settingsTile(
-                  context: sheetContext,
-                  title: '内核连接设置',
-                  subtitle: '控制接口、密钥与代理端口',
-                  onTap: _showCoreConnectionSettings),
-              _settingsTile(
-                context: sheetContext,
-                title: '隐藏配置菜单项',
-                onTap: () async {
-                  if (!mounted) return;
-                  await Navigator.of(context).push<void>(MaterialPageRoute(
-                    builder: (_) => HiddenConfigMenuPage(
-                        preferences: _configMenuPreferences),
-                  ));
-                },
-              ),
-              _settingsTile(
-                context: sheetContext,
-                title: '调试日志',
-                onTap: _showDebugLogSettings,
-                dismissSheet: false,
-              ),
-              const Divider(height: 20),
-              OutlinedButton(
-                style: OutlinedButton.styleFrom(
-                    textStyle: Theme.of(sheetContext)
-                        .textTheme
-                        .bodyMedium
-                        ?.copyWith(fontSize: 14)),
-                onPressed: () async {
-                  await _service.disableDeveloperMode();
-                  if (!mounted) return;
-                  setState(() => _developerModeEnabled = false);
-                  if (sheetContext.mounted) {
-                    Navigator.of(sheetContext).pop();
-                  }
-                  showTopSnackBar(
-                    context,
-                    const SnackBar(content: Text('开发者选项已关闭')),
-                  );
-                },
-                child: const Text('关闭开发者选项'),
-              ),
-            ],
-          ),
-        ),
-        ),
+            ),
           ),
         ),
       ),
@@ -677,12 +684,15 @@ class _HomePageState extends State<HomePage>
 
   Widget _settingsTile({
     required BuildContext context,
+    required IconData icon,
     required String title,
     String? subtitle,
     bool dismissSheet = true,
     required Future<void> Function() onTap,
   }) {
     return ListTile(
+      leading: Icon(icon,
+          size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
       title: Text(title,
           style: Theme.of(context)
               .textTheme
@@ -1394,7 +1404,9 @@ class _HomePageState extends State<HomePage>
                         !_settingsEditable
                     ? null
                     : (value) => _saveAndroidProxySettings(transport: value),
-                onBootAutoStart: _androidSettingsLoaded && !_savingBootAutoStart
+                onBootAutoStart: _rootRunning &&
+                        _androidSettingsLoaded &&
+                        !_savingBootAutoStart
                     ? _setBootAutoStart
                     : null,
                 onNetworkSharing: _rootRunning
@@ -1404,13 +1416,16 @@ class _HomePageState extends State<HomePage>
                               NetworkSharingDialog(proxyStatus: _proxyStatus),
                         )
                     : null,
-                onCoreUpdate: () async {
-                  await showSettingsSheet<void>(
-                    context: context,
-                    builder: (_) => CoreUpdateDialog(proxyStatus: _proxyStatus),
-                  );
-                  await _refresh();
-                },
+                onCoreUpdate: _rootRunning
+                    ? () async {
+                        await showSettingsSheet<void>(
+                          context: context,
+                          builder: (_) =>
+                              CoreUpdateDialog(proxyStatus: _proxyStatus),
+                        );
+                        await _refresh();
+                      }
+                    : null,
                 onVpnSettings: _showVpnTunnelSettings,
                 bypassLan: _rootSelected
                     ? _androidProxySettings.bypassLan
@@ -1491,7 +1506,7 @@ class _SettingsPage extends StatelessWidget {
   final bool bootAutoStart;
   final ValueChanged<bool>? onBootAutoStart;
   final Future<void> Function()? onNetworkSharing;
-  final Future<void> Function() onCoreUpdate;
+  final Future<void> Function()? onCoreUpdate;
   final bool bypassLan;
   final bool ipv6;
   final ValueChanged<bool>? onBypassLan;
@@ -1657,9 +1672,9 @@ class _RecentsSwitchState extends State<_RecentsSwitch> {
                 if (!mounted) return;
                 setState(() {
                   if (saved) _hidden = value;
-                _saving = false;
-              });
-            },
+                  _saving = false;
+                });
+              },
       ),
     );
   }

@@ -106,7 +106,6 @@ rules: ["MATCH,DIRECT"]
       '链式节点',
       '代理组管理',
       '代理组图标',
-      '规则集管理',
       '规则管理',
       'DNS 管理'
     ];
@@ -137,16 +136,7 @@ rules: ["MATCH,DIRECT"]
       await tester.tap(find.text('Airport').first);
       await tester.pumpAndSettle();
       final expected = index == 1
-          ? [
-              '规则集管理',
-              '规则管理',
-              'DNS 管理',
-              '代理组管理',
-              '代理组图标',
-              '添加节点',
-              '修改 Host',
-              '链式节点'
-            ]
+          ? ['规则管理', 'DNS 管理', '代理组管理', '代理组图标', '添加节点', '修改 Host', '链式节点']
           : defaults;
       for (var position = 1; position < expected.length; position++) {
         expect(
@@ -154,6 +144,7 @@ rules: ["MATCH,DIRECT"]
             greaterThan(
                 tester.getTopLeft(find.text(expected[position - 1]).last).dy));
       }
+      expect(find.text('规则集管理'), findsNothing);
       expect(find.text('正则设置'), findsNothing);
       expect(tester.takeException(), isNull);
     }
@@ -234,39 +225,24 @@ rules: ["MATCH,DIRECT"]
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('ruleset menu saves the selected configuration', (tester) async {
-    String? saved;
+  testWidgets('config menu omits standalone ruleset management entry',
+      (tester) async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'getConfigs') return [profile];
-      if (call.method == 'getConfigContent') return saved ?? content;
-      if (call.method == 'saveConfigContent') {
-        expect(call.arguments['id'], 'airport');
-        saved = call.arguments['content'] as String;
-        return [profile];
-      }
+      if (call.method == 'getConfigContent') return content;
       throw StateError('Unexpected call: ${call.method}');
     });
     await tester.pumpWidget(MaterialApp(
         home: ConfigPage(
             proxyRunning: false,
             menuPreferences: ConfigMenuTestPreferences(
-                show: {ConfigMenuAction.ruleProviders}))));
+                show: ConfigMenuAction.defaultHidden))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('规则集管理'));
-    await tester.tap(find.text('规则集管理'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('新增规则集'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, '名称'), 'remote');
-    await tester.enterText(find.widgetWithText(TextField, '下载链接'),
-        'https://example.org/rules.yaml');
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(loadYaml(saved!)['rule-providers']['remote']['interval'], 86400);
-    expect(loadYaml(saved!)['rules'], loadYaml(content)['rules']);
+    expect(find.text('规则管理'), findsOneWidget);
+    expect(find.text('规则集管理'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

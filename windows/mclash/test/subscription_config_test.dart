@@ -220,11 +220,11 @@ rules: ['MATCH,Enabled']
   test('refresh retains optional rule order and enabled state', () {
     final initial = buildSubscriptionConfig(template, subscription);
     final rules = configRuleEntries(initial);
-    const ads = 'GEOSITE,category-ads-all,REJECT';
+    const ads = 'RULE-SET,geosite-ads,REJECT';
     expect(rules.first.text, ads);
     expect(rules.first.enabled, isFalse);
-    final github =
-        rules.firstWhere((rule) => rule.text == 'GEOSITE,github,🌍 国外');
+    final github = rules
+        .firstWhere((rule) => rule.text == 'RULE-SET,geosite-github,🌍 国外');
     rules.remove(github);
     rules[0] = const ConfigRule(ads);
     rules.insert(1, github);

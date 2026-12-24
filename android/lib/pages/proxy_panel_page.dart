@@ -3,6 +3,7 @@ import '../shared/proxy_group_icon_config.dart';
 import '../shared/glass_style.dart';
 import '../shared/dialog_typography.dart';
 import '../shared/pulse_dashboard.dart';
+import '../shared/mclash_refresh_indicator.dart';
 import '../shared/app_appearance.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -539,247 +540,287 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   Future<void> _showNodes(_ProxyGroup group, Offset origin) {
     final screenSize = MediaQuery.sizeOf(context);
     final originAlignment = Alignment(
-      (origin.dx / screenSize.width) * 2 - 1,
-      (origin.dy / screenSize.height) * 2 - 1,
+      ((origin.dx / screenSize.width) * 2 - 1).clamp(-1.0, 1.0),
+      ((origin.dy / screenSize.height) * 2 - 1).clamp(-1.0, 1.0),
     );
-    return showGeneralDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      barrierLabel: '关闭代理组',
-      barrierColor: Colors.black54,
-      transitionDuration: const Duration(milliseconds: 260),
-      transitionBuilder: (context, animation, secondaryAnimation, child) {
-        final curved = CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-          reverseCurve: Curves.easeInCubic,
-        );
-        return FadeTransition(
-          opacity: curved,
-          child: ScaleTransition(
-            scale: Tween<double>(begin: 0.72, end: 1).animate(curved),
-            alignment: originAlignment,
+    double progressFor(Animation<double> animation) {
+      final v = animation.value;
+      return animation.status == AnimationStatus.reverse
+          ? Curves.easeInCubic.transform(v)
+          : Curves.easeOutCubic.transform(v);
+    }
+
+    return Navigator.of(context, rootNavigator: true).push<void>(
+      PageRouteBuilder<void>(
+        opaque: false,
+        barrierDismissible: true,
+        barrierLabel: '关闭代理组',
+        barrierColor: Colors.black54,
+        transitionDuration: const Duration(milliseconds: 240),
+        reverseTransitionDuration: const Duration(milliseconds: 180),
+        transitionsBuilder: (context, animation, secondaryAnimation, child) {
+          final glass = !InterfaceTheme.isStandard(context) &&
+              (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
+          return AnimatedBuilder(
+            animation: animation,
             child: child,
-          ),
-        );
-      },
-      pageBuilder: (context, animation, secondaryAnimation) {
-        var testingGroup = false;
-        return AnimatedBuilder(
-          animation: _connectionSignal,
-          builder: (_, child) => !widget.proxyRunning
-              ? const DialogTypography(
-                  child: AlertDialog(
-                      title: Text('代理已断开'), content: Text('请重新连接代理后操作')))
-              : StatefulBuilder(
-                  builder: (context, setModalState) {
-                    final colors = Theme.of(context).colorScheme;
-                    final liveGroup = _groups.firstWhere(
-                      (item) => item.name == group.name,
-                      orElse: () => group,
-                    );
-                    final details = ProxyNodeDetails(liveGroup.now, {
-                      ..._proxyDetails,
-                      for (final item in _groups)
-                        item.name: {
-                          ..._proxyDetails[item.name] ?? {},
-                          'now': item.now
-                        },
-                    });
-                    final glass = !InterfaceTheme.isStandard(context) &&
-                        (AppearanceScope.maybeOf(context)?.translucentBars ??
-                            false);
-                    final dark = Theme.of(context).brightness == Brightness.dark;
-                    final dialogBody = ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: 960,
-                        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                                  Row(
-                                    children: [
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            Text(
-                                              group.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style:
-                                                  InterfaceTheme.isStandard(context)
-                                                      ? Theme.of(context)
-                                                          .textTheme
-                                                          .titleLarge
-                                                      : Theme.of(context)
-                                                          .textTheme
-                                                          .titleLarge
-                                                          ?.copyWith(
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                            fontSize: 18,
-                                                          ),
-                                            ),
-                                            const SizedBox(height: 4),
-                                            Text(
-                                              '${liveGroup.isManualSelectable ? 'SELECT' : liveGroup.type.toUpperCase()} · ${liveGroup.selectedIndex}/${liveGroup.nodes.length}',
-                                              style: TextStyle(
-                                                color: colors.onSurfaceVariant,
-                                              ),
-                                            ),
-                                          ],
+            builder: (context, child) {
+              final t = progressFor(animation);
+              final scale = (glass ? 0.90 : 0.84) + (glass ? 0.10 : 0.16) * t;
+              final scaled = Transform.scale(
+                scale: scale,
+                alignment: originAlignment,
+                child: child,
+              );
+              // Avoid wrapping BackdropFilter in an Opacity saveLayer, which
+              // flashes white node cards in light mode until animation ends.
+              if (glass) return scaled;
+              return Opacity(opacity: t, child: scaled);
+            },
+          );
+        },
+        pageBuilder: (context, animation, secondaryAnimation) {
+          var testingGroup = false;
+          return AnimatedBuilder(
+            animation: _connectionSignal,
+            builder: (_, child) => !widget.proxyRunning
+                ? const DialogTypography(
+                    child: AlertDialog(
+                        title: Text('代理已断开'), content: Text('请重新连接代理后操作')))
+                : StatefulBuilder(
+                    builder: (context, setModalState) {
+                      final colors = Theme.of(context).colorScheme;
+                      final liveGroup = _groups.firstWhere(
+                        (item) => item.name == group.name,
+                        orElse: () => group,
+                      );
+                      final details = ProxyNodeDetails(liveGroup.now, {
+                        ..._proxyDetails,
+                        for (final item in _groups)
+                          item.name: {
+                            ..._proxyDetails[item.name] ?? {},
+                            'now': item.now
+                          },
+                      });
+                      final glass = !InterfaceTheme.isStandard(context) &&
+                          (AppearanceScope.maybeOf(context)?.translucentBars ??
+                              false);
+                      final dark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      final dialogBody = ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: 960,
+                          maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(18, 4, 18, 20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          group.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style:
+                                              InterfaceTheme.isStandard(context)
+                                                  ? Theme.of(context)
+                                                      .textTheme
+                                                      .titleLarge
+                                                  : Theme.of(context)
+                                                      .textTheme
+                                                      .titleLarge
+                                                      ?.copyWith(
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                        fontSize: 18,
+                                                      ),
                                         ),
-                                      ),
-                                      IconButton(
-                                        tooltip: '测速当前代理组',
-                                        iconSize: 28,
-                                        style: IconButton.styleFrom(
-                                          fixedSize: const Size(48, 48),
-                                          padding: EdgeInsets.zero,
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          '${liveGroup.isManualSelectable ? 'SELECT' : liveGroup.type.toUpperCase()} · ${liveGroup.selectedIndex}/${liveGroup.nodes.length}',
+                                          style: TextStyle(
+                                            color: colors.onSurfaceVariant,
+                                          ),
                                         ),
-                                        onPressed: _testingAllNodes ||
-                                                testingGroup
-                                            ? null
-                                            : () async {
+                                      ],
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: '测速当前代理组',
+                                    iconSize: 28,
+                                    style: IconButton.styleFrom(
+                                      fixedSize: const Size(48, 48),
+                                      padding: EdgeInsets.zero,
+                                    ),
+                                    onPressed: _testingAllNodes || testingGroup
+                                        ? null
+                                        : () async {
+                                            setModalState(
+                                              () => testingGroup = true,
+                                            );
+                                            try {
+                                              await _testGroupNodes(
+                                                group,
+                                                onProgress: () {
+                                                  if (context.mounted) {
+                                                    setModalState(() {});
+                                                  }
+                                                },
+                                              );
+                                            } finally {
+                                              if (context.mounted) {
                                                 setModalState(
-                                                  () => testingGroup = true,
+                                                  () => testingGroup = false,
                                                 );
-                                                try {
-                                                  await _testGroupNodes(
-                                                    group,
-                                                    onProgress: () {
+                                              }
+                                            }
+                                          },
+                                    icon: testingGroup
+                                        ? const SizedBox.square(
+                                            dimension: 24,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                            ),
+                                          )
+                                        : const Icon(Icons.speed_rounded),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 8),
+                              _SelectedNodeDetails(details: details),
+                              const SizedBox(height: 14),
+                              Flexible(
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) =>
+                                      GridView.builder(
+                                    shrinkWrap: true,
+                                    itemCount: group.nodes.length,
+                                    gridDelegate: _panelGridDelegate(
+                                      context,
+                                      constraints.maxWidth,
+                                      spacing: 10,
+                                      nodeCards: true,
+                                    ),
+                                    itemBuilder: (context, index) {
+                                      final liveGroup = _groups.firstWhere(
+                                        (item) => item.name == group.name,
+                                        orElse: () => group,
+                                      );
+                                      final node = group.nodes[index];
+                                      final selected = node == liveGroup.now;
+                                      return _NodeButton(
+                                        name: node,
+                                        delay: _delayForNode(node),
+                                        selected: selected,
+                                        onTap: liveGroup.isManualSelectable
+                                            ? () {
+                                                unawaited(
+                                                  _selectNode(
+                                                    liveGroup,
+                                                    node,
+                                                    onChanged: () {
                                                       if (context.mounted) {
                                                         setModalState(() {});
                                                       }
                                                     },
-                                                  );
-                                                } finally {
-                                                  if (context.mounted) {
-                                                    setModalState(
-                                                      () =>
-                                                          testingGroup = false,
-                                                    );
-                                                  }
-                                                }
-                                              },
-                                        icon: testingGroup
-                                            ? const SizedBox.square(
-                                                dimension: 24,
-                                                child:
-                                                    CircularProgressIndicator(
-                                                  strokeWidth: 2,
-                                                ),
-                                              )
-                                            : const Icon(Icons.speed_rounded),
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 8),
-                                  _SelectedNodeDetails(details: details),
-                                  const SizedBox(height: 14),
-                                  Flexible(
-                                    child: LayoutBuilder(
-                                      builder: (context, constraints) =>
-                                          GridView.builder(
-                                        shrinkWrap: true,
-                                        itemCount: group.nodes.length,
-                                        gridDelegate: _panelGridDelegate(
-                                          context,
-                                          constraints.maxWidth,
-                                          spacing: 10,
-                                          nodeCards: true,
-                                        ),
-                                        itemBuilder: (context, index) {
-                                          final liveGroup = _groups.firstWhere(
-                                            (item) => item.name == group.name,
-                                            orElse: () => group,
-                                          );
-                                          final node = group.nodes[index];
-                                          final selected =
-                                              node == liveGroup.now;
-                                          return _NodeButton(
-                                            name: node,
-                                            delay: _delayForNode(node),
-                                            selected: selected,
-                                            onTap: liveGroup.isManualSelectable
-                                                ? () {
-                                                    unawaited(
-                                                      _selectNode(
-                                                        liveGroup,
-                                                        node,
-                                                        onChanged: () {
-                                                          if (context.mounted) {
-                                                            setModalState(
-                                                                () {});
-                                                          }
-                                                        },
-                                                      ),
-                                                    );
-                                                  }
-                                                : null,
-                                          );
-                                        },
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                    final dialogCard = glass
-                        ? ClipRRect(
-                            borderRadius: BorderRadius.circular(20),
-                            child: BackdropFilter(
-                              filter: ui.ImageFilter.blur(
-                                sigmaX: 12,
-                                sigmaY: 12,
-                              ),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: colors.surfaceContainerLow.withValues(
-                                    alpha: dark ? .62 : .58,
-                                  ),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(
-                                    color: colors.outlineVariant.withValues(
-                                      alpha: dark ? .75 : .85,
-                                    ),
+                                                  ),
+                                                );
+                                              }
+                                            : null,
+                                      );
+                                    },
                                   ),
                                 ),
-                                child: Material(
-                                  type: MaterialType.transparency,
-                                  child: dialogBody,
-                                ),
                               ),
-                            ),
-                          )
-                        : dialogBody;
-                    return SafeArea(
-                      child: Center(
-                        child: DialogTypography(
-                          child: Dialog(
-                            backgroundColor: glass ? Colors.transparent : null,
-                            elevation: glass ? 0 : null,
-                            clipBehavior: glass ? Clip.antiAlias : Clip.none,
-                            insetPadding: const EdgeInsets.symmetric(
-                              horizontal: 20,
-                              vertical: 28,
-                            ),
-                            child: dialogCard,
+                            ],
                           ),
                         ),
-                      ),
-                    );
-                  },
-                ),
-        );
-      },
+                      );
+                      final dialogCard = glass
+                          ? ClipRRect(
+                              borderRadius: BorderRadius.circular(20),
+                              child: AnimatedBuilder(
+                                animation: animation,
+                                child: dialogBody,
+                                builder: (context, child) {
+                                  final t = progressFor(animation);
+                                  final cardContent = DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      color:
+                                          colors.surfaceContainerLow.withValues(
+                                        alpha: (dark ? .62 : .58) * t,
+                                      ),
+                                      borderRadius: BorderRadius.circular(20),
+                                      border: Border.all(
+                                        color: colors.outlineVariant.withValues(
+                                          alpha: (dark ? .75 : .85) * t,
+                                        ),
+                                      ),
+                                    ),
+                                    child: Material(
+                                      type: MaterialType.transparency,
+                                      child: Opacity(
+                                        opacity: t,
+                                        child: child,
+                                      ),
+                                    ),
+                                  );
+                                  // Keep cardContent in a stable Stack slot while
+                                  // dropping BackdropFilter near zero so no faint
+                                  // blur lingers and GridView never remounts.
+                                  return Stack(
+                                    fit: StackFit.passthrough,
+                                    children: [
+                                      Positioned.fill(
+                                        child: t < 0.08
+                                            ? const SizedBox.shrink()
+                                            : BackdropFilter(
+                                                filter: ui.ImageFilter.blur(
+                                                  sigmaX: 12,
+                                                  sigmaY: 12,
+                                                ),
+                                                child: const SizedBox.expand(),
+                                              ),
+                                      ),
+                                      cardContent,
+                                    ],
+                                  );
+                                },
+                              ),
+                            )
+                          : dialogBody;
+                      return SafeArea(
+                        child: Center(
+                          child: DialogTypography(
+                            child: Dialog(
+                              backgroundColor:
+                                  glass ? Colors.transparent : null,
+                              surfaceTintColor:
+                                  glass ? Colors.transparent : null,
+                              elevation: glass ? 0 : null,
+                              clipBehavior: glass ? Clip.antiAlias : Clip.none,
+                              insetPadding: const EdgeInsets.symmetric(
+                                horizontal: 20,
+                                vertical: 28,
+                              ),
+                              child: dialogCard,
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+          );
+        },
+      ),
     );
   }
 
@@ -934,7 +975,7 @@ class _ProxyTab extends StatelessWidget {
     final hasCompactIcon =
         compactIcons && groups.any((group) => group.icon != null);
     final topInset = PulseScrollingPage.topInsetOf(context);
-    return RefreshIndicator(
+    return MclashRefreshIndicator(
       edgeOffset: topInset,
       onRefresh: onRefresh,
       child: CustomScrollView(
@@ -964,8 +1005,8 @@ class _ProxyTab extends StatelessWidget {
             )
           else
             SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                  18, topInset + 10, 18, 24 + MediaQuery.paddingOf(context).bottom),
+              padding: EdgeInsets.fromLTRB(18, topInset + 10, 18,
+                  24 + MediaQuery.paddingOf(context).bottom),
               sliver: SliverLayoutBuilder(
                 builder: (context, constraints) => SliverGrid.builder(
                   itemCount: groups.length,
@@ -1039,7 +1080,6 @@ class _ProxyGroupButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    var tapOrigin = MediaQuery.sizeOf(context).center(Offset.zero);
     final rightIcon = group.iconPosition == GroupIconPosition.right ||
         group.iconPosition == null && compactIcon;
     final iconSize = compactIcon ? 40.0 : 24.0;
@@ -1051,13 +1091,16 @@ class _ProxyGroupButton extends StatelessWidget {
       proxy: true,
       blur: glass,
       showShadow: false,
-      borderSide: standard || glass
-          ? null
-          : pulsePanelCardShape(context).side,
+      borderSide: standard || glass ? null : pulsePanelCardShape(context).side,
       child: InkWell(
         borderRadius: cardRadius,
-        onTapDown: (details) => tapOrigin = details.globalPosition,
-        onTap: () => onTap(tapOrigin),
+        onTap: () {
+          final box = context.findRenderObject() as RenderBox?;
+          final origin = box != null && box.hasSize
+              ? box.localToGlobal(box.size.center(Offset.zero))
+              : MediaQuery.sizeOf(context).center(Offset.zero);
+          onTap(origin);
+        },
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
@@ -1214,14 +1257,17 @@ class _NodeButton extends StatelessWidget {
         : colors.onSurface;
     final cardRadius = BorderRadius.circular(standard ? 12 : 20);
 
-    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+    final glass = !InterfaceTheme.isStandard(context) &&
+        (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
     return Semantics(
         selected: selected,
         button: true,
         child: GlassSurface(
           proxy: true,
           selected: selected,
-          blur: glass,
+          // Outer dialog already applies BackdropFilter; node cards only paint
+          // their translucent glass fill to avoid nested blur stalls/flashes.
+          glassFill: glass,
           showShadow: false,
           child: InkWell(
             borderRadius: cardRadius,

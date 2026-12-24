@@ -334,10 +334,20 @@ void main() {
       expect(find.text('VPN 参数'), findsNothing);
     }
     expect(tester.widget<SwitchListTile>(boot).value, isFalse);
-    await tester.tap(boot);
+    expect(tester.widget<SwitchListTile>(boot).onChanged, isNull);
+    expect(
+        tester
+            .widget<SettingsCard>(find.widgetWithText(SettingsCard, '网络共享'))
+            .onTap,
+        isNull);
+    expect(
+        tester
+            .widget<SettingsCard>(find.widgetWithText(SettingsCard, '更新内核'))
+            .onTap,
+        isNull);
     await tester.tap(lan);
     await tester.pumpAndSettle();
-    expect(bootAutoStart, isTrue);
+    expect(bootAutoStart, isFalse);
     expect(androidSettings['bypassLan'], isFalse);
     expect(tester.widget<SwitchListTile>(ipv6).value, isFalse);
     await tester.tap(mode);
@@ -351,7 +361,7 @@ void main() {
     expect(tester.widget<SwitchListTile>(lan).value, isTrue);
     expect(tester.widget<SwitchListTile>(ipv6).value, isTrue);
     expect(vpnSettings['mtu'], 1480);
-    expect(bootAutoStart, isTrue);
+    expect(bootAutoStart, isFalse);
 
     final appearance = AppearanceScope.maybeOf(tester.element(mode))!;
     appearance.preview(style: InterfaceStyle.material);
@@ -360,7 +370,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey(AndroidProxyTransport.tproxy)));
     await tester.pumpAndSettle();
-    expect(tester.widget<SwitchListTile>(boot).value, isTrue);
+    expect(tester.widget<SwitchListTile>(boot).value, isFalse);
     expect(find.text('Mihomo'), findsNothing);
     expect(nativeCalls.where(['start', 'stop', 'restart'].contains), isEmpty);
     await tester.pumpWidget(const SizedBox());

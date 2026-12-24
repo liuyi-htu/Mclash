@@ -28,9 +28,7 @@ type appPaths struct {
 	RuntimeState string
 	LegacyState  string
 	ProxyBackup  string
-	GeoSite      string
-	GeoIP        string
-	CountryDB    string
+	Rulesets     string
 }
 
 func resolvePaths(baseDir, dataDir string) (appPaths, error) {
@@ -65,14 +63,12 @@ func resolvePaths(baseDir, dataDir string) (appPaths, error) {
 		Settings:     filepath.Join(dataDir, "settings.json"),
 		RuntimeState: filepath.Join(dataDir, "runtime-state.json"),
 		LegacyState:  filepath.Join(dataDir, "state.json"),
-		GeoSite:      filepath.Join(dataDir, "GeoSite.dat"),
-		GeoIP:        filepath.Join(dataDir, "GeoIP.dat"),
-		CountryDB:    filepath.Join(dataDir, "Country.mmdb"),
+		Rulesets:     filepath.Join(dataDir, "ruleset"),
 	}, nil
 }
 
 func (p appPaths) ensureDataDirs() error {
-	for _, dir := range []string{p.DataDir, p.Profiles, p.Logs} {
+	for _, dir := range []string{p.DataDir, p.Profiles, p.Logs, p.Rulesets} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return fmt.Errorf("create %s: %w", dir, err)
 		}
