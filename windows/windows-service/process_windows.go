@@ -88,19 +88,33 @@ func startCoreProcess(paths appPaths, executable, logPath, workingDir string, ar
 }
 
 type debugLogWriter struct {
-	paths        appPaths
-	path         string
-	mu           sync.Mutex
-	cachedAt     time.Time
-	cachedEnable bool
+	paths         appPaths
+	path          string
+	mu            sync.Mutex
+	cached        bool
+	cachedExists  bool
+	cachedModTime time.Time
+	cachedSize    int64
+	cachedEnable  bool
 }
 
 func (w *debugLogWriter) isEnabledLocked() bool {
-	if time.Since(w.cachedAt) < 2*time.Second {
+	info, err := os.Stat(w.paths.Settings)
+	exists := err == nil
+	var modTime time.Time
+	var size int64
+	if exists {
+		modTime = info.ModTime()
+		size = info.Size()
+	}
+	if w.cached && w.cachedExists == exists && (!exists || (w.cachedModTime.Equal(modTime) && w.cachedSize == size)) {
 		return w.cachedEnable
 	}
-	w.cachedEnable = debugLoggingEnabled(w.paths)
-	w.cachedAt = time.Now()
+	w.cachedEnable = exists && debugLoggingEnabled(w.paths)
+	w.cachedExists = exists
+	w.cachedModTime = modTime
+	w.cachedSize = size
+	w.cached = true
 	return w.cachedEnable
 }
 
