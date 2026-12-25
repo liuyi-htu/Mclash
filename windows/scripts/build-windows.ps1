@@ -50,6 +50,32 @@ if ($env:GH_TOKEN) {
     $releaseHeaders.Authorization = "Bearer $($env:GH_TOKEN)"
 }
 
+function Invoke-DownloadWithRetry {
+    param(
+        [Parameter(Mandatory = $true)][string]$Uri,
+        [Parameter(Mandatory = $true)][string]$OutFile,
+        [hashtable]$Headers = @{ "User-Agent" = "Mclash-Windows-Build" },
+        [int]$MaxAttempts = 4
+    )
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        try {
+            Invoke-WebRequest `
+                -Headers $Headers `
+                -Uri $Uri `
+                -OutFile $OutFile
+            return
+        }
+        catch {
+            if ($attempt -ge $MaxAttempts) {
+                throw
+            }
+            $delay = [int](2 * [math]::Pow(2, $attempt - 1))
+            Write-Warning "Download failed (attempt $attempt/$MaxAttempts) for ${Uri}: $($_.Exception.Message). Retrying in ${delay}s..."
+            Start-Sleep -Seconds $delay
+        }
+    }
+}
+
 $mihomoReleasePath = if ($env:MIHOMO_VERSION) {
     "tags/$([uri]::EscapeDataString($env:MIHOMO_VERSION))"
 } else { "latest" }
@@ -79,8 +105,7 @@ if (-not $cachedCoreMatches) {
     $archive = Join-Path $env:TEMP $mihomoAsset.name
     $extractDir = Join-Path $env:TEMP "mclash-mihomo-$([guid]::NewGuid())"
     try {
-        Invoke-WebRequest `
-            -Headers @{ "User-Agent" = "Mclash-Windows-Build" } `
+        Invoke-DownloadWithRetry `
             -Uri $mihomoAsset.browser_download_url `
             -OutFile $archive
         $expectedHash = $mihomoAsset.digest.Substring(7).ToUpperInvariant()
@@ -127,8 +152,7 @@ foreach ($entry in $defaultRulesets) {
     $destination = Join-Path $rulesetDir $entry.Local
     $temporary = "$destination.download"
     try {
-        Invoke-WebRequest `
-            -Headers @{ "User-Agent" = "Mclash-Windows-Build" } `
+        Invoke-DownloadWithRetry `
             -Uri "$mrsBaseUrl/$($entry.Remote)" `
             -OutFile $temporary
         if (-not (Test-Path -LiteralPath $temporary -PathType Leaf) -or
