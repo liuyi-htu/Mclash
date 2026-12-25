@@ -31,18 +31,27 @@ internal object StartupLog {
             if (!enabled(context)) return@runCatching
             val target = file(context)
             target.parentFile?.mkdirs()
-            target.appendText("${timestamp()} $message\n", Charsets.UTF_8)
+            target.appendText("${timestamp()} ${redactSensitiveText(message)}\n", Charsets.UTF_8)
             DebugLogLimits.trim(target)
         }.onFailure { Log.w("Mclash", "无法写入启动日志", it) }
+    }
+
+    /** Records critical abnormal-exit events even when verbose debug logging is off. */
+    @Synchronized
+    fun appendCritical(context: Context, message: String) {
+        runCatching {
+            val target = file(context)
+            target.parentFile?.mkdirs()
+            target.appendText("${timestamp()} [CRITICAL] ${redactSensitiveText(message)}\n", Charsets.UTF_8)
+            DebugLogLimits.trim(target)
+        }.onFailure { Log.w("Mclash", "无法写入异常日志", it) }
     }
 
     @Synchronized
     fun read(context: Context, maxLines: Int = 250): String {
         val target = file(context)
         if (!target.isFile) return "尚未生成 App 调试日志"
-        return target.readLines(Charsets.UTF_8)
-            .takeLast(maxLines)
-            .joinToString("\n")
+        return redactSensitiveText(readTailLines(target, maxLines))
             .ifBlank { "App 调试日志为空" }
     }
 

@@ -5,6 +5,10 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -16,14 +20,16 @@ import androidx.core.content.ContextCompat
 import hev.htproxy.TProxyService
 import java.io.File
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
 
 class ProxyVpnService : VpnService() {
     private val mainHandler = Handler(Looper.getMainLooper())
 
-    private val logMaintenance = Executors.newSingleThreadScheduledExecutor()
+    private var logMaintenance: ScheduledExecutorService? = null
     private var logMaintenanceTask: ScheduledFuture<*>? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     private var latestStartId = 0
     private var cleanupQueued = false
@@ -53,7 +59,9 @@ class ProxyVpnService : VpnService() {
 
     override fun onDestroy() {
         destroyed = true
-        logMaintenance.shutdownNow()
+        unregisterNetworkCallback()
+        logMaintenance?.shutdownNow()
+        logMaintenance = null
         if (cleanupComplete) {
             lifecycle.finishStop(success = true, request = cleanupRequest)
             QuickSettingsTileUpdater.request(this)
@@ -107,9 +115,10 @@ class ProxyVpnService : VpnService() {
                 require(configStore.exists()) { "请先上传配置文件" }
 
                 val preferences = AppPreferences(this)
-                // No periodic disk checks when both native logs are disabled.
+                // No periodic disk checks or idle scheduler thread when debug logs are disabled.
                 if (preferences.debugLoggingEnabled) {
-                    logMaintenanceTask = logMaintenance.scheduleWithFixedDelay({
+                    val scheduler = logMaintenance ?: Executors.newSingleThreadScheduledExecutor().also { logMaintenance = it }
+                    logMaintenanceTask = scheduler.scheduleWithFixedDelay({
                         for (path in listOf("mihomo/mihomo.log", "runtime/hev.log")) {
                             runCatching { DebugLogLimits.trim(File(filesDir, path)) }
                                 .onFailure { StartupLog.append(this, "日志维护失败：${it.message}") }
@@ -195,6 +204,7 @@ class ProxyVpnService : VpnService() {
                         return@post
                     }
                     if (!lifecycle.finishStart()) return@post
+                    registerNetworkCallback()
                     QuickSettingsTileUpdater.request(this)
                     StartupLog.append(this, "代理启动完成（Hev 初始化就绪）")
                     val manager = getSystemService(NotificationManager::class.java)
@@ -233,29 +243,27 @@ class ProxyVpnService : VpnService() {
         val logLevel = if (debugLoggingEnabled) "debug" else "error"
         val taskStackSize = tcpBufferSize + 20480
 
-        return File(directory, "hev.yml").apply {
-            writeText(
-                buildString {
-                    appendLine("tunnel:")
-                    appendLine("  mtu: $mtu")
-                    appendLine("  ipv4: 198.18.0.1")
-                    if (ipv6Enabled) {
-                        appendLine("  ipv6: '$IPV6_TUN_ADDRESS'")
-                    }
-                    appendLine("socks5:")
-                    appendLine("  address: 127.0.0.1")
-                    appendLine("  port: $socksPort")
-                    appendLine("  dns-port: ${VpnDnsRuntime.SOCKS_PORT}")
-                    appendLine("  udp: 'udp'")
-                    appendLine("misc:")
-                    appendLine("  log-file: '$logTarget'")
-                    appendLine("  log-level: $logLevel")
-                    appendLine("  task-stack-size: $taskStackSize")
-                    appendLine("  tcp-buffer-size: $tcpBufferSize")
-                },
-                Charsets.UTF_8,
-            )
+        val hevFile = File(directory, "hev.yml")
+        val hevContent = buildString {
+            appendLine("tunnel:")
+            appendLine("  mtu: $mtu")
+            appendLine("  ipv4: 198.18.0.1")
+            if (ipv6Enabled) {
+                appendLine("  ipv6: '$IPV6_TUN_ADDRESS'")
+            }
+            appendLine("socks5:")
+            appendLine("  address: 127.0.0.1")
+            appendLine("  port: $socksPort")
+            appendLine("  dns-port: ${VpnDnsRuntime.SOCKS_PORT}")
+            appendLine("  udp: 'udp'")
+            appendLine("misc:")
+            appendLine("  log-file: '$logTarget'")
+            appendLine("  log-level: $logLevel")
+            appendLine("  task-stack-size: $taskStackSize")
+            appendLine("  tcp-buffer-size: $tcpBufferSize")
         }
+        writeFileAtomically(hevFile, hevContent.toByteArray(Charsets.UTF_8), mode600 = true)
+        return hevFile
     }
 
     private fun addVpnRoutes(builder: Builder, ipv6Enabled: Boolean, bypassLan: Boolean) {
@@ -310,11 +318,65 @@ class ProxyVpnService : VpnService() {
         )
     }
 
+    private fun registerNetworkCallback() {
+        unregisterNetworkCallback()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                updateUnderlyingNetwork(cm, network)
+            }
+
+            override fun onLost(network: Network) {
+                updateUnderlyingNetwork(cm, null)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
+                    updateUnderlyingNetwork(cm, network)
+                }
+            }
+        }
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(request, callback)
+            networkCallback = callback
+        }.onFailure {
+            StartupLog.append(this, "注册网络切换监听失败：${it.message}")
+        }
+    }
+
+    private fun updateUnderlyingNetwork(cm: ConnectivityManager, candidate: Network?) {
+        if (destroyed || stopping || !running) return
+        runCatching {
+            val active = candidate ?: cm.activeNetwork
+            val caps = active?.let { cm.getNetworkCapabilities(it) }
+            if (active != null && caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) == true) {
+                setUnderlyingNetworks(arrayOf(active))
+            } else {
+                setUnderlyingNetworks(null)
+            }
+        }.onFailure {
+            StartupLog.append(this, "切换底层网络失败：${it.message}")
+        }
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching {
+            getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback)
+        }
+    }
+
     private fun componentExited(currentSession: Int, message: String) {
         mainHandler.post {
             if (destroyed || stopping || currentSession != session || (!starting && !running)) return@post
             lastError = message
-            StartupLog.append(this, message)
+            StartupLog.appendCritical(this, message)
             requestStop(latestStartId)
         }
     }
@@ -349,6 +411,7 @@ class ProxyVpnService : VpnService() {
 
     private fun stopNativeComponents() {
         val failures = mutableListOf<Throwable>()
+        unregisterNetworkCallback()
         // Do not initialize a failed/missing JNI library during rollback.
         if (tunnelListenerInstalled) {
             runCatching { TProxyService.onExit = null; tunnelListenerInstalled = false }

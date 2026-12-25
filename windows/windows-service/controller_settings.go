@@ -24,6 +24,10 @@ func controllerRequestFromSettings(settings map[string]any, fallback string) (st
 	case "::":
 		host = "::1"
 	}
+	ip := net.ParseIP(host)
+	if (ip == nil || !ip.IsLoopback()) && host != "localhost" {
+		return "", "", fmt.Errorf("runtime controller host must be loopback")
+	}
 	endpoint := url.URL{Scheme: "http", Host: net.JoinHostPort(host, port), Path: "/version"}
 	return endpoint.String(), secret, nil
 }

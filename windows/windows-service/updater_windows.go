@@ -22,7 +22,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-const mihomoReleaseAPI = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
+const (
+	mihomoReleaseAPI    = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
+	maxCoreArchiveBytes = 200 << 20
+	maxCoreBinaryBytes  = 150 << 20
+	versionCheckTimeout = 15 * time.Second
+)
 
 type coreUpdateInfo struct {
 	CurrentVersion  string `json:"currentVersion"`
@@ -99,7 +104,7 @@ func checkCoreRelease(paths appPaths, client *http.Client) (coreUpdateInfo, gith
 }
 
 func acquireCoreUpdateLock(paths appPaths) (func(), error) {
-	// Exclusive handle protects updates even if the GUI is closed and reopened.
+	// Exclusive handle serializes core updates and service lifecycle mutations.
 	lockPath, err := windows.UTF16PtrFromString(paths.MihomoExe + ".update.lock")
 	if err != nil {
 		return nil, err
@@ -107,7 +112,7 @@ func acquireCoreUpdateLock(paths appPaths) (func(), error) {
 	lock, err := windows.CreateFile(lockPath, windows.GENERIC_READ|windows.GENERIC_WRITE,
 		0, nil, windows.OPEN_ALWAYS, windows.FILE_ATTRIBUTE_NORMAL|windows.FILE_FLAG_DELETE_ON_CLOSE, 0)
 	if err != nil {
-		return nil, fmt.Errorf("cannot acquire core update lock (another update may be running): %w", err)
+		return nil, fmt.Errorf("cannot acquire core update lock (another operation may be running): %w", err)
 	}
 	return func() { _ = windows.CloseHandle(lock) }, nil
 }
@@ -152,35 +157,48 @@ func updateCore(paths appPaths) error {
 	if !strings.HasPrefix(strings.ToLower(digest), "sha256:") {
 		return fmt.Errorf("official release asset has no SHA-256 digest")
 	}
-	archive, err := downloadCoreArchive(client, downloadURL)
-	if err != nil {
-		return err
-	}
 	expected, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(digest), "sha256:"))
 	if err != nil {
 		return fmt.Errorf("decode official SHA-256 digest: %w", err)
 	}
-	actual := sha256.Sum256(archive)
-	if !bytes.Equal(actual[:], expected) {
-		return fmt.Errorf("downloaded mihomo SHA-256 does not match the official digest")
+
+	// Keep temporary archive and binary inside admin-protected BaseDir.
+	archiveFile, err := os.CreateTemp(paths.BaseDir, "mihomo-update-*.zip")
+	if err != nil {
+		return fmt.Errorf("create update archive temp file: %w", err)
 	}
-	binary, err := extractMihomoExecutable(archive)
+	archivePath := archiveFile.Name()
+	_ = archiveFile.Close()
+	defer os.Remove(archivePath)
+
+	actual, err := downloadCoreArchiveToFile(client, downloadURL, archivePath)
 	if err != nil {
 		return err
 	}
+	if !bytes.Equal(actual, expected) {
+		return fmt.Errorf("downloaded mihomo SHA-256 does not match the official digest")
+	}
+
 	temporary := paths.MihomoExe + ".update"
 	_ = os.Remove(temporary)
-	if err := os.WriteFile(temporary, binary, 0o755); err != nil {
-		return fmt.Errorf("write updated mihomo: %w", err)
+	if err := extractMihomoExecutableToFile(archivePath, temporary); err != nil {
+		_ = os.Remove(temporary)
+		return err
 	}
 	defer os.Remove(temporary)
+
+	// Verify candidate binary version BEFORE stopping the running service.
+	candidateVersion, verifyErr := readMihomoVersion(temporary)
+	if verifyErr != nil || candidateVersion != info.LatestVersion {
+		return fmt.Errorf("downloaded mihomo failed pre-swap version verification: got %q: %v", candidateVersion, verifyErr)
+	}
 	return activateCoreUpdate(paths, "mihomo", paths.MihomoExe, temporary, info.LatestVersion, readMihomoVersion)
 }
 
 var (
 	queryServiceStatus = queryStatus
-	stopProxyService   = stopService
-	startProxyService  = startService
+	stopProxyService   = stopServiceUnlocked
+	startProxyService  = startServiceUnlocked
 	verifyUpdatedCore  = waitForCoreReady
 )
 
@@ -266,19 +284,6 @@ func restartAfterUpdateFailure(paths appPaths, name string, wasRunning bool, upd
 	return updateErr
 }
 
-func readCoreVersion(path string, argument string) (string, error) {
-	if err := validateRegularNonEmpty(path, ".exe"); err != nil {
-		return "", err
-	}
-	cmd := exec.Command(path, argument)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	output, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", err
-	}
-	return normalizeVersion(string(output))
-}
-
 func fetchLatestMihomoRelease(client *http.Client) (githubRelease, error) {
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
@@ -315,7 +320,7 @@ func fetchLatestMihomoRelease(client *http.Client) (githubRelease, error) {
 	return githubRelease{}, fmt.Errorf("query official mihomo release: %w", lastErr)
 }
 
-func downloadCoreArchive(client *http.Client, url string) ([]byte, error) {
+func downloadCoreArchiveToFile(client *http.Client, url, destination string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -331,44 +336,83 @@ func downloadCoreArchive(client *http.Client, url string) ([]byte, error) {
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("download mihomo update: HTTP %d", response.StatusCode)
 	}
-	data, err := io.ReadAll(io.LimitReader(response.Body, 200<<20))
+	out, err := os.OpenFile(destination, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
 	if err != nil {
-		return nil, fmt.Errorf("read mihomo update: %w", err)
+		return nil, fmt.Errorf("open update archive destination: %w", err)
 	}
-	return data, nil
+	hasher := sha256.New()
+	limited := io.LimitReader(response.Body, maxCoreArchiveBytes+1)
+	written, copyErr := io.Copy(io.MultiWriter(out, hasher), limited)
+	syncErr := out.Sync()
+	closeErr := out.Close()
+	if copyErr != nil {
+		return nil, fmt.Errorf("read mihomo update: %w", copyErr)
+	}
+	if written > maxCoreArchiveBytes {
+		return nil, fmt.Errorf("mihomo update archive exceeds maximum allowed size")
+	}
+	if syncErr != nil {
+		return nil, fmt.Errorf("sync mihomo update archive: %w", syncErr)
+	}
+	if closeErr != nil {
+		return nil, fmt.Errorf("close mihomo update archive: %w", closeErr)
+	}
+	return hasher.Sum(nil), nil
 }
 
-func extractMihomoExecutable(archive []byte) ([]byte, error) {
-	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
+func extractMihomoExecutableToFile(archivePath, destination string) error {
+	reader, err := zip.OpenReader(archivePath)
 	if err != nil {
-		return nil, fmt.Errorf("open mihomo update archive: %w", err)
+		return fmt.Errorf("open mihomo update archive: %w", err)
 	}
+	defer reader.Close()
 	for _, file := range reader.File {
 		if !strings.HasSuffix(strings.ToLower(filepath.Base(file.Name)), ".exe") {
 			continue
 		}
 		stream, err := file.Open()
 		if err != nil {
-			return nil, err
+			return err
 		}
-		data, readErr := io.ReadAll(io.LimitReader(stream, 150<<20))
-		stream.Close()
-		if readErr != nil {
-			return nil, readErr
+		out, err := os.OpenFile(destination, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+		if err != nil {
+			stream.Close()
+			return fmt.Errorf("write updated mihomo: %w", err)
 		}
-		if len(data) == 0 {
-			return nil, fmt.Errorf("mihomo executable in update archive is empty")
+		written, copyErr := io.Copy(out, io.LimitReader(stream, maxCoreBinaryBytes+1))
+		streamCloseErr := stream.Close()
+		syncErr := out.Sync()
+		outCloseErr := out.Close()
+		if copyErr != nil {
+			return copyErr
 		}
-		return data, nil
+		if streamCloseErr != nil {
+			return streamCloseErr
+		}
+		if written == 0 {
+			return fmt.Errorf("mihomo executable in update archive is empty")
+		}
+		if written > maxCoreBinaryBytes {
+			return fmt.Errorf("mihomo executable in update archive exceeds maximum allowed size")
+		}
+		if syncErr != nil {
+			return syncErr
+		}
+		if outCloseErr != nil {
+			return outCloseErr
+		}
+		return nil
 	}
-	return nil, fmt.Errorf("mihomo update archive contains no executable")
+	return fmt.Errorf("mihomo update archive contains no executable")
 }
 
 func readMihomoVersion(path string) (string, error) {
 	if err := validateRegularNonEmpty(path, ".exe"); err != nil {
 		return "", err
 	}
-	cmd := exec.Command(path, "-v")
+	ctx, cancel := context.WithTimeout(context.Background(), versionCheckTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-v")
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := cmd.CombinedOutput()
 	if err != nil {

@@ -98,6 +98,14 @@ class _Service implements ProxyPlatformService {
 
   @override
   Future<bool> getDebugLoggingEnabled() async => false;
+  String coreMemoryProfile = 'low';
+  @override
+  Future<String> getCoreMemoryProfile() async => coreMemoryProfile;
+  @override
+  Future<void> setCoreMemoryProfile(String profile) async {
+    coreMemoryProfile = profile;
+  }
+
   @override
   Future<bool> getServiceAutoStartEnabled() async => false;
   @override

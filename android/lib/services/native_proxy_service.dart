@@ -433,6 +433,17 @@ class NativeProxyService {
     };
   }
 
+  Future<({int? memoryBytes, double? cpuPercent})>
+      getCoreResourceStats() async {
+    final result = await _channel.invokeMapMethod<Object?, Object?>(
+      'getCoreResourceStats',
+    );
+    return (
+      memoryBytes: (result?['memoryBytes'] as num?)?.toInt(),
+      cpuPercent: (result?['cpuPercent'] as num?)?.toDouble(),
+    );
+  }
+
   Future<String> getStartupLog() async {
     return await _channel.invokeMethod<String>('getStartupLog') ?? '没有调试日志';
   }
@@ -446,6 +457,17 @@ class NativeProxyService {
 
   Future<bool> getDebugLoggingEnabled() async {
     return await _channel.invokeMethod<bool>('getDebugLoggingEnabled') ?? false;
+  }
+
+  Future<String> getCoreMemoryProfile() async {
+    return await _channel.invokeMethod<String>('getCoreMemoryProfile') ?? 'low';
+  }
+
+  Future<void> setCoreMemoryProfile(String profile) {
+    return _channel.invokeMethod<void>(
+      'setCoreMemoryProfile',
+      <String, Object>{'profile': profile},
+    );
   }
 
   Future<bool> getHideFromRecents() async =>

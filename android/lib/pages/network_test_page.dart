@@ -485,7 +485,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   static const _browserUserAgent =
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
-  late HttpClient _client = _createClient(null);
+  late HttpClient _client =
+      _createClient(null, requireProxy: widget.proxyRunning);
   final HttpClient _controllerClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 2)
     ..findProxy = (_) => 'DIRECT';
@@ -523,46 +524,50 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   String? _ipError;
   int _ipGeneration = 0;
 
-  HttpClient _createClient(int? proxyPort) {
+  HttpClient _createClient(int? proxyPort, {bool requireProxy = false}) {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    client.findProxy = proxyPort == null
-        ? (_) => 'DIRECT'
-        : (_) => 'PROXY 127.0.0.1:$proxyPort';
+    if (proxyPort != null) {
+      client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+    } else if (requireProxy) {
+      client.findProxy = (_) => throw StateError('代理正在运行，但无法获取本机代理端口，已禁止直连');
+    } else {
+      client.findProxy = (_) => 'DIRECT';
+    }
     return client;
   }
 
-  void _applyProxyPort(int? port) {
-    if (_proxyPort == port) return;
+  void _applyProxyPort(int? port, {bool requireProxy = false}) {
+    if (_proxyPort == port && _proxyActive == requireProxy) return;
     final previous = _client;
     _proxyPort = port;
     _ipInfo = null;
-    _client = _createClient(port);
-    previous.close();
+    _client = _createClient(port, requireProxy: requireProxy);
+    previous.close(force: true);
   }
 
   Future<void> _resolveProxyPort() async {
     int? port;
     CoreConnectionSettings? connection;
-    var active = false;
+    var active = _proxyActive;
     try {
       final status = await NativeProxyService.instance.getProxyStatus();
-      if (status == ProxyStatus.running) {
-        final settings =
-            await NativeProxyService.instance.getRunningCoreConnectionSettings();
+      active = status == ProxyStatus.running;
+      if (active) {
+        final settings = await NativeProxyService.instance
+            .getRunningCoreConnectionSettings();
         if (settings.mixedPort >= 1 && settings.mixedPort <= 65535) {
           port = settings.mixedPort;
           connection = settings;
-          active = true;
         }
       }
     } catch (_) {
+      // Never silently downgrade to DIRECT if proxy is known to be running.
       port = null;
       connection = null;
-      active = false;
     }
     if (_disposed || !mounted) return;
     _runningConnection = connection;
-    _applyProxyPort(port);
+    _applyProxyPort(port, requireProxy: active);
     if (_proxyActive != active) {
       setState(() => _proxyActive = active);
     }
@@ -618,8 +623,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
       final file = await appPreferenceFile('network_test_history.json');
       if (file == null) return;
       await file.parent.create(recursive: true);
-      final encoded =
-          jsonEncode([for (final item in records) item.toJson()]);
+      final encoded = jsonEncode([for (final item in records) item.toJson()]);
       await file.writeAsString(encoded, flush: true);
     } catch (_) {}
   }
@@ -630,6 +634,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
         _checkGeneration++;
         _checkingAll = false;
       });
+      _abortActiveRequests();
       return;
     }
     final generation = ++_checkGeneration;
@@ -671,7 +676,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
 
   Future<void> _runSingleConnectivity(_ConnectivityItem item) async {
     final generation = _checkGeneration;
-    setState(() => _results[item.id] = const _CheckResult(_CheckStatus.testing));
+    setState(
+        () => _results[item.id] = const _CheckResult(_CheckStatus.testing));
     await _resolveProxyPort();
     if (!mounted || generation != _checkGeneration) return;
     final result = await _probeItem(
@@ -810,7 +816,10 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
       ('日本|JAPAN|TOKYO|OSAKA|(?<![A-Z])JP(?![A-Z])', 'JP'),
       ('韩国|韓國|KOREA|SEOUL|(?<![A-Z])KR(?![A-Z])', 'KR'),
       ('美国|美國|UNITED ?STATES|(?<![A-Z])USA?(?![A-Z])', 'US'),
-      ('英国|英國|UNITED ?KINGDOM|LONDON|(?<![A-Z])UK(?![A-Z])|(?<![A-Z])GB(?![A-Z])', 'GB'),
+      (
+        '英国|英國|UNITED ?KINGDOM|LONDON|(?<![A-Z])UK(?![A-Z])|(?<![A-Z])GB(?![A-Z])',
+        'GB'
+      ),
       ('德国|德國|GERMANY|FRANKFURT|(?<![A-Z])DE(?![A-Z])', 'DE'),
       ('荷兰|荷蘭|NETHERLANDS|AMSTERDAM|(?<![A-Z])NL(?![A-Z])', 'NL'),
       ('法国|法國|FRANCE|PARIS|(?<![A-Z])FR(?![A-Z])', 'FR'),
@@ -855,8 +864,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     String? headerCountry;
     try {
       final uri = Uri.parse(item.url);
-      request =
-          await _client.getUrl(uri).timeout(const Duration(seconds: 6));
+      request = await _client.getUrl(uri).timeout(const Duration(seconds: 6));
+      _activeRequests.add(request);
       request.followRedirects = true;
       request.maxRedirects = 3;
       request.headers.set(HttpHeaders.userAgentHeader, _browserUserAgent);
@@ -886,7 +895,9 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
       // non-Cloudflare sites (e.g. Telegram, YouTube, Gemini) reflect their
       // actual matched outbound node instead of the default ipwho.is exit.
       String? nodeChain;
-      if (_proxyPort != null && headerCountry == null && item.traceUrl == null) {
+      if (_proxyPort != null &&
+          headerCountry == null &&
+          item.traceUrl == null) {
         nodeChain = await _lookupConnectionChain(uri.host);
       }
       String? inlineTraceCountry;
@@ -983,6 +994,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     } catch (_) {
       request?.abort();
       return const _CheckResult(_CheckStatus.failed, detail: '请求异常');
+    } finally {
+      if (request != null) _activeRequests.remove(request);
     }
   }
 
@@ -1065,8 +1078,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     }
 
     if (base == null) {
-      final trace =
-          await _getText('https://www.cloudflare.com/cdn-cgi/trace', timeout: 6);
+      final trace = await _getText('https://www.cloudflare.com/cdn-cgi/trace',
+          timeout: 6);
       final entries = <String, String>{};
       for (final line in trace.split('\n')) {
         final index = line.indexOf('=');
@@ -1143,8 +1156,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     final mergedProxy = (pcProxy == true || apiProxy == true)
         ? true
         : (pcProxy == false || apiProxy == false ? false : null);
-    final mergedHosting = apiHosting ??
-        (riskType?.toLowerCase() == 'hosting' ? true : null);
+    final mergedHosting =
+        apiHosting ?? (riskType?.toLowerCase() == 'hosting' ? true : null);
     return base.withRisk(
       riskScore: riskScore,
       isProxy: mergedProxy,
@@ -1159,13 +1172,25 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     final request = await _client
         .getUrl(Uri.parse(url))
         .timeout(Duration(seconds: timeout));
-    request.headers.set(HttpHeaders.acceptHeader, 'application/json,text/plain');
-    final response = await request.close().timeout(Duration(seconds: timeout));
-    if (response.statusCode < 200 || response.statusCode >= 300) {
-      await response.drain<void>();
-      throw HttpException('HTTP ${response.statusCode}');
+    _activeRequests.add(request);
+    try {
+      request.headers
+          .set(HttpHeaders.acceptHeader, 'application/json,text/plain');
+      final response =
+          await request.close().timeout(Duration(seconds: timeout));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await response.drain<void>();
+        throw HttpException('HTTP ${response.statusCode}');
+      }
+      return await utf8
+          .decodeStream(response)
+          .timeout(Duration(seconds: timeout));
+    } catch (_) {
+      request.abort();
+      rethrow;
+    } finally {
+      _activeRequests.remove(request);
     }
-    return utf8.decodeStream(response).timeout(Duration(seconds: timeout));
   }
 
   Future<void> _toggleSpeedTest() async {
@@ -1330,10 +1355,10 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
       if (provider == _SpeedProvider.cloudflare) {
         setState(() => _speedPhase = '上传测速中');
         final rng = math.Random(42);
-        final warmupPayload =
-            Uint8List.fromList(List<int>.generate(256 * 1024, (_) => rng.nextInt(256)));
-        final mainPayload =
-            Uint8List.fromList(List<int>.generate(1024 * 1024, (_) => rng.nextInt(256)));
+        final warmupPayload = Uint8List.fromList(
+            List<int>.generate(256 * 1024, (_) => rng.nextInt(256)));
+        final mainPayload = Uint8List.fromList(
+            List<int>.generate(1024 * 1024, (_) => rng.nextInt(256)));
         final ulWatch = Stopwatch()..start();
         var totalTx = 0;
         Future<void> ulWorker(int workerIndex) async {
@@ -1341,9 +1366,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
           while (mounted &&
               generation == _speedGeneration &&
               ulWatch.elapsedMilliseconds < 6000) {
-            final payload = !sentOnce && workerIndex == 0
-                ? warmupPayload
-                : mainPayload;
+            final payload =
+                !sentOnce && workerIndex == 0 ? warmupPayload : mainPayload;
             final ts = DateTime.now().microsecondsSinceEpoch;
             HttpClientRequest? request;
             try {
@@ -1413,10 +1437,9 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
       setState(() {
         _testingSpeed = false;
         _speedPhase = '已完成';
-        _speedError =
-            provider == _SpeedProvider.cloudflare && _txBytes == 0
-                ? uploadError
-                : null;
+        _speedError = provider == _SpeedProvider.cloudflare && _txBytes == 0
+            ? uploadError
+            : null;
         _history = nextHistory;
       });
       await _saveHistory(nextHistory);
@@ -1657,7 +1680,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     final bottom = MediaQuery.paddingOf(context).bottom + 18;
     return ListView(
       key: const ValueKey('nettest-list-connectivity'),
-      padding: EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
+      padding:
+          EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
       children: [
         for (var g = 0; g < _connectivityGroups.length; g++) ...[
           if (g > 0) const SizedBox(height: 12),
@@ -1677,9 +1701,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                     ),
                   ),
                 ),
-                for (var i = 0;
-                    i < _connectivityGroups[g].items.length;
-                    i++)
+                for (var i = 0; i < _connectivityGroups[g].items.length; i++)
                   _ConnectivityRow(
                     item: _connectivityGroups[g].items[i],
                     result: _results[_connectivityGroups[g].items[i].id],
@@ -1709,15 +1731,16 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
         : _speedPhase == '已完成'
             ? _downloadMbps.toStringAsFixed(1)
             : _speedPhase;
-    final bigUnit = (_testingSpeed &&
-                (_speedPhase == '下载测速中' || _speedPhase == '上传测速中')) ||
-            (!_testingSpeed && _speedPhase == '已完成')
-        ? 'Mbps'
-        : '';
+    final bigUnit =
+        (_testingSpeed && (_speedPhase == '下载测速中' || _speedPhase == '上传测速中')) ||
+                (!_testingSpeed && _speedPhase == '已完成')
+            ? 'Mbps'
+            : '';
 
     return ListView(
       key: const ValueKey('nettest-list-speed'),
-      padding: EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
+      padding:
+          EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
       children: [
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -1931,7 +1954,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     final info = _ipInfo;
     return ListView(
       key: const ValueKey('nettest-list-ip'),
-      padding: EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
+      padding:
+          EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
       children: [
         if (_loadingIp && info == null)
           const Padding(
@@ -2230,7 +2254,8 @@ class _ConnectivityRow extends StatelessWidget {
       case _CheckStatus.failed:
         final statusText = status == _CheckStatus.ok
             ? (result?.ms == null ? '可用' : '${result!.ms}ms')
-            : (result?.detail ?? (status == _CheckStatus.limited ? '受限' : '失败'));
+            : (result?.detail ??
+                (status == _CheckStatus.limited ? '受限' : '失败'));
         final statusColor = status == _CheckStatus.ok
             ? colors.primary
             : status == _CheckStatus.limited

@@ -43,6 +43,14 @@ Source: "..\mclash\build\windows\x64\runner\Release\Mclash.exe"; DestDir: "{app}
 Source: "..\mclash\build\windows\x64\runner\Release\*"; Excludes: "*.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\windows-package\MclashService.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\windows-package\mihomo.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geosite-ai.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geosite-youtube.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geosite-telegram.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geoip-telegram.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geosite-google.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geosite-cn.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geosite-non-cn.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
+Source: "..\windows-package\ruleset\geoip-cn.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
 Source: "..\windows-package\ruleset\geosite-ai.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
 Source: "..\windows-package\ruleset\geosite-youtube.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
 Source: "..\windows-package\ruleset\geosite-telegram.mrs"; DestDir: "{app}\data\ruleset"; Flags: onlyifdoesntexist
@@ -64,7 +72,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch Mclash"; Flags: nowait p
 [UninstallRun]
 Filename: "{sys}\reg.exe"; Parameters: "delete ""HKCU\Software\Microsoft\Windows\CurrentVersion\Run"" /v MclashProxySync /f"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveMclashLogonSync"
 Filename: "{app}\MclashService.exe"; Parameters: "stop --base ""{app}"" --data-dir ""{app}\data"""; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "StopMclashService"
-Filename: "{app}\MclashService.exe"; Parameters: "restore-system-proxy --base ""{app}"" --data-dir ""{app}\data"" --proxy-backup ""{localappdata}\Mclash\system-proxy-backup.json"""; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RestoreMclashSystemProxy"
+Filename: "{app}\MclashService.exe"; Parameters: "restore-system-proxy --base ""{app}"" --data-dir ""{app}\data"" --proxy-backup ""{localappdata}\Mclash\system-proxy-backup.json"""; Flags: runasoriginaluser runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RestoreMclashSystemProxy"
 Filename: "{app}\MclashService.exe"; Parameters: "uninstall --base ""{app}"" --data-dir ""{app}\data"""; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "RemoveMclashService"
 
 [UninstallDelete]

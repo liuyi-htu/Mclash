@@ -39,6 +39,15 @@ internal class AppPreferences(context: Context) {
         get() = preferences.getBoolean(KEY_DEBUG_LOGGING_ENABLED, false)
         set(value) = preferences.edit().putBoolean(KEY_DEBUG_LOGGING_ENABLED, value).apply()
 
+    var coreMemoryProfile: String
+        get() = normalizeMemoryProfile(preferences.getString(KEY_CORE_MEMORY_PROFILE, MEMORY_PROFILE_LOW))
+        set(value) {
+            val normalized = normalizeMemoryProfile(value)
+            check(preferences.edit().putString(KEY_CORE_MEMORY_PROFILE, normalized).commit()) {
+                "无法保存内存策略"
+            }
+        }
+
     var hideFromRecents: Boolean
         get() = preferences.getBoolean("hide_from_recents", false)
         set(value) {
@@ -170,7 +179,18 @@ internal class AppPreferences(context: Context) {
         private const val KEY_ACTIVE_CONFIG_ID = "active_config_id"
         private const val KEY_APP_PROXY_MODE = "app_proxy_mode"
         private const val KEY_SELECTED_PACKAGES = "selected_packages"
+        const val MEMORY_PROFILE_LOW = "low"
+        const val MEMORY_PROFILE_BALANCED = "balanced"
+        const val MEMORY_PROFILE_PERFORMANCE = "performance"
+
+        fun normalizeMemoryProfile(value: String?): String = when (value?.trim()?.lowercase()) {
+            MEMORY_PROFILE_BALANCED -> MEMORY_PROFILE_BALANCED
+            MEMORY_PROFILE_PERFORMANCE -> MEMORY_PROFILE_PERFORMANCE
+            else -> MEMORY_PROFILE_LOW
+        }
+
         private const val KEY_DEBUG_LOGGING_ENABLED = "debug_logging_enabled"
+        private const val KEY_CORE_MEMORY_PROFILE = "core_memory_profile"
         private const val KEY_DELAY_TEST_URL = "delay_test_url"
         private const val KEY_DELAY_RESULTS_JSON = "delay_results_json"
         private const val KEY_VPN_MTU = "vpn_mtu"

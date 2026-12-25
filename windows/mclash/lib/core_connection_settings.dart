@@ -31,6 +31,41 @@ class CoreConnectionSettings {
     return uri.replace(host: host);
   }
 
+  bool get isLoopbackBind {
+    final uri = Uri.tryParse('http://$controller');
+    if (uri == null) return true;
+    final host = uri.host.replaceAll('[', '').replaceAll(']', '');
+    return host == '127.0.0.1' ||
+        host == '::1' ||
+        host.toLowerCase() == 'localhost' ||
+        host.startsWith('127.');
+  }
+
+  Map<String, Object> corsConfig() {
+    final uri = Uri.tryParse('http://$controller');
+    final port = uri?.port ?? 9090;
+    if (isLoopbackBind) {
+      final host =
+          (uri?.host ?? '127.0.0.1').replaceAll('[', '').replaceAll(']', '');
+      final origins = <String>[
+        'http://127.0.0.1:$port',
+        'http://localhost:$port',
+        if (host == '::1') 'http://[::1]:$port',
+        if (host != '127.0.0.1' && host.startsWith('127.'))
+          'http://$host:$port',
+      ];
+      return {
+        'allow-origins': origins,
+        'allow-private-network': false,
+      };
+    }
+    // Explicit non-loopback bind (e.g. 0.0.0.0) allows LAN devices to open the dashboard.
+    return {
+      'allow-origins': ['*'],
+      'allow-private-network': true,
+    };
+  }
+
   void validate() {
     final uri = Uri.tryParse('http://$controller');
     if (uri == null ||

@@ -86,9 +86,10 @@ grep -Eq '^[[:space:]]*(proxies|proxy-providers|proxy-groups|rules|mixed-port|po
 mkdir -p "$OUTPUT_DIR"
 cd "$SOURCE_DIR"
 flutter pub get
-dart format lib test
+dart format --output=none --set-exit-if-changed lib test
 flutter analyze
 flutter test
+(cd android && ./gradlew :app:testDebugUnitTest --console=plain)
 flutter build apk "--$BUILD_MODE" --target-platform android-arm64
 
 APK="$SOURCE_DIR/build/app/outputs/flutter-apk/app-$BUILD_MODE.apk"

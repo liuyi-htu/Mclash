@@ -39,10 +39,11 @@ internal object RootCoreProcess {
         val ruleset = RootShell.quote(File(directory, "ruleset").absolutePath)
         return """
             set -eu
-            if [ -d $ruleset ]; then
+            if [ -d $ruleset ] && [ ! -L $ruleset ]; then
+                find $ruleset -type l -delete 2>/dev/null || true
                 chown -R $appUid:$appUid $ruleset
                 chmod 0755 $ruleset
-                find $ruleset -type f -exec chmod 0644 {} + 2>/dev/null || chmod 0644 $ruleset/* 2>/dev/null || true
+                find $ruleset -type f ! -type l -exec chmod 0644 {} + 2>/dev/null || true
                 ctx=${'$'}(ls -Zd $home 2>/dev/null | awk '{print ${'$'}1}')
                 case "${'$'}ctx" in *:*:*) chcon -R "${'$'}ctx" $ruleset 2>/dev/null || true ;; esac
             fi
@@ -62,15 +63,29 @@ internal object RootCoreProcess {
         val log = File.createTempFile("validate-", ".log", directory)
         var validator: Process? = null
         try {
-            config.writeText(previewConfig(context, source))
+            writeFileAtomically(config, previewConfig(context, source).toByteArray(Charsets.UTF_8), mode600 = true)
+            val memoryProfile = AppPreferences(context).coreMemoryProfile
+            val (gogc, memLimit) = MihomoProcess.memoryProfileEnv(memoryProfile)
             validator = if (core.parentFile?.absolutePath == context.applicationInfo.nativeLibraryDir) {
                 ProcessBuilder(core.absolutePath, "-t", "-d", directory.absolutePath, "-f", config.absolutePath)
+                    .apply { MihomoProcess.applyMemoryProfileEnv(environment(), memoryProfile) }
                     .redirectErrorStream(true).redirectOutput(log).start()
-            } else RootShell.start("${RootShell.quote(core.absolutePath)} -t -d ${RootShell.quote(directory.absolutePath)} -f ${RootShell.quote(config.absolutePath)} > ${RootShell.quote(log.absolutePath)} 2>&1")
-            check(validator.waitFor(CONFIG_VALIDATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "配置校验超时" }
-            check(validator.exitValue() == 0) { "运行配置校验失败：\n${log.readText().takeLast(16384)}" }
+            } else {
+                RootShell.start(
+                    "timeout -s KILL $CONFIG_VALIDATION_TIMEOUT_SECONDS " +
+                        "env GOGC=$gogc GOMEMLIMIT=$memLimit " +
+                        "${RootShell.quote(core.absolutePath)} -t -d ${RootShell.quote(directory.absolutePath)} " +
+                        "-f ${RootShell.quote(config.absolutePath)} > ${RootShell.quote(log.absolutePath)} 2>&1",
+                )
+            }
+            check(validator.waitFor(CONFIG_VALIDATION_TIMEOUT_SECONDS + 2, TimeUnit.SECONDS)) { "配置校验超时" }
+            check(validator.exitValue() == 0) {
+                "运行配置校验失败：\n${redactSensitiveText(readTailLines(log, 200, maxBytes = 16384))}"
+            }
         } finally {
-            validator?.let { if (it.isAlive) it.destroyForcibly() }
+            validator?.let { child ->
+                runCatching { ProcessCleanup.terminate(child, gracefulSeconds = 0) }
+            }
             config.delete(); log.delete()
         }
     }
@@ -81,7 +96,9 @@ internal object RootCoreProcess {
         check(!daemonAlive(home!!)) { "Root 代理已在运行" }
         val directory = prepare(context)
         val core = binary(context)
-        val config = File(directory, "runtime.yaml").apply { writeText(previewConfig(context, source)) }
+        val config = File(directory, "runtime.yaml").also {
+            writeFileAtomically(it, previewConfig(context, source).toByteArray(Charsets.UTF_8), mode600 = true)
+        }
         val ipv6 = AppPreferences(context).rootIpv6
         val tun = AppPreferences(context).rootProxyMode == "tun"
         val appUid = android.os.Process.myUid()
@@ -103,11 +120,21 @@ internal object RootCoreProcess {
         File(directory, "log-writer.sh").writeText(RootSupervisor.logWriter())
         File(directory, "protocol").writeText(RootSupervisor.PROTOCOL)
         val script = File(directory, "supervisor.sh").apply {
-            writeText(RootSupervisor.script(directory, core, appUid, tun, ipv6, CoreConnectionSettings.fromRuntime(config)))
+            writeText(
+                RootSupervisor.script(
+                    directory,
+                    core,
+                    appUid,
+                    tun,
+                    ipv6,
+                    CoreConnectionSettings.fromRuntime(config),
+                    AppPreferences(context).coreMemoryProfile,
+                ),
+            )
         }
         lastOutput = ""
         RootShell.run("nohup setsid /system/bin/sh ${RootShell.quote(script.absolutePath)} >> ${RootShell.quote(File(directory, "supervisor.log").absolutePath)} 2>&1 < /dev/null &")
-        val deadline = System.currentTimeMillis() + 100_000
+        val deadline = System.currentTimeMillis() + 155_000
         try {
             while (System.currentTimeMillis() < deadline) {
                 check(!cancelled()) { "启动已取消" }
@@ -347,6 +374,7 @@ internal object RootCoreProcess {
         error("Root 清理尚未完成，请检查启动日志")
     }
 
+    @Synchronized
     fun recover(context: Context): String {
         initialize(context)
         check(!daemonAlive(home!!)) { "请先停止代理" }
@@ -355,13 +383,18 @@ internal object RootCoreProcess {
         // Keep orphan identification separate from stale state files; never signal
         // a reused supervisor PID. Cleanup remains scoped to private rules/chains.
         RootShell.run(RootSupervisor.orphanHelper(directory, "sharing"), 10)
-        val cleanup = RootShell.run("timeout 45 /system/bin/sh -c " + RootShell.quote(TProxyRules.cleanup()), 50)
+        // Run cleanup inside mihomo-root so HotspotOffload sees ./offload.owned.
+        val cleanup = RootShell.run(
+            "cd ${RootShell.quote(directory.absolutePath)} && timeout 45 /system/bin/sh -c " +
+                RootShell.quote(TProxyRules.cleanup()),
+            50,
+        )
         RootShell.run(orphanCleanup(directory))
+        runCatching { RootShell.run("ip link del dev mclash0 2>/dev/null || true", 5) }
         RootShell.run(RootSupervisor.orphanHelper(directory, "logger"), 10)
         RootShell.run("rmdir " + RootShell.quote(File(directory, "daemon.lock").absolutePath) + " 2>/dev/null || true")
         runCatching { RootShell.run(rulesetOwnershipFixScript(directory, android.os.Process.myUid()), 10) }
-        val marker = File(directory, "ready.tmp").apply { writeText("stopped") }
-        check(marker.renameTo(File(directory, "ready")))
+        writeFileAtomically(File(directory, "ready"), "stopped".toByteArray(Charsets.UTF_8))
         lastHealth = false; lastHealthAt = 0
         return cleanup
     }
@@ -418,10 +451,10 @@ internal object RootCoreProcess {
         Socket().use { it.connect(InetSocketAddress(host, port), 200) }; true
     }.getOrDefault(false)
     private fun diagnostics(directory: File): String = buildString {
-        appendLine(lastOutput)
+        appendLine(redactSensitiveText(lastOutput))
         for (name in listOf("supervisor.log", "mihomo.log")) {
             appendLine("$name:")
-            appendLine(runCatching { File(directory, name).readText().takeLast(8192) }.getOrDefault("无法读取"))
+            appendLine(runCatching { redactSensitiveText(readTailLines(File(directory, name), 120, maxBytes = 8192)) }.getOrDefault("无法读取"))
         }
     }
 }

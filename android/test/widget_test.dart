@@ -8,7 +8,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/main.dart';
 import 'package:mclash/core/models.dart';
 import 'package:mclash/pages/config_page.dart';
-import 'package:mclash/shared/add_action_button.dart';
 import 'package:mclash/shared/app_appearance.dart';
 
 void main() {
@@ -88,7 +87,8 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  testWidgets('opening hidden menu settings closes developer options',
+  testWidgets(
+      'hidden settings under developer options exposes home menu and panel',
       (tester) async {
     developerModeEnabled = true;
     await tester.pumpWidget(const MclashApp());
@@ -107,18 +107,22 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('代理组图标'), findsNothing);
     expect(find.text('内核连接设置'), findsOneWidget);
-    await tester.tap(find.text('隐藏配置菜单项'));
+    expect(find.text('内核内存策略'), findsOneWidget);
+    await tester.tap(find.text('隐藏'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
-    final settingsButton = find.byType(AddActionIcon);
-    expect(settingsButton, findsOneWidget);
-    expect(tester.getSize(settingsButton), const Size(48, 48));
-
+    expect(find.text('配置菜单项'), findsOneWidget);
+    expect(find.text('面板'), findsOneWidget);
+    await tester.tap(find.text('配置菜单项'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择需要隐藏的配置菜单项'), findsOneWidget);
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(find.text('选择需要隐藏的配置菜单项'), findsNothing);
+    expect(await tester.binding.handlePopRoute(), isTrue);
+    await tester.pumpAndSettle();
     expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text('隐藏配置菜单项'), findsNothing);
     expect(find.text('设置'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });

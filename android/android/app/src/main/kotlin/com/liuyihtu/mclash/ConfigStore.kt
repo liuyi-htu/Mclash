@@ -338,7 +338,7 @@ internal class ConfigStore(private val context: Context) {
         return file.readText(Charsets.UTF_8).removePrefix("\uFEFF")
     }
 
-    fun saveContent(id: String?, content: String): ConfigProfile {
+    fun saveContent(id: String?, content: String): ConfigProfile = synchronized(storeLock) {
         val profiles = readProfiles()
         val index = profiles.indexOfFirst { it.id == id }
         val profile = if (id == null) {
@@ -360,11 +360,13 @@ internal class ConfigStore(private val context: Context) {
             candidate.delete()
         }
         val target = profileFile(profile.id)
-        if (target.isFile) target.copyTo(File(target.path + ".bak"), overwrite = true)
+        if (target.isFile) {
+            writeFileAtomically(File(target.path + ".bak"), target.readBytes())
+        }
         if (index == -1) profiles += profile else profiles[index] = profile
         writeConfigAndProfiles(profile.id, bytes, profiles)
         if (id == null) activeProfile()
-        return profile
+        profile
     }
 
     fun testSubscriptionUrl(id: String): Map<String, Any?> {
@@ -415,7 +417,7 @@ internal class ConfigStore(private val context: Context) {
         }
     }
 
-    fun rename(id: String, rawName: String): ConfigProfile {
+    fun rename(id: String, rawName: String): ConfigProfile = synchronized(storeLock) {
         val name = rawName.trim()
         require(name.isNotEmpty()) { "配置名称不能为空" }
 
@@ -431,10 +433,10 @@ internal class ConfigStore(private val context: Context) {
             preferences.configFileName = updated.name
         }
         QuickSettingsTileUpdater.request(context)
-        return updated
+        updated
     }
 
-    fun select(id: String) {
+    fun select(id: String) = synchronized(storeLock) {
         val profile = readProfiles().firstOrNull { it.id == id }
             ?: error("找不到配置")
         require(profileFile(profile.id).isFile) { "配置文件不存在，请重新导入或更新订阅" }
@@ -446,7 +448,7 @@ internal class ConfigStore(private val context: Context) {
         QuickSettingsTileUpdater.request(context)
     }
 
-    fun delete(id: String) {
+    fun delete(id: String) = synchronized(storeLock) {
         val profiles = readProfiles()
         val index = profiles.indexOfFirst { it.id == id }
         require(index >= 0) { "找不到配置" }
@@ -569,7 +571,7 @@ internal class ConfigStore(private val context: Context) {
         }
     }
 
-    private fun writeConfigAndProfiles(id: String, bytes: ByteArray, profiles: List<ConfigProfile>, sources: Map<String, String>? = null) {
+    private fun writeConfigAndProfiles(id: String, bytes: ByteArray, profiles: List<ConfigProfile>, sources: Map<String, String>? = null) = synchronized(storeLock) {
         val target = profileFile(id)
         val oldBytes = target.takeIf(File::isFile)?.readBytes()
         val cache = subscriptionCacheFile(id)
@@ -646,25 +648,7 @@ internal class ConfigStore(private val context: Context) {
         } ?: uri.lastPathSegment?.substringAfterLast('/') ?: "config.yaml"
 
     private fun writeAtomically(target: File, bytes: ByteArray) {
-        target.parentFile?.mkdirs()
-        val temporary = File(target.parentFile, "${target.name}.tmp")
-        val backup = File(target.parentFile, "${target.name}.bak")
-        temporary.outputStream().use { output ->
-            output.write(bytes)
-            output.flush()
-            output.fd.sync()
-        }
-        if (backup.exists()) backup.delete()
-        if (target.exists() && !target.renameTo(backup)) {
-            temporary.delete()
-            error("无法备份旧配置")
-        }
-        if (!temporary.renameTo(target)) {
-            if (backup.exists()) backup.renameTo(target)
-            temporary.delete()
-            error("无法保存配置")
-        }
-        backup.delete()
+        writeFileAtomically(target, bytes)
     }
 
     private fun subscriptionCacheFile(id: String): File = File(configsDirectory, "$id.subscriptions.json")
@@ -800,6 +784,7 @@ internal class ConfigStore(private val context: Context) {
     }
 
     companion object {
+        private val storeLock = Any()
         const val TYPE_LOCAL = "local"
         const val TYPE_SUBSCRIPTION = "subscription"
         private const val DEFAULT_CONFIG_ASSET = "default-config.yaml"

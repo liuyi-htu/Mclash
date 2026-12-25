@@ -62,6 +62,8 @@ abstract interface class ProxyPlatformService {
   Future<SubscriptionUrlTestResult> testSubscriptionUrl(String id);
   Future<bool> getDebugLoggingEnabled();
   Future<void> setDebugLoggingEnabled(bool enabled);
+  Future<String> getCoreMemoryProfile();
+  Future<void> setCoreMemoryProfile(String profile);
   Future<void> clearDebugLogs();
   Future<bool> getServiceAutoStartEnabled();
   Future<void> setServiceAutoStartEnabled(bool enabled);

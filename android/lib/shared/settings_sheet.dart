@@ -120,8 +120,8 @@ class _SettingsSheetFrameState extends State<_SettingsSheetFrame> {
                       decoration: BoxDecoration(
                         color: colors.surfaceContainerLow
                             .withValues(alpha: dark ? .62 : .58),
-                        borderRadius:
-                            const BorderRadius.vertical(top: Radius.circular(24)),
+                        borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(24)),
                         border: Border.all(
                           color: colors.outlineVariant
                               .withValues(alpha: dark ? .75 : .85),

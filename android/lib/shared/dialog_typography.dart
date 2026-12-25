@@ -25,8 +25,8 @@ ShapeBorder? pulseDialogShape(BuildContext context, {double radius = 20}) {
     borderRadius: BorderRadius.circular(radius),
     side: glass
         ? BorderSide(
-            color:
-                theme.colorScheme.outlineVariant.withValues(alpha: dark ? .75 : .85),
+            color: theme.colorScheme.outlineVariant
+                .withValues(alpha: dark ? .75 : .85),
           )
         : BorderSide.none,
   );

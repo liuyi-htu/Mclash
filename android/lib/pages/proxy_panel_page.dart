@@ -11,8 +11,10 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../services/native_proxy_service.dart';
+import '../shared/config_menu_settings.dart';
 import '../shared/top_notice.dart';
 import '../shared/delay_test_queue.dart';
 import '../shared/proxy_node_details.dart';
@@ -22,12 +24,14 @@ class ProxyPanelPage extends StatefulWidget {
     required this.proxyRunning,
     this.proxyMode = 'rule',
     this.visible = true,
+    this.panelVisibilityPreferences,
     super.key,
   });
 
   final bool proxyRunning;
   final String? proxyMode;
   final bool visible;
+  final PanelVisibilityPreferences? panelVisibilityPreferences;
 
   @override
   State<ProxyPanelPage> createState() => _ProxyPanelPageState();
@@ -36,7 +40,9 @@ class ProxyPanelPage extends StatefulWidget {
 class _ProxyPanelPageState extends State<ProxyPanelPage> {
   final _service = NativeProxyService.instance;
   final _connectionSignal = ValueNotifier(0);
-  final _client = HttpClient()
+  HttpClient _client = _newControllerClient();
+
+  static HttpClient _newControllerClient() => HttpClient()
     ..connectionTimeout = const Duration(seconds: 5)
     ..findProxy = (_) => 'DIRECT';
 
@@ -46,11 +52,14 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   final Map<String, String> _providerByNode = {};
   Map<String, Map<String, dynamic>> _proxyDetails = {};
   final Map<String, _DelayResult> _delaysByNode = {};
+  final Map<String, DateTime> _testedAtByNode = {};
   var _delayTestQueue = DelayTestQueue();
   var _testedCount = 0;
   var _testCount = 0;
   Future<void> _saveQueue = Future<void>.value();
+  Timer? _saveTimer;
 
+  static const _delayCacheTtl = Duration(seconds: 45);
   static const _delayTimeoutMs = 3000;
   static const _proxyDelayTestUrl = 'https://www.gstatic.com/generate_204';
   static const _directDelayTestUrl = 'http://connect.rom.miui.com/generate_204';
@@ -79,16 +88,90 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   @override
   void initState() {
     super.initState();
+    widget.panelVisibilityPreferences?.addListener(_onPanelVisibilityChanged);
+    unawaited(widget.panelVisibilityPreferences?.load());
     if (widget.proxyRunning) {
       unawaited(_loadProxies());
     }
   }
 
+  void _onPanelVisibilityChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Set<PanelHiddenItem> get _hiddenPanelItems =>
+      widget.panelVisibilityPreferences?.current ??
+      PanelHiddenItem.defaultHidden;
+
+  Future<void> _openLocalWebDashboard() async {
+    if (!widget.proxyRunning) return;
+    try {
+      final connection = await _service.getRunningCoreConnectionSettings();
+      final uri = connection.endpoint.replace(path: '/ui/');
+      final opened = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      ).onError((_, __) => false);
+      if (!opened && mounted) {
+        showErrorNotice(context, '无法打开本地 Web 面板');
+      }
+    } catch (error) {
+      if (mounted) _showError(error);
+    }
+  }
+
   int _connectionGeneration = 0;
+  int _delayGeneration = 0;
+
+  void _resetClient() {
+    final old = _client;
+    _client = _newControllerClient();
+    old.close(force: true);
+  }
+
+  void _cancelPendingDelayTests() {
+    _delayGeneration++;
+    _delayTestQueue.dispose();
+    _delayTestQueue = DelayTestQueue();
+    _testingAllNodes = false;
+    _delaysByNode.removeWhere((_, result) => result.testing);
+    _resetClient();
+  }
+
+  bool _isDelayFresh(String key) {
+    final result = _delaysByNode[key];
+    final testedAt = _testedAtByNode[key];
+    if (result == null ||
+        testedAt == null ||
+        result.testing ||
+        result.ms == null) {
+      return false;
+    }
+    return DateTime.now().difference(testedAt) < _delayCacheTtl;
+  }
+
+  void _scheduleSaveDelayResults() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 500), () {
+      if (mounted) unawaited(_saveDelayResults());
+    });
+  }
 
   @override
   void didUpdateWidget(covariant ProxyPanelPage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.panelVisibilityPreferences !=
+        widget.panelVisibilityPreferences) {
+      oldWidget.panelVisibilityPreferences
+          ?.removeListener(_onPanelVisibilityChanged);
+      widget.panelVisibilityPreferences?.addListener(_onPanelVisibilityChanged);
+      unawaited(widget.panelVisibilityPreferences?.load());
+    }
+    if (oldWidget.visible &&
+        !widget.visible &&
+        (_testingAllNodes || _delaysByNode.values.any((r) => r.testing))) {
+      _cancelPendingDelayTests();
+    }
     if (oldWidget.proxyRunning == widget.proxyRunning) return;
     _connectionGeneration++;
     _connectionSignal.value++;
@@ -99,15 +182,20 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       _proxyDetails.clear();
       _providerByNode.clear();
       _delaysByNode.clear();
-      _delayTestQueue.dispose();
-      _delayTestQueue = DelayTestQueue();
-      _testingAllNodes = false;
+      _testedAtByNode.clear();
+      _cancelPendingDelayTests();
       _loading = false;
     }
   }
 
   @override
   void dispose() {
+    widget.panelVisibilityPreferences
+        ?.removeListener(_onPanelVisibilityChanged);
+    if (_saveTimer?.isActive == true) {
+      _saveTimer?.cancel();
+      unawaited(_saveDelayResults());
+    }
     _connectionSignal.dispose();
     _delayTestQueue.dispose();
     _client.close(force: true);
@@ -214,6 +302,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     }
 
     final generation = _connectionGeneration;
+    final delayGeneration = _delayGeneration;
     final nodes = _groups
         .expand((group) => group.nodes)
         .map(_effectiveNodeName)
@@ -226,14 +315,20 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     });
     try {
       await Future.wait(nodes.map((node) async {
-        await _testNodeDelay(node);
-        if (mounted && generation == _connectionGeneration) {
+        await _testNodeDelay(node, force: false);
+        if (mounted &&
+            generation == _connectionGeneration &&
+            delayGeneration == _delayGeneration) {
           setState(() => _testedCount++);
         }
       }));
     } finally {
-      if (mounted && generation == _connectionGeneration) {
+      if (mounted &&
+          generation == _connectionGeneration &&
+          delayGeneration == _delayGeneration) {
         setState(() => _testingAllNodes = false);
+        _saveTimer?.cancel();
+        unawaited(_saveDelayResults());
       }
     }
   }
@@ -248,16 +343,24 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
         .toSet()
         .toList(growable: false);
 
-    await Future.wait(nodes.map((node) async {
-      final test = _testNodeDelay(node);
-      onProgress();
-      await test;
-      onProgress();
-    }));
+    try {
+      await Future.wait(nodes.map((node) async {
+        final test = _testNodeDelay(node, force: false);
+        onProgress();
+        await test;
+        onProgress();
+      }));
+    } finally {
+      if (mounted) {
+        _saveTimer?.cancel();
+        unawaited(_saveDelayResults());
+      }
+    }
   }
 
-  Future<void> _testNodeDelay(String node) {
+  Future<void> _testNodeDelay(String node, {bool force = true}) {
     final generation = _connectionGeneration;
+    final delayGeneration = _delayGeneration;
     final key = _effectiveNodeName(node);
     if (!mounted || !widget.proxyRunning || key.isEmpty) {
       return Future<void>.value();
@@ -267,14 +370,21 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       setState(() => _delaysByNode[key] = builtin);
       return Future<void>.value();
     }
+    if (!force && _isDelayFresh(key)) {
+      return Future<void>.value();
+    }
     return _delayTestQueue.schedule(key, () async {
-      if (!mounted || generation != _connectionGeneration) return;
+      if (!mounted ||
+          generation != _connectionGeneration ||
+          delayGeneration != _delayGeneration) {
+        return;
+      }
       setState(() => _delaysByNode[key] = const _DelayResult.testing());
-      await _runNodeDelayTest(key);
+      await _runNodeDelayTest(key, delayGeneration);
     });
   }
 
-  Future<void> _runNodeDelayTest(String key) async {
+  Future<void> _runNodeDelayTest(String key, int delayGeneration) async {
     final generation = _connectionGeneration;
     try {
       final data = await _requestNodeDelay(
@@ -282,24 +392,31 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
         url: _delayTestUrlForNode(key),
       );
       final delay = _asInt(data['delay']);
-      if (!mounted || generation != _connectionGeneration) return;
+      if (!mounted ||
+          generation != _connectionGeneration ||
+          delayGeneration != _delayGeneration) {
+        return;
+      }
       setState(() {
         _delaysByNode[key] =
             delay > 0 ? _DelayResult(delay) : _DelayResult.failed('测速失败');
+        if (delay > 0) _testedAtByNode[key] = DateTime.now();
       });
     } catch (error) {
-      if (!mounted || generation != _connectionGeneration) return;
+      if (!mounted ||
+          generation != _connectionGeneration ||
+          delayGeneration != _delayGeneration) {
+        return;
+      }
       setState(
         () => _delaysByNode[key] = _DelayResult.failed(_failureLabel(error)),
       );
     } finally {
-      if (mounted && generation == _connectionGeneration) {
+      if (mounted &&
+          generation == _connectionGeneration &&
+          delayGeneration == _delayGeneration) {
         setState(() {});
-        try {
-          await _saveDelayResults();
-        } catch (_) {
-          // A persistence failure must not block this node's next delay test.
-        }
+        _scheduleSaveDelayResults();
       }
     }
   }
@@ -550,7 +667,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
           : Curves.easeOutCubic.transform(v);
     }
 
-    return Navigator.of(context, rootNavigator: true).push<void>(
+    var testingGroup = false;
+    return Navigator.of(context, rootNavigator: true)
+        .push<void>(
       PageRouteBuilder<void>(
         opaque: false,
         barrierDismissible: true,
@@ -580,7 +699,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
           );
         },
         pageBuilder: (context, animation, secondaryAnimation) {
-          var testingGroup = false;
           return AnimatedBuilder(
             animation: _connectionSignal,
             builder: (_, child) => !widget.proxyRunning
@@ -821,7 +939,12 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
           );
         },
       ),
-    );
+    )
+        .whenComplete(() {
+      if (testingGroup && mounted) {
+        _cancelPendingDelayTests();
+      }
+    });
   }
 
   @override
@@ -858,6 +981,17 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                 )
               : const Icon(Icons.speed_rounded),
         ),
+        if (!_hiddenPanelItems.contains(PanelHiddenItem.webDashboard))
+          IconButton(
+            tooltip: '打开本地 Web 面板',
+            iconSize: 28,
+            style: IconButton.styleFrom(
+              fixedSize: const Size(48, 48),
+              padding: EdgeInsets.zero,
+            ),
+            onPressed: widget.proxyRunning ? _openLocalWebDashboard : null,
+            icon: const Icon(Icons.public_rounded),
+          ),
       ],
       child: !widget.proxyRunning
           ? Builder(
@@ -882,6 +1016,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
               groups: [
                 for (final group in _groups)
                   if (!_isGlobalGroup(group.name) ||
+                      !_hiddenPanelItems
+                          .contains(PanelHiddenItem.globalGroup) ||
                       widget.proxyMode == 'global')
                     group,
               ],

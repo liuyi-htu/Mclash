@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"sync"
 	"unicode/utf8"
 )
@@ -23,6 +24,13 @@ func logTail(data []byte) []byte {
 func appendBoundedLog(path string, data []byte) error {
 	logWriteMutex.Lock()
 	defer logWriteMutex.Unlock()
+	if err := rejectSymlinkPath(filepath.Dir(path)); err != nil {
+		return err
+	}
+	if err := rejectSymlinkPath(path); err != nil {
+		return err
+	}
+	data = []byte(redactSensitiveLog(string(data)))
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return err

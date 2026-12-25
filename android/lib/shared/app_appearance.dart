@@ -142,8 +142,8 @@ ThemeData buildPulseTheme(
         elevation: 0,
         shape: RoundedRectangleBorder(
             side: BorderSide(
-                color: colors.outlineVariant
-                    .withValues(alpha: translucentBars ? (dark ? .75 : .85) : 1)),
+                color: colors.outlineVariant.withValues(
+                    alpha: translucentBars ? (dark ? .75 : .85) : 1)),
             borderRadius: BorderRadius.circular(_materialCardRadius))),
     bottomSheetTheme: BottomSheetThemeData(
         backgroundColor: translucentBars
@@ -153,8 +153,8 @@ ThemeData buildPulseTheme(
         elevation: 0,
         shape: RoundedRectangleBorder(
             side: BorderSide(
-                color: colors.outlineVariant
-                    .withValues(alpha: translucentBars ? (dark ? .75 : .85) : 1)),
+                color: colors.outlineVariant.withValues(
+                    alpha: translucentBars ? (dark ? .75 : .85) : 1)),
             borderRadius:
                 const BorderRadius.vertical(top: Radius.circular(24)))),
     dividerTheme:

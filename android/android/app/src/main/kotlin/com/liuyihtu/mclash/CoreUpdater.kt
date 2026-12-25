@@ -13,19 +13,32 @@ internal object CoreUpdater {
     private const val RELEASE_URL = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
     private fun home(context: Context) = File(context.filesDir, "mihomo-root/core").apply { mkdirs() }
     private fun selection(context: Context) = File(home(context), "active")
+    private fun previousSelection(context: Context) = File(home(context), "previous")
 
-    fun selectionName(context: Context): String? = selection(context).takeIf { it.isFile }?.readText()
+    fun selectionName(context: Context): String? = selection(context).takeIf { it.isFile }?.readText()?.trim()?.takeIf(String::isNotEmpty)
+
+    internal fun isNewerVersion(current: String, latest: String): Boolean {
+        val cmp = compareSemver(current, latest)
+        return if (cmp != null) cmp < 0 else current != latest
+    }
+
+    internal fun pruneOldCores(coreRoot: File) {
+        val activeName = File(coreRoot, "active").takeIf { it.isFile }?.readText()?.trim().orEmpty()
+        val prevName = File(coreRoot, "previous").takeIf { it.isFile }?.readText()?.trim().orEmpty()
+        val keep = setOf(activeName, prevName).filter { it.isNotEmpty() }.toSet()
+        coreRoot.listFiles()?.forEach { entry ->
+            if (entry.isDirectory && entry.name.startsWith("core-") && entry.name !in keep) {
+                entry.deleteRecursively()
+            }
+        }
+    }
 
     fun restoreSelection(context: Context, name: String?) {
         if (name == null) {
             val active = selection(context)
             check(!active.exists() || active.delete()) { "无法恢复内置内核" }
         } else {
-            val temporary = File(home(context), "active.tmp")
-            try {
-                temporary.writeText(name)
-                check(temporary.renameTo(selection(context))) { "无法恢复原内核" }
-            } finally { temporary.delete() }
+            writeFileAtomically(selection(context), name.toByteArray(Charsets.UTF_8))
         }
     }
 
@@ -47,7 +60,7 @@ internal object CoreUpdater {
         val release = latestRelease()
         val version = release.getString("tag_name")
         val current = controllerVersion(RootCoreProcess.runningConnection(context))
-        if (current == version) {
+        if (!isNewerVersion(current, version)) {
             return mapOf("version" to current, "installed" to selection(context).isFile, "updated" to false)
         }
         val assets = release.getJSONArray("assets")
@@ -75,9 +88,15 @@ internal object CoreUpdater {
             beforeSwitch()
             if (config != null) RootCoreProcess.validateWithBinary(context, config, candidate)
             archive.delete()
-            pointer.writeText(directory.name)
-            check(pointer.renameTo(selection(context))) { "无法切换到新内核" }
+            val previousActive = selectionName(context)
+            if (previousActive != null) {
+                writeFileAtomically(previousSelection(context), previousActive.toByteArray(Charsets.UTF_8))
+            } else {
+                previousSelection(context).delete()
+            }
+            writeFileAtomically(selection(context), directory.name.toByteArray(Charsets.UTF_8))
             activated = true
+            runCatching { pruneOldCores(home(context)) }
             return mapOf("version" to version, "installed" to true, "updated" to true)
         } finally {
             pointer.delete()
@@ -91,7 +110,7 @@ internal object CoreUpdater {
         val latest = try { apiRelease().getString("tag_name") }
             catch (_: Exception) { pageVersion() }
         return mapOf("currentVersion" to current, "latestVersion" to latest,
-            "updateAvailable" to (current != latest))
+            "updateAvailable" to isNewerVersion(current, latest))
     }
 
     private fun latestRelease(): JSONObject = try { apiRelease() } catch (_: Exception) {

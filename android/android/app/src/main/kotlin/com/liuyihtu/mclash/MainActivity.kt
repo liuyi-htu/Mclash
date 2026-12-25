@@ -226,6 +226,9 @@ class MainActivity : FlutterActivity() {
                         else -> MihomoTrafficStats.decode(emptyMap())
                     }
                 }
+                "getCoreResourceStats" -> runAsync(result, "mclash-resources") {
+                    CoreResourceStats.read(this)
+                }
                 "getAndroidProxySettings" -> result.success(androidProxySettings())
                 "saveAndroidProxySettings" -> saveAndroidProxySettings(call, result)
                 "getBootAutoStartEnabled" -> result.success(preferences.bootAutoStartEnabled)
@@ -255,6 +258,12 @@ class MainActivity : FlutterActivity() {
                 "getStartupLog" -> result.success(startupDiagnostics())
                 "getDebugLog" -> result.success(readDebugLog(call))
                 "getDebugLoggingEnabled" -> result.success(preferences.debugLoggingEnabled)
+                "getCoreMemoryProfile" -> result.success(preferences.coreMemoryProfile)
+                "setCoreMemoryProfile" -> {
+                    preferences.coreMemoryProfile =
+                        call.argument<String>("profile") ?: AppPreferences.MEMORY_PROFILE_LOW
+                    result.success(null)
+                }
                 "getDelayResults" -> result.success(preferences.delayResultsJson)
                 "setDelayResults" -> {
                     preferences.delayResultsJson = call.argument<String>("json") ?: "{}"
@@ -651,7 +660,7 @@ class MainActivity : FlutterActivity() {
 
     private fun stopRootProxyAndWait() {
         ProxyTProxyService.stop(this)
-        val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
+        val deadline = System.currentTimeMillis() + ROOT_STOP_TIMEOUT_MS
         while (UnifiedProxy.rootActive && System.currentTimeMillis() < deadline) {
             ProxyTProxyService.lastError?.let { error(it) }
             Thread.sleep(100)
@@ -661,35 +670,37 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun updateCore(result: MethodChannel.Result) = runAsync(result, "root-core-update") {
-        var resume = false
-        var switchedVersion: String? = null
-        var previous: String? = null
-        try {
-            RuntimeEdits.edit({
-                check(!ProxyTProxyService.starting && RootCoreProcess.verifiedRunning(this) && RootCoreProcess.probeRunning()) { "请先开启代理再更新内核" }
-                resume = true
-                previous = CoreUpdater.selectionName(this)
-            }) {
-                val info = CoreUpdater.update(this, configStore.configFile.takeIf { configStore.exists() }, ::pauseForCoreUpdate)
-                if (info["updated"] == true) switchedVersion = info.getValue("version") as String
-                info
-            }
-        } finally {
-            val expectedVersion = switchedVersion
-            if (resume && (expectedVersion != null || !ProxyTProxyService.running)) {
-                try {
-                    resumeAfterCoreUpdate(expectedVersion)
-                } catch (failure: Exception) {
-                    if (expectedVersion == null) throw failure
-                    RuntimeEdits.edit({}) {
-                        pauseForCoreUpdate()
-                        CoreUpdater.restoreSelection(this, previous)
+        synchronized(coreUpdateLock) {
+            var resume = false
+            var switchedVersion: String? = null
+            var previous: String? = null
+            try {
+                RuntimeEdits.edit({
+                    check(!ProxyTProxyService.starting && RootCoreProcess.verifiedRunning(this) && RootCoreProcess.probeRunning()) { "请先开启代理再更新内核" }
+                    resume = true
+                    previous = CoreUpdater.selectionName(this)
+                }) {
+                    val info = CoreUpdater.update(this, configStore.configFile.takeIf { configStore.exists() }, ::pauseForCoreUpdate)
+                    if (info["updated"] == true) switchedVersion = info.getValue("version") as String
+                    info
+                }
+            } finally {
+                val expectedVersion = switchedVersion
+                if (resume && (expectedVersion != null || !ProxyTProxyService.running)) {
+                    try {
+                        resumeAfterCoreUpdate(expectedVersion)
+                    } catch (failure: Exception) {
+                        if (expectedVersion == null) throw failure
+                        RuntimeEdits.edit({}) {
+                            pauseForCoreUpdate()
+                            CoreUpdater.restoreSelection(this, previous)
+                        }
+                        try { resumeAfterCoreUpdate() }
+                        catch (restoreFailure: Exception) {
+                            throw IllegalStateException("新内核启动失败，已恢复原内核，但恢复代理失败：${restoreFailure.message}", failure)
+                        }
+                        throw IllegalStateException("新内核启动失败，已恢复原内核并重新启动代理", failure)
                     }
-                    try { resumeAfterCoreUpdate() }
-                    catch (restoreFailure: Exception) {
-                        throw IllegalStateException("新内核启动失败，已恢复原内核，但恢复代理失败：${restoreFailure.message}", failure)
-                    }
-                    throw IllegalStateException("新内核启动失败，已恢复原内核并重新启动代理", failure)
                 }
             }
         }
@@ -698,7 +709,7 @@ class MainActivity : FlutterActivity() {
     private fun pauseForCoreUpdate() {
         if (ProxyTProxyService.running || ProxyTProxyService.starting || RootCoreProcess.isRunning()) {
             ProxyTProxyService.stop(this)
-            val deadline = System.currentTimeMillis() + STOP_TIMEOUT_MS
+            val deadline = System.currentTimeMillis() + ROOT_STOP_TIMEOUT_MS
             while ((ProxyTProxyService.running || ProxyTProxyService.starting || ProxyTProxyService.tileStopPending) &&
                 System.currentTimeMillis() < deadline) Thread.sleep(100)
         }
@@ -743,9 +754,7 @@ class MainActivity : FlutterActivity() {
                 if (!file.isFile) {
                     "文件不存在"
                 } else {
-                    file.readLines(Charsets.UTF_8)
-                        .takeLast(lines)
-                        .joinToString("\n")
+                    redactSensitiveText(readTailLines(file, lines))
                         .ifBlank { "文件为空" }
                 }
             }.getOrElse { "读取失败：${it.javaClass.simpleName}: ${it.message}" }
@@ -840,9 +849,7 @@ class MainActivity : FlutterActivity() {
             else -> error("未知日志：$name")
         }
         if (!file.isFile) return "$name 尚未生成"
-        return file.readLines(Charsets.UTF_8)
-            .takeLast(500)
-            .joinToString("\n")
+        return redactSensitiveText(readTailLines(file, 500))
             .ifBlank { "$name 为空" }
     }
 
@@ -1091,11 +1098,11 @@ class MainActivity : FlutterActivity() {
     companion object {
         private val SAVED_CONFIG_METHODS = setOf(
             "saveAppFilter", "saveVpnTunnelSettings", "importConfigs", "addSubscription",
-            "setDebugLoggingEnabled", "clearDebugLogs", "enableDeveloperMode", "disableDeveloperMode", "saveCoreConnectionSettings",
+            "setDebugLoggingEnabled", "setCoreMemoryProfile", "clearDebugLogs", "enableDeveloperMode", "disableDeveloperMode", "saveCoreConnectionSettings",
             "updateSubscription", "editSubscriptionAirport", "refreshSubscription", "saveConfigContent", "renameConfig",
         )
         private val MUTATING_METHODS = setOf(
-            "saveAppFilter", "saveVpnTunnelSettings", "setDebugLoggingEnabled", "clearDebugLogs",
+            "saveAppFilter", "saveVpnTunnelSettings", "setDebugLoggingEnabled", "setCoreMemoryProfile", "clearDebugLogs",
             "importConfigs", "addSubscription", "updateSubscription", "editSubscriptionAirport", "refreshSubscription",
             "saveConfigContent", "selectConfig", "renameConfig", "deleteConfig",
         )
@@ -1113,7 +1120,9 @@ class MainActivity : FlutterActivity() {
         private const val REQUEST_VPN_TILE = 7003
         private const val REQUEST_DEVICE_REGISTRATION_EXPORT = 7004
         private const val USAGE_NOTICE_VERSION = 1
+        private val coreUpdateLock = Any()
         private const val START_TIMEOUT_MS = 200_000L
         private const val STOP_TIMEOUT_MS = 15_000L
+        private const val ROOT_STOP_TIMEOUT_MS = 95_000L
     }
 }

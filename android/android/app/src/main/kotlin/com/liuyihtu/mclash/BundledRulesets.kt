@@ -25,16 +25,20 @@ internal object BundledRulesets {
         val rulesetDir = File(home, "ruleset").apply { mkdirs() }
         for (fileName in DEFAULT_FILES) {
             val target = File(rulesetDir, fileName)
-            if (target.isFile && target.length() > 0L) continue
+            if (isValidMrsFile(target)) continue
             var temporary: File? = null
             try {
                 openAsset(fileName).use { input ->
                     val temp = File.createTempFile(".$fileName.", ".tmp", rulesetDir)
                     temporary = temp
-                    temp.outputStream().use { output -> input.copyTo(output) }
+                    temp.outputStream().use { output ->
+                        input.copyTo(output)
+                        output.flush()
+                        output.fd.sync()
+                    }
                 }
                 val temp = requireNotNull(temporary)
-                require(temp.length() > 0L) { "内置规则集 $fileName 为空" }
+                require(isValidMrsFile(temp)) { "内置规则集 $fileName 损坏或不是有效的 MRS/Zstd 文件" }
                 if (!temp.renameTo(target)) {
                     temp.copyTo(target, overwrite = true)
                     temp.delete()

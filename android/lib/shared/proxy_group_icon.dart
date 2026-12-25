@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import 'proxy_group_icon_config.dart';
+import 'remote_icon_cache.dart';
 
 const maxGroupIconBytes = 512 * 1024;
 typedef GroupIconFile = ({String name, Uint8List bytes});
@@ -142,24 +143,13 @@ class _ProxyGroupIconState extends State<ProxyGroupIcon> {
       }
     }
     if (!isGroupIconUrl(value)) return const SizedBox.shrink();
-    final path = Uri.parse(value).path.toLowerCase();
-    if (path.endsWith('.svg')) return _networkSvg(value);
-    final raster = RegExp(r'\.(png|jpe?g|webp|gif)$').hasMatch(path);
-    return Image.network(value,
-        width: widget.size,
-        height: widget.size,
-        cacheWidth: 96,
-        fit: widget.fit,
-        frameBuilder: _frame,
-        errorBuilder: (context, error, stack) =>
-            raster ? const SizedBox.shrink() : _networkSvg(value));
-  }
-
-  Widget _networkSvg(String url) => _space(SvgPicture.network(url,
-      width: widget.size,
-      height: widget.size,
+    return _ProxiedRemoteIcon(
+      url: value,
+      size: widget.size,
+      spacing: widget.spacing,
       fit: widget.fit,
-      errorBuilder: _empty));
+    );
+  }
 
   Widget _space(Widget image) => Padding(
       padding: EdgeInsetsDirectional.only(end: widget.spacing), child: image);
@@ -170,4 +160,76 @@ class _ProxyGroupIconState extends State<ProxyGroupIcon> {
 
   static Widget _empty(BuildContext context, Object error, StackTrace? stack) =>
       const SizedBox.shrink();
+}
+
+class _ProxiedRemoteIcon extends StatefulWidget {
+  const _ProxiedRemoteIcon({
+    required this.url,
+    required this.size,
+    required this.spacing,
+    required this.fit,
+  });
+
+  final String url;
+  final double size;
+  final double spacing;
+  final BoxFit fit;
+
+  @override
+  State<_ProxiedRemoteIcon> createState() => _ProxiedRemoteIconState();
+}
+
+class _ProxiedRemoteIconState extends State<_ProxiedRemoteIcon> {
+  CachedRemoteIcon? _icon;
+  int _generation = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _icon = RemoteIconCache.instance.peekMemory(widget.url);
+    if (_icon == null) _fetch();
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProxiedRemoteIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.url != widget.url) {
+      _generation++;
+      _icon = RemoteIconCache.instance.peekMemory(widget.url);
+      if (_icon == null) _fetch();
+    }
+  }
+
+  Future<void> _fetch() async {
+    final generation = _generation;
+    final loaded = await RemoteIconCache.instance.load(widget.url);
+    if (!mounted || generation != _generation || loaded == null) return;
+    setState(() => _icon = loaded);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = _icon;
+    if (icon == null) return const SizedBox.shrink();
+    final child = icon.isSvg
+        ? SvgPicture.string(
+            utf8.decode(icon.bytes, allowMalformed: true),
+            width: widget.size,
+            height: widget.size,
+            fit: widget.fit,
+            errorBuilder: _ProxyGroupIconState._empty,
+          )
+        : Image.memory(
+            icon.bytes,
+            width: widget.size,
+            height: widget.size,
+            cacheWidth: 96,
+            fit: widget.fit,
+            errorBuilder: _ProxyGroupIconState._empty,
+          );
+    return Padding(
+      padding: EdgeInsetsDirectional.only(end: widget.spacing),
+      child: child,
+    );
+  }
 }

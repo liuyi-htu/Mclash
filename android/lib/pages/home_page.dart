@@ -26,6 +26,7 @@ import 'network_sharing_dialog.dart';
 import 'device_registration_page.dart';
 import 'proxy_panel_page.dart';
 import '../shared/glass_style.dart';
+import '../shared/remote_icon_cache.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key});
@@ -38,9 +39,16 @@ class _HomePageState extends State<HomePage>
     with WidgetsBindingObserver, RouteAware {
   final _service = NativeProxyService.instance;
   final _configMenuPreferences = ConfigMenuPreferences();
+  final _homeVisibilityPreferences = HomeVisibilityPreferences();
+  final _panelVisibilityPreferences = PanelVisibilityPreferences();
   static const _emptyTraffic =
       (rxBytes: 0, txBytes: 0, download: 0.0, upload: 0.0);
   final _traffic = ValueNotifier(_emptyTraffic);
+  static const ({int? memoryBytes, double? cpuPercent}) _emptyCoreResources =
+      (memoryBytes: null, cpuPercent: null);
+  final _coreResources =
+      ValueNotifier<({int? memoryBytes, double? cpuPercent})>(
+          _emptyCoreResources);
 
   final _proxyStatus = ValueNotifier<ProxyStatus>(ProxyStatus.starting);
   ProxyStatus get _status => _proxyStatus.value;
@@ -50,6 +58,7 @@ class _HomePageState extends State<HomePage>
       _lastTxBytes = null;
       _lastTrafficSample = null;
       _traffic.value = _emptyTraffic;
+      _coreResources.value = _emptyCoreResources;
     }
     _proxyStatus.value = value;
   }
@@ -57,6 +66,7 @@ class _HomePageState extends State<HomePage>
   bool _refreshInProgress = false;
   ConfigInfo _config = const ConfigInfo(exists: false);
   bool _debugLoggingEnabled = false;
+  final ValueNotifier<String> _coreMemoryProfile = ValueNotifier('low');
   bool _developerModeEnabled = false;
   bool _hideFromRecents = false;
   bool _recentsLoaded = false;
@@ -95,6 +105,14 @@ class _HomePageState extends State<HomePage>
   @override
   void initState() {
     super.initState();
+    RemoteIconCache.instance.configure(
+      proxyResolver: () async {
+        final status = await _service.getProxyStatus();
+        if (status != ProxyStatus.running) return null;
+        final conn = await _service.getRunningCoreConnectionSettings();
+        return conn.mixedPort;
+      },
+    );
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _showUsageNoticeIfNeeded();
@@ -103,6 +121,7 @@ class _HomePageState extends State<HomePage>
       await _loadRecentsVisibility();
       await _loadVpnTunnelSettings();
       await _loadAndroidProxySettings();
+      await _homeVisibilityPreferences.load();
       await _refresh();
       _startTrafficUpdates();
     });
@@ -113,7 +132,11 @@ class _HomePageState extends State<HomePage>
     _trafficTimer?.cancel();
     vpnRouteObserver.unsubscribe(this);
     _traffic.dispose();
+    _coreResources.dispose();
     _proxyStatus.dispose();
+    _coreMemoryProfile.dispose();
+    _homeVisibilityPreferences.dispose();
+    _panelVisibilityPreferences.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -232,6 +255,24 @@ class _HomePageState extends State<HomePage>
         download: download.toDouble(),
         upload: upload.toDouble(),
       );
+      if (!_homeVisibilityPreferences.current
+          .contains(HomeHiddenItem.coreResources)) {
+        try {
+          final resources = await _service.getCoreResourceStats();
+          if (_canPoll &&
+              _selectedHomeTab == 0 &&
+              _status == ProxyStatus.running &&
+              generation == _transitionGeneration &&
+              !_homeVisibilityPreferences.current
+                  .contains(HomeHiddenItem.coreResources)) {
+            _coreResources.value = resources;
+          }
+        } catch (_) {
+          // Keep the last resource values if sampling is unavailable.
+        }
+      } else if (_coreResources.value != _emptyCoreResources) {
+        _coreResources.value = _emptyCoreResources;
+      }
     } catch (_) {
       // Keep the last displayed values if traffic statistics are unavailable.
     } finally {
@@ -247,6 +288,25 @@ class _HomePageState extends State<HomePage>
       return '${(bytesPerSecond / 1024).toStringAsFixed(1)} KB/s';
     }
     return '${bytesPerSecond.toStringAsFixed(0)} B/s';
+  }
+
+  String _formatMemory(int? bytes) {
+    if (bytes == null || bytes < 0) return '--';
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (bytes >= 1024) {
+      return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    }
+    return '$bytes B';
+  }
+
+  String _formatCpu(double? percent) {
+    if (percent == null || !percent.isFinite || percent < 0) return '--';
+    return '${percent.toStringAsFixed(1)}%';
   }
 
   Future<void> _loadDeveloperMode() async {
@@ -430,6 +490,7 @@ class _HomePageState extends State<HomePage>
       final config = await _service.getConfigInfo();
       final status = await _service.getProxyStatus();
       final debugLoggingEnabled = await _service.getDebugLoggingEnabled();
+      final coreMemoryProfile = await _service.getCoreMemoryProfile();
       if (!mounted) return;
       setState(() {
         _config = config;
@@ -449,6 +510,7 @@ class _HomePageState extends State<HomePage>
           _status = status;
         }
         _debugLoggingEnabled = debugLoggingEnabled;
+        _coreMemoryProfile.value = coreMemoryProfile;
       });
       if (status == ProxyStatus.running) await _loadProxyMode();
     } catch (error) {
@@ -480,7 +542,9 @@ class _HomePageState extends State<HomePage>
     String method, {
     Map<String, Object>? body,
   }) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..findProxy = (_) => 'DIRECT';
     try {
       final connection = await _service.getRunningCoreConnectionSettings();
       final request = await client.openUrl(
@@ -580,9 +644,12 @@ class _HomePageState extends State<HomePage>
     }
   }
 
+  bool _useGlassSheet(BuildContext context) =>
+      !InterfaceTheme.isStandard(context) &&
+      (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
+
   Future<void> _showDeveloperSettings() async {
-    final glass = !InterfaceTheme.isStandard(context) &&
-        (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
+    final glass = _useGlassSheet(context);
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: !glass,
@@ -624,18 +691,24 @@ class _HomePageState extends State<HomePage>
                         title: '内核连接设置',
                         subtitle: '控制接口、密钥与代理端口',
                         onTap: _showCoreConnectionSettings),
+                    ValueListenableBuilder<String>(
+                      valueListenable: _coreMemoryProfile,
+                      builder: (_, profile, __) => _settingsTile(
+                        context: sheetContext,
+                        icon: Icons.memory_rounded,
+                        title: '内核内存策略',
+                        subtitle: _memoryProfileSummary(profile),
+                        onTap: _showMemoryProfileSettings,
+                        dismissSheet: false,
+                      ),
+                    ),
                     _settingsTile(
                       context: sheetContext,
                       icon: Icons.visibility_off_outlined,
-                      title: '隐藏配置菜单项',
-                      onTap: () async {
-                        if (!mounted) return;
-                        await Navigator.of(context)
-                            .push<void>(MaterialPageRoute(
-                          builder: (_) => HiddenConfigMenuPage(
-                              preferences: _configMenuPreferences),
-                        ));
-                      },
+                      title: '隐藏',
+                      subtitle: '首页、配置菜单项、面板',
+                      onTap: _showHiddenSettings,
+                      dismissSheet: false,
                     ),
                     _settingsTile(
                       context: sheetContext,
@@ -665,6 +738,239 @@ class _HomePageState extends State<HomePage>
                       },
                       icon: const Icon(Icons.close_rounded, size: 18),
                       label: const Text('关闭开发者选项'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _memoryProfileSummary(String profile) => switch (profile) {
+        'balanced' => '均衡（GOGC=50 · 128 MiB）',
+        'performance' => '性能（GOGC=100 · 256 MiB）',
+        _ => '低内存（GOGC=30 · 64 MiB）',
+      };
+
+  Future<void> _showMemoryProfileSettings() async {
+    var selected = _coreMemoryProfile.value;
+    final glass = _useGlassSheet(context);
+    const options = <({String id, String title, String subtitle})>[
+      (
+        id: 'low',
+        title: '低内存（默认）',
+        subtitle: 'GOGC=30 · 64 MiB，优先降低后台内存占用',
+      ),
+      (
+        id: 'balanced',
+        title: '均衡',
+        subtitle: 'GOGC=50 · 128 MiB，降低 GC 频率与波动',
+      ),
+      (
+        id: 'performance',
+        title: '性能',
+        subtitle: 'GOGC=100 · 256 MiB，高并发与吞吐优先',
+      ),
+    ];
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: !glass,
+      isScrollControlled: true,
+      backgroundColor: glass ? Colors.transparent : null,
+      elevation: glass ? 0 : null,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => glassModalSheetFrame(
+          sheetContext,
+          child: DialogTypography(
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '内核内存策略',
+                      style: InterfaceTheme.isStandard(sheetContext)
+                          ? Theme.of(sheetContext).textTheme.titleLarge
+                          : Theme.of(sheetContext)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '调整 Mihomo 内核 GC 与内存软上限，下次启动代理生效。',
+                      style: Theme.of(sheetContext).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 10),
+                    for (final option in options)
+                      ListTile(
+                        contentPadding:
+                            const EdgeInsets.symmetric(horizontal: 6),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        leading: Icon(
+                          selected == option.id
+                              ? Icons.radio_button_checked_rounded
+                              : Icons.radio_button_off_rounded,
+                          color: selected == option.id
+                              ? Theme.of(sheetContext).colorScheme.primary
+                              : Theme.of(sheetContext)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                        ),
+                        title: Text(
+                          option.title,
+                          style: Theme.of(sheetContext).textTheme.bodyMedium,
+                        ),
+                        subtitle: Text(
+                          option.subtitle,
+                          style: Theme.of(sheetContext).textTheme.bodySmall,
+                        ),
+                        onTap: () {
+                          setSheetState(() => selected = option.id);
+                          Navigator.of(sheetContext).pop(option.id);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || picked == null || picked == _coreMemoryProfile.value) {
+      return;
+    }
+    try {
+      await _service.setCoreMemoryProfile(picked);
+      if (!mounted) return;
+      _coreMemoryProfile.value = picked;
+      showTopSnackBar(
+        context,
+        const SnackBar(content: Text('内存策略已保存，下次启动代理生效')),
+      );
+    } catch (error) {
+      if (mounted) _showError(error);
+    }
+  }
+
+  Future<void> _showHiddenSettings() async {
+    var hiddenHome = await _homeVisibilityPreferences.load();
+    var hiddenMenu = await _configMenuPreferences.load();
+    var hiddenPanel = await _panelVisibilityPreferences.load();
+    if (!mounted) return;
+    final glass = _useGlassSheet(context);
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: !glass,
+      isScrollControlled: true,
+      backgroundColor: glass ? Colors.transparent : null,
+      elevation: glass ? 0 : null,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) => glassModalSheetFrame(
+          sheetContext,
+          child: DialogTypography(
+            child: SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '隐藏',
+                      style: InterfaceTheme.isStandard(sheetContext)
+                          ? Theme.of(sheetContext).textTheme.titleLarge
+                          : Theme.of(sheetContext)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
+                    ),
+                    const SizedBox(height: 10),
+                    _settingsTile(
+                      context: sheetContext,
+                      icon: Icons.home_outlined,
+                      title: '首页',
+                      subtitle: hiddenHome.isEmpty
+                          ? '未隐藏任何首页项'
+                          : '已隐藏 ${hiddenHome.length} 项',
+                      dismissSheet: false,
+                      onTap: () async {
+                        try {
+                          final updated = await showHiddenHomeItemsDialog(
+                            sheetContext,
+                            _homeVisibilityPreferences,
+                          );
+                          if (updated != null && sheetContext.mounted) {
+                            setSheetState(() => hiddenHome = updated);
+                            if (updated
+                                .contains(HomeHiddenItem.coreResources)) {
+                              _coreResources.value = _emptyCoreResources;
+                            } else if (_status == ProxyStatus.running) {
+                              unawaited(_updateTrafficSpeed());
+                            }
+                          }
+                        } catch (error) {
+                          if (mounted) _showError(error);
+                        }
+                      },
+                    ),
+                    _settingsTile(
+                      context: sheetContext,
+                      icon: Icons.tune_rounded,
+                      title: '配置菜单项',
+                      subtitle: hiddenMenu.isEmpty
+                          ? '未隐藏任何菜单项'
+                          : '已隐藏 ${hiddenMenu.length} 项',
+                      dismissSheet: false,
+                      onTap: () async {
+                        try {
+                          final updated = await showHiddenConfigMenuDialog(
+                            sheetContext,
+                            _configMenuPreferences,
+                          );
+                          if (updated != null && sheetContext.mounted) {
+                            setSheetState(() => hiddenMenu = updated);
+                          }
+                        } catch (error) {
+                          if (mounted) _showError(error);
+                        }
+                      },
+                    ),
+                    _settingsTile(
+                      context: sheetContext,
+                      icon: Icons.dashboard_outlined,
+                      title: '面板',
+                      subtitle: hiddenPanel.isEmpty
+                          ? '未隐藏任何面板项'
+                          : '已隐藏 ${hiddenPanel.length} 项',
+                      dismissSheet: false,
+                      onTap: () async {
+                        try {
+                          final updated = await showHiddenPanelItemsDialog(
+                            sheetContext,
+                            _panelVisibilityPreferences,
+                          );
+                          if (updated != null && sheetContext.mounted) {
+                            setSheetState(() => hiddenPanel = updated);
+                          }
+                        } catch (error) {
+                          if (mounted) _showError(error);
+                        }
+                      },
                     ),
                   ],
                 ),
@@ -1358,28 +1664,43 @@ class _HomePageState extends State<HomePage>
           children: [
             PulseScrollingPage(
               title: 'Mclash',
-              child: ValueListenableBuilder(
-                valueListenable: _traffic,
-                builder: (context, traffic, _) => PulseDashboard(
-                  running: running,
-                  busy: busy,
-                  status: _statusText,
-                  version: _appVersion,
-                  detail: running
-                      ? _activeServiceMode ?? 'VPN'
-                      : _androidProxySettings.transport.serviceLabel,
-                  download: _formatSpeed(traffic.download),
-                  downloadTotal: _formatSpeed(traffic.rxBytes.toDouble())
-                      .replaceAll('/s', ''),
-                  uploadTotal: _formatSpeed(traffic.txBytes.toDouble())
-                      .replaceAll('/s', ''),
-                  upload: _formatSpeed(traffic.upload),
-                  mode: _proxyMode,
-                  changingMode: _changingProxyMode,
-                  onToggle: _toggle,
-                  onMode: _setProxyMode,
-                  onRefresh: _refresh,
-                ),
+              child: AnimatedBuilder(
+                animation: Listenable.merge([
+                  _traffic,
+                  _coreResources,
+                  _homeVisibilityPreferences,
+                ]),
+                builder: (context, _) {
+                  final traffic = _traffic.value;
+                  final resources = _coreResources.value;
+                  final showCoreResources = !_homeVisibilityPreferences.current
+                      .contains(HomeHiddenItem.coreResources);
+                  return PulseDashboard(
+                    running: running,
+                    busy: busy,
+                    status: _statusText,
+                    version: _appVersion,
+                    detail: running
+                        ? _activeServiceMode ?? 'VPN'
+                        : _androidProxySettings.transport.serviceLabel,
+                    download: _formatSpeed(traffic.download),
+                    downloadTotal: _formatSpeed(traffic.rxBytes.toDouble())
+                        .replaceAll('/s', ''),
+                    uploadTotal: _formatSpeed(traffic.txBytes.toDouble())
+                        .replaceAll('/s', ''),
+                    upload: _formatSpeed(traffic.upload),
+                    showCoreResources: showCoreResources,
+                    coreMemory:
+                        running ? _formatMemory(resources.memoryBytes) : '--',
+                    coreCpu: running ? _formatCpu(resources.cpuPercent) : '--',
+                    coreCpuPercent: running ? resources.cpuPercent : null,
+                    mode: _proxyMode,
+                    changingMode: _changingProxyMode,
+                    onToggle: _toggle,
+                    onMode: _setProxyMode,
+                    onRefresh: _refresh,
+                  );
+                },
               ),
             ),
             PulseScrollingPage(
@@ -1461,6 +1782,7 @@ class _HomePageState extends State<HomePage>
                 proxyRunning: running,
                 proxyMode: _proxyMode,
                 visible: tab == 3,
+                panelVisibilityPreferences: _panelVisibilityPreferences,
               ),
             ),
           ],

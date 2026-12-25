@@ -140,6 +140,11 @@ class NativeProxyService implements ProxyPlatformService {
   Future<void> setDebugLoggingEnabled(bool enabled) =>
       _delegate.setDebugLoggingEnabled(enabled);
   @override
+  Future<String> getCoreMemoryProfile() => _delegate.getCoreMemoryProfile();
+  @override
+  Future<void> setCoreMemoryProfile(String profile) =>
+      _delegate.setCoreMemoryProfile(profile);
+  @override
   Future<void> clearDebugLogs() => _delegate.clearDebugLogs();
   @override
   Future<bool> getServiceAutoStartEnabled() =>

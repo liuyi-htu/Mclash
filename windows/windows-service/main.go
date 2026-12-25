@@ -5,11 +5,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	"golang.org/x/sys/windows/svc"
 )
 
 func main() {
+	debug.SetMemoryLimit(32 << 20)
 	os.Exit(run(os.Args[1:]))
 }
 
@@ -44,11 +46,11 @@ func run(args []string) int {
 	case "install":
 		err = installService(paths)
 	case "uninstall":
-		err = uninstallService()
+		err = uninstallService(paths)
 	case "start":
 		err = startService(paths)
 	case "stop":
-		err = stopService()
+		err = stopService(paths)
 	case "restart":
 		err = restartService(paths)
 	case "status":
@@ -143,7 +145,7 @@ func parsePaths(command string, args []string) (appPaths, error) {
 
 func isMutation(command string) bool {
 	switch command {
-	case "install", "uninstall", "start", "stop", "restart", "update-core", "enable-autostart", "disable-autostart", "restore-system-proxy":
+	case "install", "uninstall", "start", "stop", "restart", "update-core", "enable-autostart", "disable-autostart":
 		return true
 	default:
 		return false

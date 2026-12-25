@@ -15,7 +15,11 @@ import 'config_management.dart'
         runtimeConfigGroups;
 import 'config_rule.dart';
 import 'rule_provider_management.dart'
-    show referencedRuleProvidersInConfigMap, runtimeConfigRuleProviders;
+    show
+        defaultHttpProviderProxyGroup,
+        referencedRuleProvidersInConfigMap,
+        runtimeConfigProxyProviders,
+        runtimeConfigRuleProviders;
 import 'proxy_chain.dart' show runtimeProxyChainComments;
 import 'subscription_links.dart';
 import 'subscription_network.dart';
@@ -98,6 +102,10 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
         'https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb',
   };
 
+  static const _configValidationTimeout = Duration(seconds: 60);
+  static const _maxDebugLogReadBytes = 128 * 1024;
+  static const _maxDebugLogReadLines = 600;
+
   String get _dataDir =>
       _dataDirOverride ??
       '${File(Platform.resolvedExecutable).parent.path}\\data';
@@ -108,6 +116,37 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   int _configWrites = 0;
   bool _deletingConfig = false;
   bool _startingService = false;
+  int _tempFileCounter = 0;
+  Future<void> _settingsQueue = Future<void>.value();
+  Future<void> _fileWriteQueue = Future<void>.value();
+
+  File _nextTempFile(String targetPath) => File(
+        '$targetPath.$pid.${DateTime.now().microsecondsSinceEpoch}.${++_tempFileCounter}.tmp',
+      );
+
+  Future<T> _serializeSettings<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _settingsQueue = _settingsQueue.catchError((_) {}).then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    return completer.future;
+  }
+
+  Future<T> _serializeFileWrite<T>(Future<T> Function() action) {
+    final completer = Completer<T>();
+    _fileWriteQueue = _fileWriteQueue.catchError((_) {}).then((_) async {
+      try {
+        completer.complete(await action());
+      } catch (error, stack) {
+        completer.completeError(error, stack);
+      }
+    });
+    return completer.future;
+  }
 
   String get _configPath => '$_dataDir\\config.yaml';
   String get _serviceExe =>
@@ -135,15 +174,22 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
     return decoded;
   }
 
-  Future<void> _writeSettings(Map<String, dynamic> settings) async {
+  Future<void> _writeSettingsUnlocked(Map<String, dynamic> settings) async {
     await _ensureDirectories();
-    final temporary = File('$_settingsPath.tmp');
-    await temporary.writeAsString(
-      const JsonEncoder.withIndent('  ').convert(settings),
-      flush: true,
-    );
-    await temporary.rename(_settingsPath);
+    final temporary = _nextTempFile(_settingsPath);
+    try {
+      await temporary.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(settings),
+        flush: true,
+      );
+      await temporary.rename(_settingsPath);
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
   }
+
+  Future<void> _writeSettings(Map<String, dynamic> settings) =>
+      _serializeSettings(() => _writeSettingsUnlocked(settings));
 
   Future<Map<String, dynamic>> _readSettings() async {
     final current = await _readJsonMap(File(_settingsPath));
@@ -157,11 +203,14 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
     return legacy;
   }
 
-  Future<void> _updateSettings(Map<String, dynamic> changes) async {
-    final settings = await _readSettings()
-      ..addAll(changes);
-    await _writeSettings(settings);
-  }
+  Future<void> _updateSettings(Map<String, dynamic> changes) =>
+      _serializeSettings(() async {
+        final settings = await _readJsonMap(File(_settingsPath)) ??
+            await _readJsonMap(File(_legacyStatePath)) ??
+            <String, dynamic>{};
+        settings.addAll(changes);
+        await _writeSettingsUnlocked(settings);
+      });
 
   Future<Map<String, dynamic>>? _statusFlight;
   Future<Map<String, dynamic>> _status() {
@@ -484,6 +533,11 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   bool _hasProxyPortSetting(Map document) =>
       const ['mixed-port', 'port', 'socks-port'].any(document.containsKey);
 
+  bool _hasProxyGroupNamed(Object? groups, String name) {
+    if (groups is! List) return false;
+    return groups.any((item) => item is Map && '${item['name'] ?? ''}' == name);
+  }
+
   Future<void> _notifySystemProxyChanged() async {
     const script = r'''
 Add-Type @'
@@ -538,7 +592,8 @@ public static class WinInetProxy {
       }
       source ??= await File(_configPath).exists() ? File(_configPath) : null;
       if (source != null) {
-        await File(_configPath).writeAsString(
+        await _replaceConfig(
+          File(_configPath),
           _runtimeConfig(
             await source.readAsString(),
             mode,
@@ -546,7 +601,6 @@ public static class WinInetProxy {
             bypassLanEnabled: preferences.bypassLanEnabled,
             connection: preferences.connection,
           ),
-          flush: true,
         );
       }
       await _updateSettings(<String, dynamic>{
@@ -638,7 +692,8 @@ public static class WinInetProxy {
     final mode =
         state['networkMode'] == 'tun' ? NetworkMode.tun : NetworkMode.proxy;
     final preferences = _runtimePreferencesFromState(state);
-    await File(_configPath).writeAsString(
+    await _replaceConfig(
+      File(_configPath),
       _runtimeConfig(
         content,
         mode,
@@ -646,7 +701,6 @@ public static class WinInetProxy {
         bypassLanEnabled: preferences.bypassLanEnabled,
         connection: preferences.connection,
       ),
-      flush: true,
     );
   }
 
@@ -884,12 +938,19 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       if (rules != null) editor.update(['rules'], rules);
       final groups = runtimeConfigGroups(document['proxy-groups']);
       if (groups != null) editor.update(['proxy-groups'], groups);
+      final effectiveGroups = groups ?? document['proxy-groups'];
+      final defaultProviderProxy =
+          _hasProxyGroupNamed(effectiveGroups, defaultHttpProviderProxyGroup)
+              ? defaultHttpProviderProxyGroup
+              : null;
       final ruleProviders = runtimeConfigRuleProviders(
         document['rule-providers'],
         requiredNames: referencedRuleProvidersInConfigMap(
           document,
           includeDisabledRules: false,
         ),
+        pruneUnreferenced: true,
+        defaultHttpProxy: defaultProviderProxy,
       );
       if (ruleProviders != null) {
         if (ruleProviders.isEmpty) {
@@ -898,15 +959,25 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           editor.update(['rule-providers'], ruleProviders);
         }
       }
+      final proxyProviders = runtimeConfigProxyProviders(
+        document['proxy-providers'],
+        defaultHttpProxy: defaultProviderProxy,
+      );
+      if (proxyProviders != null) {
+        editor.update(['proxy-providers'], proxyProviders);
+      }
       if (document['geox-url'] == null) {
         editor.update(['geox-url'], _defaultGeoxUrl);
       }
       if (document.containsKey(configGroupDefaultsVersionKey)) {
         editor.remove([configGroupDefaultsVersionKey]);
       }
-      editor.update(<Object>['external-controller'],
-          connection?.controller ?? CoreConnectionSettings.defaultController);
-      editor.update(<Object>['secret'], connection?.secret ?? '');
+      final effectiveConnection = connection ?? const CoreConnectionSettings();
+      editor.update(
+          <Object>['external-controller'], effectiveConnection.controller);
+      editor.update(<Object>['secret'], effectiveConnection.secret);
+      editor.update(<Object>['external-controller-cors'],
+          effectiveConnection.corsConfig());
       if (connection != null) {
         editor.update(<Object>['mixed-port'], connection.mixedPort);
         for (final key in ['port', 'socks-port']) {
@@ -987,12 +1058,18 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     if (rules != null) runtime['rules'] = rules;
     final groups = runtimeConfigGroups(runtime['proxy-groups']);
     if (groups != null) runtime['proxy-groups'] = groups;
+    final defaultProviderProxy = _hasProxyGroupNamed(
+            runtime['proxy-groups'], defaultHttpProviderProxyGroup)
+        ? defaultHttpProviderProxyGroup
+        : null;
     final ruleProviders = runtimeConfigRuleProviders(
       runtime['rule-providers'],
       requiredNames: referencedRuleProvidersInConfigMap(
         runtime,
         includeDisabledRules: false,
       ),
+      pruneUnreferenced: true,
+      defaultHttpProxy: defaultProviderProxy,
     );
     if (ruleProviders != null) {
       if (ruleProviders.isEmpty) {
@@ -1001,13 +1078,21 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         runtime['rule-providers'] = ruleProviders;
       }
     }
+    final proxyProviders = runtimeConfigProxyProviders(
+      runtime['proxy-providers'],
+      defaultHttpProxy: defaultProviderProxy,
+    );
+    if (proxyProviders != null) {
+      runtime['proxy-providers'] = proxyProviders;
+    }
     if (runtime['geox-url'] == null) {
       runtime['geox-url'] = Map<String, String>.from(_defaultGeoxUrl);
     }
     runtime.remove(configGroupDefaultsVersionKey);
-    runtime['external-controller'] =
-        connection?.controller ?? CoreConnectionSettings.defaultController;
-    runtime['secret'] = connection?.secret ?? '';
+    final effectiveConnection = connection ?? const CoreConnectionSettings();
+    runtime['external-controller'] = effectiveConnection.controller;
+    runtime['secret'] = effectiveConnection.secret;
+    runtime['external-controller-cors'] = effectiveConnection.corsConfig();
     if (connection != null) {
       runtime['mixed-port'] = connection.mixedPort;
       for (final key in ['port', 'socks-port']) {
@@ -1082,9 +1167,10 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       }
       final content = await source.readAsString();
       await _requireConfigStopped();
-      await File(
-        _configPath,
-      ).writeAsString(await _runtimeConfigForCurrentMode(content));
+      await _replaceConfig(
+        File(_configPath),
+        await _runtimeConfigForCurrentMode(content),
+      );
       await _updateSettings(<String, dynamic>{
         'activeProfile': id,
         'activeMihomoProfile': id,
@@ -1239,20 +1325,54 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   Future<void> _validateSavedConfig(String runtime) async {
-    final candidate = File(
-      '$_dataDir\\validate-${DateTime.now().microsecondsSinceEpoch}.yaml',
-    );
+    final candidate = _nextTempFile('$_dataDir\\validate.yaml');
     try {
       await candidate.writeAsString(runtime, flush: true);
       final executable =
           '${File(Platform.resolvedExecutable).parent.path}\\mihomo.exe';
       final arguments = <String>['-t', '-d', _dataDir, '-f', candidate.path];
-      final result =
-          await (_serviceProcessRunner?.call(executable, arguments) ??
-              Process.run(executable, arguments, workingDirectory: _dataDir));
+      late final ProcessResult result;
+      if (_serviceProcessRunner != null) {
+        try {
+          result = await _serviceProcessRunner(executable, arguments)
+              .timeout(_configValidationTimeout);
+        } on TimeoutException {
+          throw const FormatException('配置校验超时（60 秒），原配置未修改');
+        }
+      } else {
+        final process = await Process.start(
+          executable,
+          arguments,
+          workingDirectory: _dataDir,
+          runInShell: false,
+          environment: const <String, String>{
+            'GOGC': '30',
+            'GOMEMLIMIT': '64MiB',
+          },
+        );
+        final stdoutFuture = utf8.decodeStream(process.stdout);
+        final stderrFuture = utf8.decodeStream(process.stderr);
+        try {
+          final values = await Future.wait<Object>(
+            [process.exitCode, stdoutFuture, stderrFuture],
+          ).timeout(_configValidationTimeout);
+          result = ProcessResult(
+            process.pid,
+            values[0] as int,
+            values[1],
+            values[2],
+          );
+        } on TimeoutException {
+          process.kill(ProcessSignal.sigkill);
+          throw const FormatException('配置校验超时（60 秒），原配置未修改');
+        }
+      }
       if (result.exitCode != 0) {
+        final details = redactSensitiveLogText(
+          '${result.stdout}\n${result.stderr}'.trim(),
+        );
         throw FormatException(
-          '运行配置校验失败（行号对应生成的运行配置）：\n${result.stdout}\n${result.stderr}',
+          '运行配置校验失败（行号对应生成的运行配置）：\n$details',
         );
       }
     } finally {
@@ -1260,17 +1380,18 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     }
   }
 
-  Future<void> _replaceConfig(File target, String content) async {
-    content = normalizeYamlPaths(content);
-    final temporary = File('${target.path}.tmp');
-    try {
-      await temporary.writeAsString(content, flush: true);
-      if (await target.exists()) await target.copy('${target.path}.bak');
-      await temporary.rename(target.path);
-    } finally {
-      if (await temporary.exists()) await temporary.delete();
-    }
-  }
+  Future<void> _replaceConfig(File target, String content) =>
+      _serializeFileWrite(() async {
+        content = normalizeYamlPaths(content);
+        final temporary = _nextTempFile(target.path);
+        try {
+          await temporary.writeAsString(content, flush: true);
+          if (await target.exists()) await target.copy('${target.path}.bak');
+          await temporary.rename(target.path);
+        } finally {
+          if (await temporary.exists()) await temporary.delete();
+        }
+      });
 
   @override
   Future<List<ConfigProfile>> renameConfig({
@@ -1398,8 +1519,13 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     }
     final file = File('$_logsDir\\$id');
     if (!await file.exists()) return '暂无日志内容。';
-    final content = await file.readAsString();
-    return content.isEmpty ? '暂无日志内容。' : content;
+    final tail = await readLogTail(
+      file,
+      maxBytes: _maxDebugLogReadBytes,
+      maxLines: _maxDebugLogReadLines,
+    );
+    if (tail.isEmpty) return '暂无日志内容。';
+    return redactSensitiveLogText(tail);
   }
 
   @override
@@ -1414,6 +1540,29 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   @override
   Future<void> setDebugLoggingEnabled(bool enabled) =>
       _updateSettings(<String, dynamic>{'debugLoggingEnabled': enabled});
+  @override
+  Future<String> getCoreMemoryProfile() async {
+    final raw =
+        ((await _readSettings())['coreMemoryProfile']?.toString() ?? 'low')
+            .trim()
+            .toLowerCase();
+    return switch (raw) {
+      'balanced' => 'balanced',
+      'performance' => 'performance',
+      _ => 'low',
+    };
+  }
+
+  @override
+  Future<void> setCoreMemoryProfile(String profile) {
+    final normalized = switch (profile.trim().toLowerCase()) {
+      'balanced' => 'balanced',
+      'performance' => 'performance',
+      _ => 'low',
+    };
+    return _updateSettings(<String, dynamic>{'coreMemoryProfile': normalized});
+  }
+
   @override
   Future<void> clearDebugLogs() async {
     for (final name in const <String>[
@@ -2069,4 +2218,95 @@ class _RuntimePreferences {
   final bool ipv6Enabled;
   final bool bypassLanEnabled;
   final CoreConnectionSettings? connection;
+}
+
+final _redactAuthHeader = RegExp(
+  r'''(authorization\s*[:=]\s*(?:bearer|basic)\s+)[^\s"',;]+''',
+  caseSensitive: false,
+);
+final _redactUrlCreds =
+    RegExp(r'(https?://|socks5h?://)([^/\s:@]+):([^/\s@]+)@');
+final _redactQuerySecrets = RegExp(
+  r'''([?&](?:token|password|passwd|pwd|secret|key|auth|access_token|api_key)=)[^&\s"'#]+''',
+  caseSensitive: false,
+);
+final _redactJsonSecrets = RegExp(
+  r'("(?:secret|password|passwd|uuid|token|authorization)"\s*:\s*")([^"]*)(")',
+  caseSensitive: false,
+);
+final _redactYamlSecrets = RegExp(
+  r'^(\s*(?:secret|password|passwd|uuid|token|private-key)\s*:\s*)(.+?)\s*$',
+  caseSensitive: false,
+  multiLine: true,
+);
+final _redactInlineSecrets = RegExp(
+  r'''(\b(?:secret|password|passwd|uuid|token|private-key)\s*[:=]\s*)(?:'([^']+)'|"([^"]+)"|([^\s"',;]+))''',
+  caseSensitive: false,
+);
+
+String redactSensitiveLogText(String text) {
+  if (text.isEmpty) return text;
+  var redacted = text.replaceAllMapped(
+    _redactAuthHeader,
+    (m) => '${m.group(1)}<redacted>',
+  );
+  redacted = redacted.replaceAllMapped(
+    _redactUrlCreds,
+    (m) => '${m.group(1)}${m.group(2)}:<redacted>@',
+  );
+  redacted = redacted.replaceAllMapped(
+    _redactQuerySecrets,
+    (m) => '${m.group(1)}<redacted>',
+  );
+  redacted = redacted.replaceAllMapped(
+    _redactJsonSecrets,
+    (m) => '${m.group(1)}<redacted>${m.group(3)}',
+  );
+  redacted = redacted.replaceAllMapped(_redactYamlSecrets, (m) {
+    final value = m.group(2)!.trim().replaceAll(RegExp(r'''^['"]|['"]$'''), '');
+    if (value.isEmpty) return m.group(0)!;
+    return '${m.group(1)}<redacted>';
+  });
+  redacted = redacted.replaceAllMapped(
+    _redactInlineSecrets,
+    (m) => '${m.group(1)}<redacted>',
+  );
+  return redacted;
+}
+
+Future<String> readLogTail(
+  File file, {
+  int maxBytes = 128 * 1024,
+  int maxLines = 600,
+}) async {
+  final raf = await file.open(mode: FileMode.read);
+  try {
+    final length = await raf.length();
+    if (length <= 0) return '';
+    final truncated = length > maxBytes;
+    final toRead = truncated ? maxBytes : length;
+    await raf.setPosition(length - toRead);
+    final bytes = await raf.read(toRead);
+    var start = 0;
+    if (truncated) {
+      while (start < bytes.length && (bytes[start] & 0xc0) == 0x80) {
+        start++;
+      }
+    }
+    var text = utf8.decode(
+      start == 0 ? bytes : bytes.sublist(start),
+      allowMalformed: true,
+    );
+    if (truncated) {
+      final firstNewline = text.indexOf('\n');
+      if (firstNewline >= 0 && firstNewline + 1 < text.length) {
+        text = text.substring(firstNewline + 1);
+      }
+    }
+    final lines = const LineSplitter().convert(text);
+    if (lines.length <= maxLines) return text;
+    return lines.sublist(lines.length - maxLines).join('\n');
+  } finally {
+    await raf.close();
+  }
 }

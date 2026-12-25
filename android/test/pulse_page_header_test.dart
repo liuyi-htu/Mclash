@@ -166,7 +166,8 @@ void main() {
           find.descendant(
               of: card, matching: find.byType(CircularProgressIndicator)),
           state.$2 ? findsOneWidget : findsNothing);
-      final decoration = tester.widget<Container>(card).decoration! as BoxDecoration;
+      final decoration =
+          tester.widget<Container>(card).decoration! as BoxDecoration;
       final scheme = Theme.of(tester.element(card)).colorScheme;
       expect(decoration.color, scheme.surfaceContainerLow);
       expect(
