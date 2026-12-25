@@ -84,6 +84,49 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('ignores small accidental pulls within activation deadzone',
+      (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(_harness(
+      glass: true,
+      style: InterfaceStyle.mclash,
+      onRefresh: () async {
+        calls++;
+      },
+    ));
+    final micro1 = await tester.startGesture(const Offset(200, 180));
+    await micro1.moveBy(const Offset(0, 72));
+    await tester.pump();
+    expect(
+        find.byKey(const ValueKey('mclash-refresh-glass-pill')), findsNothing);
+    await micro1.up();
+    await tester.pumpAndSettle();
+
+    final micro2 = await tester.startGesture(const Offset(200, 180));
+    await micro2.moveBy(const Offset(0, 72));
+    await tester.pump();
+    expect(
+        find.byKey(const ValueKey('mclash-refresh-glass-pill')), findsNothing);
+
+    await micro2.moveBy(const Offset(0, 60));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('mclash-refresh-glass-pill')),
+        findsOneWidget);
+    await micro2.up();
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.byType(ListView), const Offset(0, -140));
+    await tester.pumpAndSettle();
+    final scrollBack = await tester.startGesture(const Offset(200, 180));
+    await scrollBack.moveBy(const Offset(0, 320));
+    await tester.pump();
+    expect(
+        find.byKey(const ValueKey('mclash-refresh-glass-pill')), findsNothing);
+    await scrollBack.up();
+    await tester.pumpAndSettle();
+    expect(calls, 0);
+  });
+
   testWidgets('releasing below threshold does not trigger onRefresh',
       (tester) async {
     var calls = 0;

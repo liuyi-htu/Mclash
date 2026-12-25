@@ -40,7 +40,6 @@ func newCoreUpdateHTTPClient(state, config string) (*http.Client, error) {
 	transport.TLSHandshakeTimeout = 60 * time.Second
 	transport.ResponseHeaderTimeout = 60 * time.Second
 	switch state {
-	case "stopped", "not_installed":
 	case "running":
 		scheme := "socks5"
 		port := configProxyPort(config, "mixed-port", "socks-port")
@@ -55,6 +54,8 @@ func newCoreUpdateHTTPClient(state, config string) (*http.Client, error) {
 			Scheme: scheme,
 			Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
 		})
+	case "stopped", "not_installed":
+		return nil, fmt.Errorf("请先开启代理，再检查或更新内核")
 	default:
 		return nil, fmt.Errorf("代理状态不可用，请稍后重试")
 	}

@@ -8,8 +8,8 @@ InputDecoration managementFieldDecoration(BuildContext context, String label) {
   final colors = Theme.of(context).colorScheme;
   final standard = InterfaceTheme.isStandard(context);
   final dark = Theme.of(context).brightness == Brightness.dark;
-  final glass = !standard &&
-      (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
+  final glass =
+      !standard && (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
   OutlineInputBorder outline(Color color, {double width = 1}) =>
       OutlineInputBorder(
         borderRadius: BorderRadius.circular(standard ? 4 : 14),

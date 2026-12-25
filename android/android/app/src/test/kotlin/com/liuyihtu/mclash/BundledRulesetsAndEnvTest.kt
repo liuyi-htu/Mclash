@@ -8,24 +8,32 @@ import java.io.FileNotFoundException
 import java.nio.file.Files
 
 class BundledRulesetsAndEnvTest {
-    @Test fun installsAllEightRulesetsWithoutOverwritingExistingCache() {
+    @Test fun installsAllEightRulesetsAndRestoresCorruptedCacheWithoutOverwritingValidCache() {
         val home = Files.createTempDirectory("bundled-mrs-").toFile()
         try {
             val rulesetDir = File(home, "ruleset").apply { mkdirs() }
+            val validCachedBytes = MRS_ZSTD_MAGIC + "cached-content".toByteArray()
             val cached = File(rulesetDir, "geosite-cn.mrs").apply {
-                writeBytes("cached-content".toByteArray())
+                writeBytes(validCachedBytes)
             }
             val empty = File(rulesetDir, "geoip-cn.mrs").apply {
                 writeBytes(ByteArray(0))
             }
+            val corrupted = File(rulesetDir, "geosite-non-cn.mrs").apply {
+                writeBytes("<html>502 Bad Gateway</html>".toByteArray())
+            }
             BundledRulesets.installFrom(home) { fileName ->
                 if (fileName == "geosite-google.mrs") throw FileNotFoundException(fileName)
-                ByteArrayInputStream("asset-$fileName".toByteArray())
+                ByteArrayInputStream(MRS_ZSTD_MAGIC + "asset-$fileName".toByteArray())
             }
             assertEquals(8, BundledRulesets.DEFAULT_FILES.size)
-            assertEquals("cached-content", cached.readText())
-            assertEquals("asset-geoip-cn.mrs", empty.readText())
-            assertEquals("asset-geosite-ai.mrs", File(rulesetDir, "geosite-ai.mrs").readText())
+            assertArrayEquals(validCachedBytes, cached.readBytes())
+            assertArrayEquals(MRS_ZSTD_MAGIC + "asset-geoip-cn.mrs".toByteArray(), empty.readBytes())
+            assertArrayEquals(MRS_ZSTD_MAGIC + "asset-geosite-non-cn.mrs".toByteArray(), corrupted.readBytes())
+            assertArrayEquals(
+                MRS_ZSTD_MAGIC + "asset-geosite-ai.mrs".toByteArray(),
+                File(rulesetDir, "geosite-ai.mrs").readBytes(),
+            )
             assertFalse(File(rulesetDir, "geosite-google.mrs").exists())
         } finally {
             home.deleteRecursively()

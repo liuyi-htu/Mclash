@@ -19,3 +19,13 @@ func TestControllerIpv6AndLegacyFallback(t *testing.T) {
 		t.Fatal("legacy controller changed")
 	}
 }
+
+func TestControllerRejectsNonLoopbackHost(t *testing.T) {
+	for _, host := range []string{"192.168.1.5:9090", "8.8.8.8:9090", "evil.example:9090"} {
+		if _, _, err := controllerRequestFromSettings(map[string]any{
+			"runtimeController": map[string]any{"controller": host, "secret": "s"},
+		}, "fallback"); err == nil {
+			t.Fatalf("expected non-loopback host %q to be rejected", host)
+		}
+	}
+}

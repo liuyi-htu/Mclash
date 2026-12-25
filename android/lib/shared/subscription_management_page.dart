@@ -42,6 +42,7 @@ class _SubscriptionManagementPageState
 
   Future<void> _change(Future<ConfigProfile?> Function() action,
       {String? updatingLink}) async {
+    if (_working) return;
     setState(() {
       _working = true;
       _updatingLink = updatingLink;

@@ -6,8 +6,8 @@ redir-port: 7891
 tproxy-port: 1536
 ipv6: false
 mode: rule
-allow-lan: true
-bind-address: "*"
+allow-lan: false
+bind-address: "127.0.0.1"
 
 disable-keep-alive: true
 unified-delay: true
@@ -28,11 +28,12 @@ geox-url:
   geosite: "https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/geosite.dat"
   mmdb: "https://v6.gh-proxy.org/https://github.com/MetaCubeX/meta-rules-dat/releases/download/latest/country.mmdb"
 
-external-controller: 0.0.0.0:9090
+external-controller: 127.0.0.1:9090
 external-controller-cors:
   allow-origins:
-    - "*"
-  allow-private-network: true
+    - "http://127.0.0.1:9090"
+    - "http://localhost:9090"
+  allow-private-network: false
 
 sniffer:
   enable: true
@@ -141,6 +142,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs"
     path: ./ruleset/geosite-ai.mrs
+    proxy: 🌍 国外
     interval: 86400
   geosite-youtube:
     type: http
@@ -148,6 +150,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/youtube.mrs"
     path: ./ruleset/geosite-youtube.mrs
+    proxy: 🌍 国外
     interval: 86400
   geosite-telegram:
     type: http
@@ -155,6 +158,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/telegram.mrs"
     path: ./ruleset/geosite-telegram.mrs
+    proxy: 🌍 国外
     interval: 86400
   geoip-telegram:
     type: http
@@ -162,6 +166,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/telegram.mrs"
     path: ./ruleset/geoip-telegram.mrs
+    proxy: 🌍 国外
     interval: 86400
   geosite-google:
     type: http
@@ -169,6 +174,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/google.mrs"
     path: ./ruleset/geosite-google.mrs
+    proxy: 🌍 国外
     interval: 86400
   geosite-cn:
     type: http
@@ -176,6 +182,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs"
     path: ./ruleset/geosite-cn.mrs
+    proxy: 🌍 国外
     interval: 86400
   geosite-non-cn:
     type: http
@@ -183,6 +190,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/geolocation-!cn.mrs"
     path: ./ruleset/geosite-non-cn.mrs
+    proxy: 🌍 国外
     interval: 86400
   geoip-cn:
     type: http
@@ -190,6 +198,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs"
     path: ./ruleset/geoip-cn.mrs
+    proxy: 🌍 国外
     interval: 86400
   geosite-ads:
     type: http
@@ -197,6 +206,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ads-all.mrs"
     path: ./ruleset/geosite-ads.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-github:
@@ -205,6 +215,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/github.mrs"
     path: ./ruleset/geosite-github.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-microsoft-cn:
@@ -213,6 +224,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/microsoft@cn.mrs"
     path: ./ruleset/geosite-microsoft-cn.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-apple-cn:
@@ -221,6 +233,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/apple@cn.mrs"
     path: ./ruleset/geosite-apple-cn.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-steam-cn:
@@ -229,6 +242,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/steam@cn.mrs"
     path: ./ruleset/geosite-steam-cn.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-steam:
@@ -237,6 +251,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/steam.mrs"
     path: ./ruleset/geosite-steam.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-tiktok:
@@ -245,6 +260,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/tiktok.mrs"
     path: ./ruleset/geosite-tiktok.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-netflix:
@@ -253,6 +269,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/netflix.mrs"
     path: ./ruleset/geosite-netflix.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-spotify:
@@ -261,6 +278,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/spotify.mrs"
     path: ./ruleset/geosite-spotify.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-twitter:
@@ -269,6 +287,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/twitter.mrs"
     path: ./ruleset/geosite-twitter.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-facebook:
@@ -277,6 +296,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/facebook.mrs"
     path: ./ruleset/geosite-facebook.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-instagram:
@@ -285,6 +305,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/instagram.mrs"
     path: ./ruleset/geosite-instagram.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
   geosite-discord:
@@ -293,6 +314,7 @@ rule-providers:
     format: mrs
     url: "https://v6.gh-proxy.org/https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/discord.mrs"
     path: ./ruleset/geosite-discord.mrs
+    proxy: 🌍 国外
     interval: 86400
     mclash-disabled: true
 

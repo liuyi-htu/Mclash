@@ -12,16 +12,29 @@ internal object MihomoProcess {
     internal const val LOW_MEMORY_GOGC = "30"
     internal const val LOW_MEMORY_GOMEMLIMIT = "64MiB"
 
-    internal fun applyLowMemoryEnv(env: MutableMap<String, String>) {
-        env["GOGC"] = LOW_MEMORY_GOGC
-        env["GOMEMLIMIT"] = LOW_MEMORY_GOMEMLIMIT
+    internal fun memoryProfileEnv(profile: String): Pair<String, String> =
+        when (AppPreferences.normalizeMemoryProfile(profile)) {
+            AppPreferences.MEMORY_PROFILE_BALANCED -> "50" to "128MiB"
+            AppPreferences.MEMORY_PROFILE_PERFORMANCE -> "100" to "256MiB"
+            else -> LOW_MEMORY_GOGC to LOW_MEMORY_GOMEMLIMIT
+        }
+
+    internal fun applyMemoryProfileEnv(env: MutableMap<String, String>, profile: String) {
+        val (gogc, limit) = memoryProfileEnv(profile)
+        env["GOGC"] = gogc
+        env["GOMEMLIMIT"] = limit
     }
+
+    internal fun applyLowMemoryEnv(env: MutableMap<String, String>) =
+        applyMemoryProfileEnv(env, AppPreferences.MEMORY_PROFILE_LOW)
 
     private var errorReader: Thread? = null
     private val recentErrors = java.util.ArrayDeque<String>()
 
     @Volatile
     private var process: Process? = null
+    @Volatile
+    private var processPid: Int? = null
     private var processCommand: List<String>? = null
 
     @Synchronized
@@ -73,7 +86,7 @@ internal object MihomoProcess {
         )
             .directory(home)
             .redirectErrorStream(true)
-        applyLowMemoryEnv(processBuilder.environment())
+        applyMemoryProfileEnv(processBuilder.environment(), preferences.coreMemoryProfile)
 
         processBuilder.redirectOutput(
             if (debugLoggingEnabled) {
@@ -88,6 +101,7 @@ internal object MihomoProcess {
         val next = processBuilder.start()
         process = next
         processCommand = processBuilder.command().toList()
+        processPid = extractProcessPid(next, processCommand!!)
         if (!debugLoggingEnabled) {
             errorReader = Thread({
                 runCatching {
@@ -167,12 +181,14 @@ internal object MihomoProcess {
             prepareRuntimeConfig(source, home, AppPreferences(context).vpnIpv6Enabled, false, candidate, AppPreferences(context).coreConnectionSettings)
             val binary = File(context.applicationInfo.nativeLibraryDir, "libmihomo.so")
             validatorCommand = listOf(binary.absolutePath, "-t", "-d", home.absolutePath, "-f", candidate.absolutePath)
-            validator = ProcessBuilder(validatorCommand)
-                .directory(home).redirectErrorStream(true).redirectOutput(diagnostics).start()
+            val validatorBuilder = ProcessBuilder(validatorCommand)
+                .directory(home).redirectErrorStream(true).redirectOutput(diagnostics)
+            applyMemoryProfileEnv(validatorBuilder.environment(), AppPreferences(context).coreMemoryProfile)
+            validator = validatorBuilder.start()
             check(validator.waitFor(CONFIG_VALIDATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "配置校验超时，原配置未修改" }
             check(validator.exitValue() == 0) {
                 "运行配置校验失败（行号对应生成的运行配置，不是编辑器原文）：\n" +
-                    diagnostics.readText().takeLast(32768)
+                    redactSensitiveText(readTailLines(diagnostics, 200, maxBytes = 32768))
             }
         } finally {
             try {
@@ -195,7 +211,24 @@ internal object MihomoProcess {
         errorReader?.join(1000)
         errorReader = null
         process = null
+        processPid = null
         processCommand = null
+        CoreResourceStats.reset()
+    }
+
+    internal fun currentPid(): Int? = if (process?.isAlive == true) processPid else null
+
+    private fun extractProcessPid(target: Process, command: List<String>): Int? {
+        val fromText = Regex("""pid=(\d+)""").find(target.toString())?.groupValues?.get(1)?.toIntOrNull()
+        if (fromText != null && fromText > 0) return fromText
+        return runCatching {
+            AndroidProcessTermination.findOwnedChild(
+                File("/proc"),
+                android.os.Process.myPid(),
+                android.os.Process.myUid(),
+                command,
+            ).pid
+        }.getOrNull()
     }
 
     fun runningConnection(context: Context): CoreConnectionSettings = CoreConnectionSettings.fromRuntime(File(context.filesDir, "mihomo/runtime.yaml"))
@@ -247,34 +280,38 @@ internal object MihomoProcess {
         val ipv6Adjusted = overrideDnsIpv6(original, ipv6Enabled)
         val filtered = removeTopLevelKeys(ipv6Adjusted, controlledKeys).trimEnd()
 
-        val runtime = output
-        runtime.writeText(
-            buildString {
-                append(filtered)
-                if (filtered.isNotEmpty()) append('\n')
-                append(
-                    """
-                    # Injected by Mclash for Android VpnService.
-                    mixed-port: ${connection.mixedPort}
-                    allow-lan: false
-                    ipv6: $ipv6Enabled
-                    bind-address: 127.0.0.1
-                    log-level: ${if (debugLoggingEnabled) "debug" else "error"}
-                    external-controller: '${connection.controller}'
-                    secret: '${connection.secret.replace("'", "''")}'
-                    external-ui: dashboard
-                    external-controller-cors:
-                      allow-origins:
-                        - '*'
-                      allow-private-network: true
-                    """.trimIndent(),
-                )
-                append('\n')
-            },
-            Charsets.UTF_8,
-        )
-        runtime.writeText(VpnDnsRuntime.build(runtime.readText(Charsets.UTF_8), ipv6Enabled), Charsets.UTF_8)
-        return runtime
+        val cors = connection.corsConfig()
+        val corsOrigins = (cors["allow-origins"] as List<*>)
+            .joinToString("\n") { "    - '${it.toString().replace("'", "''")}'" }
+        val corsPrivate = cors["allow-private-network"]
+        val staged = buildString {
+            append(filtered)
+            if (filtered.isNotEmpty()) append('\n')
+            append(
+                """
+                # Injected by Mclash for Android VpnService.
+                mixed-port: ${connection.mixedPort}
+                allow-lan: false
+                ipv6: $ipv6Enabled
+                bind-address: 127.0.0.1
+                log-level: ${if (debugLoggingEnabled) "debug" else "error"}
+                external-controller: '${connection.controller}'
+                secret: '${connection.secret.replace("'", "''")}'
+                external-ui: dashboard
+                external-controller-cors:
+                  allow-origins:
+                """.trimIndent(),
+            )
+            append('\n')
+            append(corsOrigins)
+            append('\n')
+            append("  allow-private-network: ")
+            append(corsPrivate)
+            append('\n')
+        }
+        val finalYaml = VpnDnsRuntime.build(staged, ipv6Enabled)
+        writeFileAtomically(output, finalYaml.toByteArray(Charsets.UTF_8))
+        return output
     }
 
     private fun overrideDnsIpv6(yaml: String, enabled: Boolean): String {
@@ -441,15 +478,15 @@ internal object MihomoProcess {
         if (!debugLoggingEnabled) {
             return synchronized(recentErrors) {
                 "本次启动错误（行号对应运行配置 runtime.yaml）：\n" +
-                    recentErrors.joinToString("\n").ifBlank { "内核未输出具体错误" }
+                    redactSensitiveText(recentErrors.joinToString("\n")).ifBlank { "内核未输出具体错误" }
             }
         }
         return runCatching {
-            val lines = logFile.readLines(Charsets.UTF_8).takeLast(40)
-            if (lines.isEmpty()) {
+            val tail = redactSensitiveText(readTailLines(logFile, 40, maxBytes = 32768))
+            if (tail.isBlank()) {
                 "mihomo.log 没有输出"
             } else {
-                "mihomo.log 最后 ${lines.size} 行（行号对应运行配置 runtime.yaml）：\n${lines.joinToString("\n")}"
+                "mihomo.log 最后 40 行（行号对应运行配置 runtime.yaml）：\n$tail"
             }
         }.getOrElse { error ->
             "无法读取 mihomo.log：${error.message}"

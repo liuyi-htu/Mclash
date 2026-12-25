@@ -35,6 +35,7 @@ class MclashRefreshIndicator extends StatefulWidget {
 
 class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
     with TickerProviderStateMixin {
+  static const _activationDeadzone = 80.0;
   static const _triggerOffset = 72.0;
   static const _maxPullOffset = 104.0;
   static const _glassHoldOffset = 54.0;
@@ -81,6 +82,7 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
   _RefreshPhase _phase = _RefreshPhase.idle;
   double _rawDrag = 0;
   double _pullOffset = 0;
+  bool _eligible = false;
   bool _dragging = false;
   bool _hapticFired = false;
   bool _pendingIdle = false;
@@ -99,14 +101,15 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
   }
 
   double _dampedOffset(double raw) {
-    if (raw <= 0) return 0;
-    return _maxPullOffset * (1 - math.exp(-raw / _dampingScale));
+    final effective = raw - _activationDeadzone;
+    if (effective <= 0) return 0;
+    return _maxPullOffset * (1 - math.exp(-effective / _dampingScale));
   }
 
   double _rawFromOffset(double offset) {
     if (offset <= 0) return 0;
     final ratio = (offset / _maxPullOffset).clamp(0.0, 0.999);
-    return -_dampingScale * math.log(1 - ratio);
+    return _activationDeadzone - _dampingScale * math.log(1 - ratio);
   }
 
   void _applyPull(double nextRaw) {
@@ -210,13 +213,14 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
       if (notification.dragDetails != null) {
         _pendingIdle = false;
         _offsetController.stop();
-        _rawDrag = _rawFromOffset(_pullOffset);
-        _dragging = true;
+        _eligible = notification.metrics.extentBefore <= 0.5 || _pullOffset > 0;
+        _rawDrag = _eligible ? _rawFromOffset(_pullOffset) : 0;
+        _dragging = _eligible;
       }
       return false;
     }
     if (notification is OverscrollNotification) {
-      if (notification.dragDetails != null) {
+      if (_eligible && notification.dragDetails != null) {
         if (notification.overscroll < 0) {
           _dragging = true;
           _applyPull(_rawDrag - notification.overscroll);
@@ -227,13 +231,17 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
       return false;
     }
     if (notification is ScrollUpdateNotification) {
-      if (notification.dragDetails != null) {
+      if (_eligible && notification.dragDetails != null) {
         final metrics = notification.metrics;
         if (metrics.pixels < metrics.minScrollExtent) {
           _dragging = true;
           _applyPull(metrics.minScrollExtent - metrics.pixels);
         } else if (_rawDrag > 0 && (notification.scrollDelta ?? 0) > 0) {
           _applyPull(_rawDrag - notification.scrollDelta!);
+        } else if (_rawDrag == 0 &&
+            metrics.pixels > metrics.minScrollExtent + 0.5) {
+          _eligible = false;
+          _dragging = false;
         }
       }
       return false;
@@ -243,11 +251,14 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
           _phase == _RefreshPhase.pulling ||
           _phase == _RefreshPhase.armed;
       _dragging = false;
+      _eligible = false;
       if (!wasActive) return false;
       if (_phase == _RefreshPhase.armed) {
         unawaited(_startRefresh());
       } else if (_pullOffset > 0 || _phase == _RefreshPhase.pulling) {
         unawaited(_animateOffsetTo(0, toIdle: true));
+      } else {
+        _rawDrag = 0;
       }
     }
     return false;

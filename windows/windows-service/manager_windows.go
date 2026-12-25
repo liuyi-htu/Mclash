@@ -22,6 +22,11 @@ type statusResult struct {
 }
 
 func installService(paths appPaths) error {
+	releaseLock, err := acquireCoreUpdateLock(paths)
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
 	manager, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -86,7 +91,12 @@ func installService(paths appPaths) error {
 	return nil
 }
 
-func uninstallService() error {
+func uninstallService(paths appPaths) error {
+	releaseLock, err := acquireCoreUpdateLock(paths)
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
 	manager, err := mgr.Connect()
 	if err != nil {
 		return err
@@ -114,10 +124,16 @@ func removeServiceByName(manager *mgr.Mgr, name string) error {
 }
 
 func startService(paths appPaths) error {
-	if err := paths.ensureDataDirs(); err != nil {
+	releaseLock, err := acquireCoreUpdateLock(paths)
+	if err != nil {
 		return err
 	}
-	if err := validateMihomoConfig(paths); err != nil {
+	defer releaseLock()
+	return startServiceUnlocked(paths)
+}
+
+func startServiceUnlocked(paths appPaths) error {
+	if err := paths.ensureDataDirs(); err != nil {
 		return err
 	}
 	manager, service, err := openService()
@@ -129,7 +145,8 @@ func startService(paths appPaths) error {
 	if err := service.Start(); err != nil {
 		return err
 	}
-	deadline := time.Now().Add(20 * time.Second)
+	// Coordinate with the 60s config validation timeout inside serviceHandler.Execute.
+	deadline := time.Now().Add(75 * time.Second)
 	for time.Now().Before(deadline) {
 		status, err := service.Query()
 		if err != nil {
@@ -139,6 +156,9 @@ func startService(paths appPaths) error {
 			return nil
 		}
 		if status.State == svc.Stopped {
+			if saved := readRuntimeState(paths); saved.Message != "" {
+				return fmt.Errorf("%s", saved.Message)
+			}
 			return fmt.Errorf("service stopped before reaching the running state")
 		}
 		time.Sleep(250 * time.Millisecond)
@@ -146,7 +166,16 @@ func startService(paths appPaths) error {
 	return fmt.Errorf("timed out waiting for service to start")
 }
 
-func stopService() error {
+func stopService(paths appPaths) error {
+	releaseLock, err := acquireCoreUpdateLock(paths)
+	if err != nil {
+		return err
+	}
+	defer releaseLock()
+	return stopServiceUnlocked()
+}
+
+func stopServiceUnlocked() error {
 	manager, service, err := openService()
 	if err != nil {
 		return err
@@ -157,10 +186,15 @@ func stopService() error {
 }
 
 func restartService(paths appPaths) error {
-	if err := stopService(); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not active") {
+	releaseLock, err := acquireCoreUpdateLock(paths)
+	if err != nil {
 		return err
 	}
-	return startService(paths)
+	defer releaseLock()
+	if err := stopServiceUnlocked(); err != nil && !strings.Contains(strings.ToLower(err.Error()), "not active") {
+		return err
+	}
+	return startServiceUnlocked(paths)
 }
 
 func openService() (*mgr.Mgr, *mgr.Service, error) {

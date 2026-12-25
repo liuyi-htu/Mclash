@@ -6,8 +6,17 @@ import java.io.File
 internal object RootSupervisor {
     const val PROTOCOL = "2"
 
-    fun script(directory: File, core: File, appUid: Int, tun: Boolean, ipv6: Boolean, connection: CoreConnectionSettings = CoreConnectionSettings()): String {
+    fun script(
+        directory: File,
+        core: File,
+        appUid: Int,
+        tun: Boolean,
+        ipv6: Boolean,
+        connection: CoreConnectionSettings = CoreConnectionSettings(),
+        memoryProfile: String = AppPreferences.MEMORY_PROFILE_LOW,
+    ): String {
         val home = RootShell.quote(directory.absolutePath)
+        val (gogc, memLimit) = MihomoProcess.memoryProfileEnv(memoryProfile)
         return """
             #!/system/bin/sh
             set -eu
@@ -93,13 +102,15 @@ internal object RootSupervisor {
                 stop_sharing
                 if [ "${'$'}cleaned" != 1 ]; then cleanup_routes || true; fi
                 stop_child "${'$'}core_pid" "${'$'}core_stamp" ${RootShell.quote(core.absolutePath)}
+                ${if (tun) "ip link del dev mclash0 2>/dev/null || true" else ""}
                 if [ -n "${'$'}logger_pid" ]; then stop_child "${'$'}logger_pid" "${'$'}logger_stamp" ./log-writer.sh; fi
                 rm -f ./log.pipe
                 rmdir ./daemon.lock || true
-                if [ -d ./ruleset ]; then
+                if [ -d ./ruleset ] && [ ! -L ./ruleset ]; then
+                    find ./ruleset -type l -delete 2>/dev/null || true
                     chown -R $appUid:$appUid ./ruleset 2>/dev/null || true
                     chmod 0755 ./ruleset 2>/dev/null || true
-                    chmod 0644 ./ruleset/* 2>/dev/null || true
+                    find ./ruleset -type f ! -type l -exec chmod 0644 {} + 2>/dev/null || true
                     ctx=${'$'}(ls -Zd . 2>/dev/null | awk '{print ${'$'}1}')
                     case "${'$'}ctx" in *:*:*) chcon -R "${'$'}ctx" ./ruleset 2>/dev/null || true ;; esac
                 fi
@@ -149,7 +160,7 @@ internal object RootSupervisor {
             printf '%s %s\n' "${'$'}logger_pid" "${'$'}logger_stamp" > ./logger.identity.tmp
             mv ./logger.identity.tmp ./logger.identity
             umask 022
-            GOGC=${MihomoProcess.LOW_MEMORY_GOGC} GOMEMLIMIT=${MihomoProcess.LOW_MEMORY_GOMEMLIMIT} ${RootShell.quote(core.absolutePath)} -d $home -f ${RootShell.quote(File(directory, "runtime.yaml").absolutePath)} > ./log.pipe 2>&1 &
+            GOGC=$gogc GOMEMLIMIT=$memLimit ${RootShell.quote(core.absolutePath)} -d $home -f ${RootShell.quote(File(directory, "runtime.yaml").absolutePath)} > ./log.pipe 2>&1 &
             core_pid=${'$'}!; core_stamp=${'$'}(proc_stamp "${'$'}core_pid")
             umask 077
             echo "${'$'}core_pid" > ./core.pid

@@ -56,8 +56,7 @@ void main() {
     addTearDown(tester.view.reset);
     var index = 0;
     final changes = <int>[];
-    final controller = AppearanceController()
-      ..preview(translucentBars: true);
+    final controller = AppearanceController()..preview(translucentBars: true);
     addTearDown(controller.dispose);
     final theme =
         buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash);

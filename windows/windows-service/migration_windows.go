@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -58,7 +57,11 @@ func migrateLegacyData(paths appPaths) error {
 			return fmt.Errorf("legacy data contains an unsupported file: %s", path)
 		}
 		if isPackagedDataFile(relative) {
-			if _, statErr := os.Stat(destination); statErr == nil {
+			if strings.HasSuffix(strings.ToLower(relative), ".mrs") {
+				if isValidMRSFile(destination) {
+					return nil
+				}
+			} else if _, statErr := os.Stat(destination); statErr == nil {
 				return nil
 			}
 		}
@@ -83,36 +86,5 @@ func isPackagedDataFile(relative string) bool {
 }
 
 func copyMigratedFile(source, destination string) error {
-	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		return err
-	}
-	input, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	temporary := destination + ".migration"
-	output, err := os.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(output, input)
-	closeErr := output.Close()
-	if copyErr != nil {
-		_ = os.Remove(temporary)
-		return copyErr
-	}
-	if closeErr != nil {
-		_ = os.Remove(temporary)
-		return closeErr
-	}
-	if err := os.Remove(destination); err != nil && !os.IsNotExist(err) {
-		_ = os.Remove(temporary)
-		return err
-	}
-	if err := os.Rename(temporary, destination); err != nil {
-		_ = os.Remove(temporary)
-		return err
-	}
-	return nil
+	return copyFileAtomic(source, destination)
 }

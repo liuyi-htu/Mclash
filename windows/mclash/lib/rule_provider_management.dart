@@ -4,6 +4,7 @@ import 'package:yaml_edit/yaml_edit.dart';
 import 'config_rule.dart';
 
 const ruleProviderDisabledKey = 'mclash-disabled';
+const defaultHttpProviderProxyGroup = '🌍 国外';
 
 String defaultRuleProviderPath(String name, String format) {
   final ext = switch (format) {
@@ -60,10 +61,19 @@ Map<String, Map<String, dynamic>> configRuleProviders(String content) {
 Map<String, dynamic>? runtimeConfigRuleProviders(
   Object? providers, {
   Set<String> requiredNames = const {},
+  bool pruneUnreferenced = false,
+  String? defaultHttpProxy,
 }) {
-  if (providers is! Map ||
-      !providers.values.any((value) =>
-          value is Map && value.containsKey(ruleProviderDisabledKey))) {
+  if (providers is! Map) return null;
+  final hasDisabledFlag = providers.values.any(
+      (value) => value is Map && value.containsKey(ruleProviderDisabledKey));
+  final needsDefaultProxy = defaultHttpProxy != null &&
+      defaultHttpProxy.isNotEmpty &&
+      providers.values.any((value) =>
+          value is Map &&
+          '${value['type'] ?? ''}'.toLowerCase() == 'http' &&
+          '${value['proxy'] ?? ''}'.trim().isEmpty);
+  if (!pruneUnreferenced && !hasDisabledFlag && !needsDefaultProxy) {
     return null;
   }
   dynamic plain(dynamic value) {
@@ -82,10 +92,60 @@ Map<String, dynamic>? runtimeConfigRuleProviders(
     final value = entry.value;
     if (value is! Map) {
       result[key] = plain(value);
-    } else if (isConfigRuleProviderEnabled(value) ||
-        requiredNames.contains(key)) {
-      result[key] = (plain(value) as Map<String, dynamic>)
+    } else if (pruneUnreferenced
+        ? requiredNames.contains(key)
+        : (isConfigRuleProviderEnabled(value) || requiredNames.contains(key))) {
+      final copy = (plain(value) as Map<String, dynamic>)
         ..remove(ruleProviderDisabledKey);
+      if (defaultHttpProxy != null &&
+          defaultHttpProxy.isNotEmpty &&
+          '${copy['type'] ?? ''}'.toLowerCase() == 'http' &&
+          '${copy['proxy'] ?? ''}'.trim().isEmpty) {
+        copy['proxy'] = defaultHttpProxy;
+      }
+      result[key] = copy;
+    }
+  }
+  return result;
+}
+
+Map<String, dynamic>? runtimeConfigProxyProviders(
+  Object? providers, {
+  String? defaultHttpProxy,
+}) {
+  if (providers is! Map ||
+      defaultHttpProxy == null ||
+      defaultHttpProxy.isEmpty) {
+    return null;
+  }
+  final needsUpdate = providers.values.any((value) =>
+      value is Map &&
+      '${value['type'] ?? ''}'.toLowerCase() == 'http' &&
+      '${value['proxy'] ?? ''}'.trim().isEmpty);
+  if (!needsUpdate) return null;
+  dynamic plain(dynamic value) {
+    if (value is Map) {
+      return {
+        for (final entry in value.entries) '${entry.key}': plain(entry.value)
+      };
+    }
+    if (value is List) return value.map(plain).toList();
+    return value;
+  }
+
+  final result = <String, dynamic>{};
+  for (final entry in providers.entries) {
+    final key = '${entry.key}';
+    final value = entry.value;
+    if (value is Map) {
+      final copy = plain(value) as Map<String, dynamic>;
+      if ('${copy['type'] ?? ''}'.toLowerCase() == 'http' &&
+          '${copy['proxy'] ?? ''}'.trim().isEmpty) {
+        copy['proxy'] = defaultHttpProxy;
+      }
+      result[key] = copy;
+    } else {
+      result[key] = plain(value);
     }
   }
   return result;

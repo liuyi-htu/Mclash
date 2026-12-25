@@ -396,7 +396,8 @@ class _MclashCollapsingHeader extends StatelessWidget {
     final titleTop = ui.lerpDouble(toolbarHeight, 0, collapse)!;
     final titleHeight =
         ui.lerpDouble(largeTitleBand - 12.0, toolbarHeight, collapse)!;
-    final horizontalCollapsed = actions.isNotEmpty ? 56.0 : 18.0;
+    final horizontalCollapsed =
+        actions.isEmpty ? 18.0 : (actions.length > 1 ? 104.0 : 56.0);
     final titleHorizontal = ui.lerpDouble(18.0, horizontalCollapsed, collapse)!;
     final titleAlignment =
         Alignment.lerp(Alignment.centerLeft, Alignment.center, collapse)!;
@@ -473,6 +474,10 @@ class PulseDashboard extends StatelessWidget {
       this.detail,
       this.downloadTotal,
       this.uploadTotal,
+      this.showCoreResources = false,
+      this.coreMemory,
+      this.coreCpu,
+      this.coreCpuPercent,
       required this.download,
       required this.upload,
       required this.mode,
@@ -480,9 +485,11 @@ class PulseDashboard extends StatelessWidget {
       required this.onToggle,
       required this.onMode,
       required this.onRefresh});
-  final bool running, busy, changingMode;
+  final bool running, busy, changingMode, showCoreResources;
   final String status, download, upload;
   final String? version, mode, detail, downloadTotal, uploadTotal;
+  final String? coreMemory, coreCpu;
+  final double? coreCpuPercent;
   final VoidCallback onToggle;
   final ValueChanged<String> onMode;
   final Future<void> Function() onRefresh;
@@ -708,23 +715,48 @@ class PulseDashboard extends StatelessWidget {
                       onChanged:
                           running && !busy && !changingMode ? onMode : null),
                   const SizedBox(height: 12),
-                  Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Expanded(
-                        child: _SpeedCard(
-                            label: '下载速度',
-                            value: download,
-                            total: downloadTotal == null
-                                ? null
-                                : '本次 $downloadTotal')),
-                    const SizedBox(width: 10),
-                    Expanded(
-                        child: _SpeedCard(
-                            label: '上传速度',
-                            value: upload,
-                            total: uploadTotal == null
-                                ? null
-                                : '本次 $uploadTotal')),
-                  ]),
+                  if (showCoreResources)
+                    IntrinsicHeight(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Expanded(
+                            child: _CompactSpeedCard(
+                              upload: upload,
+                              download: download,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: _CoreResourceCard(
+                              memory: coreMemory ?? '--',
+                              cpu: coreCpu ?? '--',
+                              cpuPercent: coreCpuPercent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                              child: _SpeedCard(
+                                  label: '下载速度',
+                                  value: download,
+                                  total: downloadTotal == null
+                                      ? null
+                                      : '本次 $downloadTotal')),
+                          const SizedBox(width: 10),
+                          Expanded(
+                              child: _SpeedCard(
+                                  label: '上传速度',
+                                  value: upload,
+                                  total: uploadTotal == null
+                                      ? null
+                                      : '本次 $uploadTotal')),
+                        ]),
                   const SizedBox(height: 12),
                 ]),
               ),
@@ -931,6 +963,125 @@ class _PulseModeControlState extends State<PulseModeControl> {
           );
         }),
       ),
+    );
+  }
+}
+
+class _CompactSpeedCard extends StatelessWidget {
+  const _CompactSpeedCard({required this.upload, required this.download});
+  final String upload, download;
+
+  @override
+  Widget build(BuildContext context) {
+    return Card(
+      key: const ValueKey('compact-speed-card'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('网速', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 10),
+            _CompactMetricRow(label: '上行', value: upload),
+            const SizedBox(height: 8),
+            _CompactMetricRow(label: '下行', value: download),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CoreResourceCard extends StatelessWidget {
+  const _CoreResourceCard({
+    required this.memory,
+    required this.cpu,
+    this.cpuPercent,
+  });
+  final String memory, cpu;
+  final double? cpuPercent;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final fraction =
+        cpuPercent == null ? null : (cpuPercent! / 100.0).clamp(0.0, 1.0);
+    return Card(
+      key: const ValueKey('core-resource-card'),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('资源占用', style: Theme.of(context).textTheme.bodySmall),
+            const SizedBox(height: 10),
+            _CompactMetricRow(label: '内存', value: memory),
+            const SizedBox(height: 8),
+            _CompactMetricRow(label: 'CPU', value: cpu),
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(999),
+              child: Container(
+                height: 4,
+                width: double.infinity,
+                color: colors.primary.withValues(alpha: dark ? .22 : .14),
+                alignment: Alignment.centerLeft,
+                child: fraction == null
+                    ? null
+                    : FractionallySizedBox(
+                        widthFactor: fraction.clamp(0.03, 1.0),
+                        heightFactor: 1,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.primary,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactMetricRow extends StatelessWidget {
+  const _CompactMetricRow({required this.label, required this.value});
+  final String label, value;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Row(
+      children: [
+        Text(
+          label,
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.4,
+            color: colors.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            value,
+            textAlign: TextAlign.end,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 15,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+              fontFeatures: const [ui.FontFeature.tabularFigures()],
+              color: colors.onSurface,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

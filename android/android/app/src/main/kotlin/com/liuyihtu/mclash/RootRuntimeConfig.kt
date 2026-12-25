@@ -51,6 +51,7 @@ internal object RootRuntimeConfig {
         }
         config["dns"] = dns
         filterRuntimeRuleProviders(config)
+        applyDefaultHttpProviderProxy(config)
         val injected = linkedMapOf<String, Any?>(
             "mixed-port" to connection.mixedPort,
             "tproxy-port" to TPROXY_PORT,
@@ -114,9 +115,7 @@ internal object RootRuntimeConfig {
                 "dns-hijack" to listOf("any:53", "tcp://any:53"),
             )
         }
-        injected["external-controller-cors"] = mapOf(
-            "allow-origins" to listOf("*"), "allow-private-network" to true,
-        )
+        injected["external-controller-cors"] = connection.corsConfig()
         // YAML loading discards the comments that store Mclash profile settings.
         val metadata = content.lineSequence()
             .filter { it.startsWith("# Mclash ") }

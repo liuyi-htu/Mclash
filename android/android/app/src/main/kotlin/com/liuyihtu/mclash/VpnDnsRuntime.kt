@@ -19,6 +19,7 @@ internal object VpnDnsRuntime {
         filterRuntimeRules(config)
         filterRuntimeGroups(config)
         filterRuntimeRuleProviders(config)
+        applyDefaultHttpProviderProxy(config)
         DefaultGeoxUrl.applyIfMissing(config)
         val dns = (config["dns"] as? Map<*, *>)?.entries
             ?.associateTo(linkedMapOf<String, Any?>()) { (k, v) -> k.toString() to v }

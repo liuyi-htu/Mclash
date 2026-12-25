@@ -1,11 +1,9 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"golang.org/x/sys/windows/registry"
 	"os"
-	"path/filepath"
 	"strconv"
 	"time"
 )
@@ -19,7 +17,8 @@ func proxyPortFromConfig(content string) (int, error) {
 
 func syncUserProxy(paths appPaths) error {
 	if !queryServiceAutoStart().Enabled {
-		return nil
+		// Still restore any stale proxy backup left over from a prior crash/shutdown.
+		return restoreSystemProxy(paths.ProxyBackup)
 	}
 	settings := runtimeNetworkSettings(readSettings(paths))
 	if settings["networkMode"] == "tun" {
@@ -124,18 +123,7 @@ func enableUserSystemProxy(backupPath string, port int, bypass string) error {
 		"ProxyServer":   {Type: "REG_SZ", Data: fmt.Sprintf("127.0.0.1:%d", port)},
 		"ProxyOverride": {Type: "REG_SZ", Data: bypass},
 	}
-	data, err := json.Marshal(map[string]any{"version": 2, "original": original, "owned": owned})
-	if err != nil {
-		return err
-	}
-	directory := filepath.Dir(backupPath)
-	if err = os.MkdirAll(directory, 0o700); err != nil {
-		return err
-	}
-	if err = os.WriteFile(backupPath+".tmp", data, 0o600); err != nil {
-		return err
-	}
-	if err = os.Rename(backupPath+".tmp", backupPath); err != nil {
+	if err = writeJSONAtomic(backupPath, map[string]any{"version": 2, "original": original, "owned": owned}); err != nil {
 		return err
 	}
 	for _, name := range []string{"ProxyServer", "ProxyOverride", "ProxyEnable"} {

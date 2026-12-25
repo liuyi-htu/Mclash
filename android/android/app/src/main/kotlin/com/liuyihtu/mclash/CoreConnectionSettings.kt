@@ -20,6 +20,18 @@ internal data class CoreConnectionSettings(
         "::" -> "::1"
         else -> value
     }
+    val bindHost: String get() = uri.host.removeSurrounding("[", "]")
+    val isLoopbackBind: Boolean get() = bindHost == "127.0.0.1" || bindHost == "::1" || bindHost.equals("localhost", ignoreCase = true) || bindHost.startsWith("127.")
+    fun corsConfig(): Map<String, Any> = if (isLoopbackBind) {
+        val origins = linkedListOf("http://127.0.0.1:$port", "http://localhost:$port")
+        if (bindHost == "::1") origins.add("http://[::1]:$port")
+        else if (bindHost != "127.0.0.1" && bindHost.startsWith("127.")) origins.add("http://$bindHost:$port")
+        mapOf("allow-origins" to origins, "allow-private-network" to false)
+    } else {
+        // Explicit non-loopback bind (e.g. 0.0.0.0) allows LAN devices to open the dashboard.
+        mapOf("allow-origins" to listOf("*"), "allow-private-network" to true)
+    }
+    private fun linkedListOf(vararg items: String): MutableList<String> = items.toMutableList()
     fun validate(root: Boolean = false) {
         val address = uri
         val ip = address.host?.removeSurrounding("[", "]") ?: error("控制接口必须为 IP:端口")

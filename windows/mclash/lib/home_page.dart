@@ -21,6 +21,7 @@ import 'proxy_panel_page.dart';
 import 'models.dart';
 import 'native_proxy_service.dart';
 import 'proxy_platform_service.dart';
+import 'remote_icon_cache.dart';
 
 class HomePage extends StatefulWidget {
   const HomePage({super.key, this.service, this.configMenuPreferences});
@@ -32,7 +33,7 @@ class HomePage extends StatefulWidget {
   State<HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<HomePage> {
+class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final _configMenuPreferences =
       widget.configMenuPreferences ?? ConfigMenuPreferences();
   late final ProxyPlatformService _service =
@@ -43,6 +44,7 @@ class _HomePageState extends State<HomePage> {
   set _status(ProxyStatus value) => _statusNotifier.value = value;
   ConfigInfo _config = const ConfigInfo(exists: false);
   bool _debugLoggingEnabled = false;
+  String _coreMemoryProfile = 'low';
   bool _serviceAutoStartEnabled = false;
   bool _ipv6Enabled = false;
   bool _bypassLanEnabled = true;
@@ -52,6 +54,8 @@ class _HomePageState extends State<HomePage> {
   bool _operationDialogOpen = false;
   Timer? _statusTimer;
   Timer? _trafficTimer;
+  HttpClient? _trafficClient;
+  bool _windowHidden = false;
   bool _samplingTraffic = false;
   int _selectedHomeTab = 0;
   double _downloadBytesPerSecond = 0;
@@ -78,17 +82,65 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    RemoteIconCache.instance.configure(
+      proxyResolver: () async {
+        if (_status != ProxyStatus.running) return null;
+        final settings = await _service.getRunningCoreConnectionSettings();
+        return settings.mixedPort;
+      },
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _showUsageNoticeIfNeeded();
       await _refresh();
       if (!mounted) return;
-      _trafficTimer = Timer.periodic(
-          const Duration(seconds: 1), (_) => _updateTrafficSpeed());
+      _startTimers();
     });
+    _startStatusTimer();
+  }
+
+  void _startStatusTimer() {
+    _statusTimer?.cancel();
     _statusTimer = Timer.periodic(
       const Duration(seconds: 3),
       (_) => _pollStatus(),
     );
+  }
+
+  void _startTimers() {
+    if (_windowHidden) return;
+    _trafficTimer?.cancel();
+    _trafficTimer = Timer.periodic(
+      const Duration(seconds: 1),
+      (_) => _updateTrafficSpeed(),
+    );
+    if (_statusTimer == null || !_statusTimer!.isActive) {
+      _startStatusTimer();
+    }
+  }
+
+  void _stopTimers() {
+    _statusTimer?.cancel();
+    _statusTimer = null;
+    _trafficTimer?.cancel();
+    _trafficTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      _windowHidden = true;
+      _stopTimers();
+    } else if (state == AppLifecycleState.resumed) {
+      if (_windowHidden) {
+        _windowHidden = false;
+        _startTimers();
+        unawaited(_pollStatus());
+      }
+    }
   }
 
   Future<void> _pollStatus() {
@@ -134,8 +186,10 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    _statusTimer?.cancel();
-    _trafficTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    _stopTimers();
+    _trafficClient?.close(force: true);
+    _trafficClient = null;
     _statusNotifier.dispose();
     _coreBusy.dispose();
     _settingsBusy.dispose();
@@ -285,6 +339,7 @@ class _HomePageState extends State<HomePage> {
     try {
       final config = await _service.getConfigInfo();
       final debugLoggingEnabled = await _service.getDebugLoggingEnabled();
+      final coreMemoryProfile = await _service.getCoreMemoryProfile();
       final serviceAutoStartEnabled =
           await _service.getServiceAutoStartEnabled();
       final ipv6Enabled = await _service.getIpv6Enabled();
@@ -296,6 +351,7 @@ class _HomePageState extends State<HomePage> {
       setState(() {
         _config = config;
         _debugLoggingEnabled = debugLoggingEnabled;
+        _coreMemoryProfile = coreMemoryProfile;
         _serviceAutoStartEnabled = serviceAutoStartEnabled;
         _ipv6Enabled = ipv6Enabled;
         _bypassLanEnabled = bypassLanEnabled;
@@ -319,7 +375,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Future<void> _updateTrafficSpeed() async {
-    if (_samplingTraffic || !mounted) return;
+    if (_samplingTraffic || !mounted || _windowHidden) return;
     if (_status != ProxyStatus.running) {
       if (_downloadBytesPerSecond != 0 || _uploadBytesPerSecond != 0) {
         setState(() {
@@ -329,8 +385,9 @@ class _HomePageState extends State<HomePage> {
       }
       return;
     }
+    if (_selectedHomeTab != 0) return;
     _samplingTraffic = true;
-    final client = HttpClient()
+    final client = _trafficClient ??= HttpClient()
       ..connectionTimeout = const Duration(seconds: 3)
       ..findProxy = (_) => 'DIRECT';
     try {
@@ -343,7 +400,10 @@ class _HomePageState extends State<HomePage> {
       }
       final response =
           await request.close().timeout(const Duration(seconds: 3));
-      if (response.statusCode != 200) return;
+      if (response.statusCode != 200) {
+        await response.drain<void>();
+        return;
+      }
       final line = await response
           .transform(utf8.decoder)
           .transform(const LineSplitter())
@@ -357,8 +417,9 @@ class _HomePageState extends State<HomePage> {
       });
     } catch (_) {
       // The controller may be unavailable while the service is restarting.
+      _trafficClient?.close(force: true);
+      _trafficClient = null;
     } finally {
-      client.close(force: true);
       _samplingTraffic = false;
     }
   }
@@ -546,6 +607,19 @@ class _HomePageState extends State<HomePage> {
                             ? _showCoreConnectionSettings
                             : null),
                     ListTile(
+                        leading: const Icon(Icons.memory_rounded),
+                        title: Text('内核内存策略',
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodyMedium
+                                ?.copyWith(
+                                    fontSize: 14, fontWeight: FontWeight.w400)),
+                        subtitle:
+                            Text(_memoryProfileSummary(_coreMemoryProfile)),
+                        onTap: _canEditSettings
+                            ? _showMemoryProfileSettings
+                            : null),
+                    ListTile(
                         leading: const Icon(Icons.visibility_off_outlined),
                         title: const Text('隐藏配置菜单项'),
                         onTap: _canEditSettings
@@ -561,6 +635,94 @@ class _HomePageState extends State<HomePage> {
     await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => HiddenConfigMenuPage(preferences: _configMenuPreferences),
     ));
+  }
+
+  String _memoryProfileSummary(String profile) => switch (profile) {
+        'balanced' => '均衡（GOGC=50 · 128 MiB）',
+        'performance' => '性能（GOGC=100 · 256 MiB）',
+        _ => '低内存（GOGC=30 · 64 MiB）',
+      };
+
+  Future<void> _showMemoryProfileSettings() async {
+    if (!_canEditSettings) return;
+    var selected = _coreMemoryProfile;
+    const options = <({String id, String title, String subtitle})>[
+      (
+        id: 'low',
+        title: '低内存（默认）',
+        subtitle: 'GOGC=30 · 64 MiB，优先降低后台内存占用',
+      ),
+      (
+        id: 'balanced',
+        title: '均衡',
+        subtitle: 'GOGC=50 · 128 MiB，降低 GC 频率与波动',
+      ),
+      (
+        id: 'performance',
+        title: '性能',
+        subtitle: 'GOGC=100 · 256 MiB，高并发与吞吐优先',
+      ),
+    ];
+    final picked = await showSettingsSheet<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => DialogTypography(
+          child: SettingsSheetContent(
+            title: Text('内核内存策略', style: pulseDialogTitleStyle(dialogContext)),
+            content: SizedBox(
+              width: 400,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '调整 Mihomo 内核 GC 与内存软上限，下次启动代理生效。',
+                    style: Theme.of(dialogContext).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 10),
+                  for (final option in options)
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      leading: Icon(
+                        selected == option.id
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        color: selected == option.id
+                            ? Theme.of(dialogContext).colorScheme.primary
+                            : Theme.of(dialogContext)
+                                .colorScheme
+                                .onSurfaceVariant,
+                      ),
+                      title: Text(
+                        option.title,
+                        style: Theme.of(dialogContext).textTheme.bodyMedium,
+                      ),
+                      subtitle: Text(
+                        option.subtitle,
+                        style: Theme.of(dialogContext).textTheme.bodySmall,
+                      ),
+                      onTap: () {
+                        setDialogState(() => selected = option.id);
+                        Navigator.of(dialogContext).pop(option.id);
+                      },
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    if (!mounted || picked == null || picked == _coreMemoryProfile) return;
+    await _changeSetting(() async {
+      await _service.setCoreMemoryProfile(picked);
+      if (!mounted) return;
+      setState(() => _coreMemoryProfile = picked);
+      AppNotice.show(context, '内存策略已保存，下次启动代理生效');
+    });
   }
 
   Future<void> _showCoreConnectionSettings() async {

@@ -72,4 +72,6 @@ jobs:
           }
           go mod tidy -diff
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go test ./...

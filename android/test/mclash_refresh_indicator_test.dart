@@ -93,6 +93,53 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('ignores small accidental pulls within activation deadzone',
+      (tester) async {
+    var calls = 0;
+    await tester.pumpWidget(_harness(
+      glass: true,
+      style: InterfaceStyle.mclash,
+      onRefresh: () async {
+        calls++;
+      },
+    ));
+    // First micro-pull inside 80px overscroll deadzone stays hidden.
+    final micro1 = await tester.startGesture(const Offset(200, 180));
+    await micro1.moveBy(const Offset(0, 72));
+    await tester.pump();
+    expect(
+        find.byKey(const ValueKey('mclash-refresh-glass-pill')), findsNothing);
+    await micro1.up();
+    await tester.pumpAndSettle();
+
+    // Second separate micro-pull must not accumulate previous deadzone drag.
+    final micro2 = await tester.startGesture(const Offset(200, 180));
+    await micro2.moveBy(const Offset(0, 72));
+    await tester.pump();
+    expect(
+        find.byKey(const ValueKey('mclash-refresh-glass-pill')), findsNothing);
+
+    // Continuing past deadzone reveals the indicator smoothly.
+    await micro2.moveBy(const Offset(0, 60));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('mclash-refresh-glass-pill')),
+        findsOneWidget);
+    await micro2.up();
+    await tester.pumpAndSettle();
+
+    // Scrolling back to top from mid-list must not trigger pull-to-refresh.
+    await tester.drag(find.byType(ListView), const Offset(0, -140));
+    await tester.pumpAndSettle();
+    final scrollBack = await tester.startGesture(const Offset(200, 180));
+    await scrollBack.moveBy(const Offset(0, 320));
+    await tester.pump();
+    expect(
+        find.byKey(const ValueKey('mclash-refresh-glass-pill')), findsNothing);
+    await scrollBack.up();
+    await tester.pumpAndSettle();
+    expect(calls, 0);
+  });
+
   testWidgets('releasing below threshold does not trigger onRefresh',
       (tester) async {
     var calls = 0;

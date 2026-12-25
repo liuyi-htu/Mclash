@@ -194,6 +194,10 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "go.mod or go.sum is not tidy."
     }
+    go vet ./...
+    if ($LASTEXITCODE -ne 0) {
+        throw "Go vet failed."
+    }
     go test ./...
     if ($LASTEXITCODE -ne 0) {
         throw "Go tests failed."

@@ -568,6 +568,64 @@ String? _formatRuleProviderRefHint(String content, String name) {
   return '该规则集当前被 ${parts.join('、')}引用，修改或改名将同步影响所有引用处。';
 }
 
+const _ghProxyPrefix = 'https://v6.gh-proxy.org/';
+
+List<String> _ruleProviderDownloadProxyOptions(
+  List<String> policies, {
+  String? current,
+}) {
+  const excluded = {'REJECT', 'REJECT-DROP', 'PASS'};
+  final seen = <String>{};
+  final result = <String>[];
+  void add(String value) {
+    final trimmed = value.trim();
+    if (trimmed.isEmpty || excluded.contains(trimmed.toUpperCase())) return;
+    if (seen.add(trimmed)) result.add(trimmed);
+  }
+
+  if (policies.contains(defaultHttpProviderProxyGroup)) {
+    add(defaultHttpProviderProxyGroup);
+  }
+  for (final policy in policies) {
+    add(policy);
+  }
+  add('DIRECT');
+  if (current != null &&
+      current.trim().isNotEmpty &&
+      seen.add(current.trim())) {
+    result.add(current.trim());
+  }
+  return result;
+}
+
+String _defaultRuleProviderDownloadProxy(List<String> options) {
+  if (options.contains(defaultHttpProviderProxyGroup)) {
+    return defaultHttpProviderProxyGroup;
+  }
+  return options.first;
+}
+
+bool _isAcceleratedProviderUrl(String url) {
+  final trimmed = url.trim();
+  return trimmed.isEmpty || trimmed.startsWith(_ghProxyPrefix);
+}
+
+String _applyProviderDownloadSource(String url, bool accelerated) {
+  final trimmed = url.trim();
+  if (trimmed.isEmpty) return '';
+  if (accelerated) {
+    if (trimmed.startsWith(_ghProxyPrefix)) return trimmed;
+    if (trimmed.startsWith('https://') || trimmed.startsWith('http://')) {
+      return '$_ghProxyPrefix$trimmed';
+    }
+    return trimmed;
+  }
+  if (trimmed.startsWith(_ghProxyPrefix)) {
+    return trimmed.substring(_ghProxyPrefix.length);
+  }
+  return trimmed;
+}
+
 Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
     String? initial, List<String> policies,
     {required bool canAddMatch}) async {
@@ -618,12 +676,19 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
   }
   final providerUrl =
       TextEditingController(text: '${loadedProvider?['url'] ?? ''}');
+  var useAcceleratedDownload = _isAcceleratedProviderUrl(providerUrl.text);
   final providerInterval =
       TextEditingController(text: '${loadedProvider?['interval'] ?? 86400}');
   final providerPath =
       TextEditingController(text: '${loadedProvider?['path'] ?? ''}');
-  final providerProxy =
-      TextEditingController(text: '${loadedProvider?['proxy'] ?? ''}');
+  final initialProxyText = '${loadedProvider?['proxy'] ?? ''}'.trim();
+  final baseProxyOptions = _ruleProviderDownloadProxyOptions(
+    policies,
+    current: initialProxyText,
+  );
+  var providerProxy = initialProxyText.isNotEmpty
+      ? initialProxyText
+      : _defaultRuleProviderDownloadProxy(baseProxyOptions);
   final providerPayload = TextEditingController(
       text: (loadedProvider?['payload'] as List? ?? const []).join('\n'));
 
@@ -647,9 +712,15 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
       providerBehavior = 'domain';
     }
     providerUrl.text = '${data['url'] ?? ''}';
+    useAcceleratedDownload = _isAcceleratedProviderUrl(providerUrl.text);
     providerInterval.text = '${data['interval'] ?? 86400}';
     providerPath.text = '${data['path'] ?? ''}';
-    providerProxy.text = '${data['proxy'] ?? ''}';
+    final loadedProxy = '${data['proxy'] ?? ''}'.trim();
+    providerProxy = loadedProxy.isNotEmpty
+        ? loadedProxy
+        : _defaultRuleProviderDownloadProxy(
+            _ruleProviderDownloadProxyOptions(policies),
+          );
     providerPayload.text = (data['payload'] as List? ?? const []).join('\n');
   }
 
@@ -661,9 +732,12 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
     providerFormat = 'mrs';
     providerBehavior = 'domain';
     providerUrl.clear();
+    useAcceleratedDownload = true;
     providerInterval.text = '86400';
     providerPath.clear();
-    providerProxy.clear();
+    providerProxy = _defaultRuleProviderDownloadProxy(
+      _ruleProviderDownloadProxyOptions(policies),
+    );
     providerPayload.clear();
   }
 
@@ -967,16 +1041,109 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                     ),
                                     if (providerType == 'http') ...[
                                       const SizedBox(height: 10),
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child:
+                                                DropdownButtonFormField<bool>(
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodyMedium,
+                                              value: useAcceleratedDownload,
+                                              isExpanded: true,
+                                              decoration:
+                                                  managementFieldDecoration(
+                                                      context, '下载源'),
+                                              items: const [
+                                                DropdownMenuItem(
+                                                  value: true,
+                                                  child: Text(
+                                                    '加速下载',
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                                DropdownMenuItem(
+                                                  value: false,
+                                                  child: Text(
+                                                    '官方直源',
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                  ),
+                                                ),
+                                              ],
+                                              onChanged: (value) => update(() {
+                                                useAcceleratedDownload =
+                                                    value ?? true;
+                                                final converted =
+                                                    _applyProviderDownloadSource(
+                                                  providerUrl.text,
+                                                  useAcceleratedDownload,
+                                                );
+                                                if (converted !=
+                                                    providerUrl.text) {
+                                                  providerUrl.text = converted;
+                                                }
+                                              }),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 10),
+                                          Expanded(
+                                            child:
+                                                DropdownButtonFormField<String>(
+                                              style: Theme.of(context)
+                                                  .textTheme
+                                                  .bodyMedium,
+                                              value: providerProxy,
+                                              isExpanded: true,
+                                              decoration:
+                                                  managementFieldDecoration(
+                                                      context, '下载策略'),
+                                              items: [
+                                                for (final option
+                                                    in _ruleProviderDownloadProxyOptions(
+                                                  policies,
+                                                  current: providerProxy,
+                                                ))
+                                                  DropdownMenuItem(
+                                                    value: option,
+                                                    child: Text(
+                                                      option,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                    ),
+                                                  ),
+                                              ],
+                                              onChanged: (value) => update(
+                                                  () => providerProxy = value!),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
                                       TextField(
                                           style: Theme.of(context)
                                               .textTheme
                                               .bodyMedium,
                                           controller: providerUrl,
+                                          onChanged: (value) {
+                                            final trimmed = value.trim();
+                                            if (trimmed.isEmpty) return;
+                                            final nextAccelerated = trimmed
+                                                .startsWith(_ghProxyPrefix);
+                                            if (nextAccelerated !=
+                                                useAcceleratedDownload) {
+                                              update(() =>
+                                                  useAcceleratedDownload =
+                                                      nextAccelerated);
+                                            }
+                                          },
                                           decoration: managementFieldDecoration(
                                                   context, '下载链接')
                                               .copyWith(
-                                                  hintText:
-                                                      'https://v6.gh-proxy.org/https://...')),
+                                                  hintText: useAcceleratedDownload
+                                                      ? 'https://v6.gh-proxy.org/https://...'
+                                                      : 'https://raw.githubusercontent.com/...')),
                                       const SizedBox(height: 10),
                                       TextField(
                                           style: Theme.of(context)
@@ -996,16 +1163,6 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                                   context, '缓存路径（可选）')
                                               .copyWith(
                                                   hintText: autoPathHint)),
-                                      const SizedBox(height: 10),
-                                      TextField(
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodyMedium,
-                                          controller: providerProxy,
-                                          decoration: managementFieldDecoration(
-                                                  context, '下载策略（可选）')
-                                              .copyWith(
-                                                  hintText: 'DIRECT 或代理组名称')),
                                     ] else if (providerType == 'file') ...[
                                       const SizedBox(height: 10),
                                       TextField(
@@ -1104,7 +1261,10 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                             nextProvider.remove(key);
                           }
                           if (providerType == 'http') {
-                            final rawUrl = providerUrl.text.trim();
+                            final rawUrl = _applyProviderDownloadSource(
+                              providerUrl.text,
+                              useAcceleratedDownload,
+                            );
                             final uri = Uri.tryParse(rawUrl);
                             if (uri == null ||
                                 !['http', 'https'].contains(uri.scheme) ||
@@ -1122,8 +1282,8 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                             }
                             nextProvider['url'] = rawUrl;
                             nextProvider['interval'] = seconds;
-                            if (providerProxy.text.trim().isNotEmpty) {
-                              nextProvider['proxy'] = providerProxy.text.trim();
+                            if (providerProxy.trim().isNotEmpty) {
+                              nextProvider['proxy'] = providerProxy.trim();
                             }
                             final pathText = providerPath.text.trim();
                             if (pathText.isNotEmpty) {
@@ -1214,7 +1374,6 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
     providerUrl.dispose();
     providerInterval.dispose();
     providerPath.dispose();
-    providerProxy.dispose();
     providerPayload.dispose();
   }
 }

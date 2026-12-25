@@ -43,7 +43,9 @@ class _SubscriptionManagementPageState
 
   Future<void> _change(Future<ConfigProfile?> Function() action,
       {String? updatingLink}) async {
-    if (!ProxyEditAccess.allowed(context) || widget.proxyRunning) return;
+    if (_working || !ProxyEditAccess.allowed(context) || widget.proxyRunning) {
+      return;
+    }
     setState(() {
       _working = true;
       _updatingLink = updatingLink;

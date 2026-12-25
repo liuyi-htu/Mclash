@@ -76,6 +76,8 @@ func TestCoreUpdateRouteRequiresKnownStateAndUsablePort(t *testing.T) {
 		{"running", "{'mixed-port': 17901, port: 8080}", "socks5://127.0.0.1:17901"},
 		{"running", "mixed-port: 0\nport: '8080' # HTTP only", "http://127.0.0.1:8080"},
 		{"running", "mixed-port: 0", ""},
+		{"stopped", "mixed-port: 7890", ""},
+		{"not_installed", "mixed-port: 7890", ""},
 		{"unknown", "mixed-port: 7890", ""},
 	} {
 		client, err := newCoreUpdateHTTPClient(test.state, test.config)
