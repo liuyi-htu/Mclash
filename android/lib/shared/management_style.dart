@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 
 import 'app_appearance.dart';
@@ -16,7 +17,7 @@ InputDecoration managementFieldDecoration(BuildContext context, String label) {
         borderSide: BorderSide(color: color, width: width),
       );
   return InputDecoration(
-    labelText: label,
+    labelText: context.tr(label),
     labelStyle: standard ? null : const TextStyle(fontSize: 14),
     isDense: !standard,
     filled: !standard,
@@ -115,7 +116,7 @@ class ManagementDeleteButton extends StatelessWidget {
         width: 48,
         height: 48,
         child: IconButton(
-          tooltip: tooltip,
+          tooltip: context.tr(tooltip),
           color: Theme.of(context).colorScheme.error,
           icon: const Icon(Icons.delete_outline, size: 22),
           onPressed: onPressed,
@@ -155,7 +156,7 @@ class ManagementMenuTile extends StatelessWidget {
                 : destructive
                     ? colors.error
                     : colors.onSurfaceVariant),
-        title: Text(title, style: TextStyle(color: foreground)),
+        title: UiText(title, style: TextStyle(color: foreground)),
         enabled: enabled,
         onTap: enabled ? onTap : null,
       );
@@ -175,7 +176,7 @@ class ManagementMenuTile extends StatelessWidget {
             size: 18,
             color: enabled ? color : colors.onSurface.withValues(alpha: 0.38)),
       ),
-      title: Text(title,
+      title: UiText(title,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w400,
               color: !enabled

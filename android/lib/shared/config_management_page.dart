@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:async';
 
 import 'group_health_settings.dart';
@@ -14,6 +15,7 @@ import 'rule_provider_management.dart';
 import 'proxy_chain.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
+import 'group_proxy_chain.dart';
 
 enum ConfigManagementMode { rules, groups }
 
@@ -74,7 +76,7 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
         const Divider(height: 12),
         TextButton(
           onPressed: editable && !_saving ? _restoreDefaults : null,
-          child: Text(_restoreTitle),
+          child: UiText(_restoreTitle),
         ),
       ],
     );
@@ -98,18 +100,19 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
 
   Widget _restoreDefaultsDialog(BuildContext context) => DialogTypography(
         child: AlertDialog(
-          title: Text('$_restoreTitle？'),
-          content: Text(widget.mode == ConfigManagementMode.rules
+          title: Text(
+              '${context.tr(_restoreTitle)}${context.usesEnglish ? '?' : '？'}'),
+          content: UiText(widget.mode == ConfigManagementMode.rules
               ? '这会用默认规则替换当前列表中的规则、顺序和启用状态。'
               : '这会恢复默认代理组、顺序和启用状态，并保留链路代理组。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
+              child: const UiText('取消'),
             ),
             DestructiveActionButton(
               onPressed: () => Navigator.pop(context, true),
-              child: const Text('恢复'),
+              child: const UiText('恢复'),
             ),
           ],
         ),
@@ -184,14 +187,14 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
         context: context,
         builder: (context) => DialogTypography(
                 child: AlertDialog(
-              title: Text('删除 $name？'),
+              title: UiText('删除 $name？'),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(context, false),
-                    child: const Text('取消')),
+                    child: const UiText('取消')),
                 DestructiveActionButton(
                     onPressed: () => Navigator.pop(context, true),
-                    child: const Text('删除'))
+                    child: const UiText('删除'))
               ],
             )));
     if (confirmed == true && mounted) {
@@ -213,7 +216,7 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
         canPop: !_saving,
         child: Scaffold(
           appBar: AppBar(
-              title: Text(switch (mode) {
+              title: UiText(switch (mode) {
             ConfigManagementMode.rules => '规则管理',
             ConfigManagementMode.groups => '代理组管理',
           })),
@@ -230,14 +233,14 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
                 if (_error != null)
                   Padding(
                       padding: const EdgeInsets.all(12),
-                      child: Text(_error!,
+                      child: UiText(_error!,
                           style: TextStyle(
                               color: Theme.of(context).colorScheme.error))),
                 if (mode == ConfigManagementMode.rules)
                   Padding(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: Text(
+                    child: UiText(
                       '${rules.length} 条规则 · ${rules.where((rule) => rule.enabled).length} 条启用 · 自上而下匹配',
                       textAlign: TextAlign.center,
                       style: Theme.of(context).textTheme.bodySmall,
@@ -247,7 +250,7 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
                   Padding(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 8),
-                      child: Text(
+                      child: UiText(
                         '${groups.length} 个代理组 · ${groups.where(isConfigGroupEnabled).length} 个启用',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodySmall,
@@ -384,7 +387,10 @@ class _RuleRow extends StatelessWidget {
     };
     final details = [
       type,
-      if (policy.isNotEmpty) type == 'SUB-RULE' ? '子规则 $policy' : policy,
+      if (policy.isNotEmpty)
+        type == 'SUB-RULE'
+            ? context.tr('子规则 $policy')
+            : context.proxyGroupLabel(policy),
       ...parts.skip(policyIndex + 1).map((part) => part.trim()),
     ].join(' · ');
     return ManagementCard(
@@ -395,14 +401,14 @@ class _RuleRow extends StatelessWidget {
         onTap: editable ? onEdit : null,
         title: Tooltip(
           message: rule.text,
-          child: Text(
+          child: UiText(
             title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: rule.enabled ? null : TextStyle(color: muted),
           ),
         ),
-        subtitle: Text(
+        subtitle: UiText(
           details,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -459,11 +465,14 @@ class _GroupRow extends StatelessWidget {
         enabled: editable && !managed,
         onTap: editable && !managed ? onEdit : null,
         title: Tooltip(
-          message: name,
-          child: Text(name == 'AI 服务' ? '🧠 AI 服务' : name,
-              maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+          message: context.proxyGroupLabel(name),
+          child: Text(
+              context.proxyGroupLabel(name == 'AI 服务' ? '🧠 AI 服务' : name),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: style),
         ),
-        subtitle: Text(
+        subtitle: UiText(
           managed
               ? '由链式节点管理'
               : "${group['type']} · ${(group['proxies'] as List? ?? []).length} 个成员",
@@ -475,10 +484,10 @@ class _GroupRow extends StatelessWidget {
           index: index,
           enabled: enabled,
           switchTooltip: protected
-              ? '$name 始终启用'
+              ? '${context.proxyGroupLabel(name)} 始终启用'
               : managed
                   ? '由链式节点管理'
-                  : '$name 开关',
+                  : '${context.proxyGroupLabel(name)} 开关',
           onEnabledChanged:
               editable && !protected && !managed ? onEnabledChanged : null,
           draggable: editable,
@@ -791,7 +800,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
               final colors = Theme.of(context).colorScheme;
               return DialogTypography(
                   child: AlertDialog(
-                title: Text(initial == null ? '新增规则' : '编辑规则',
+                title: UiText(initial == null ? '新增规则' : '编辑规则',
                     style: pulseDialogTitleStyle(context)),
                 shape: pulseDialogShape(context, radius: 20),
                 content: SizedBox(
@@ -803,7 +812,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                             children: [
                           SwitchListTile(
                               contentPadding: EdgeInsets.zero,
-                              title: Text('编辑完整单条规则',
+                              title: UiText('编辑完整单条规则',
                                   style:
                                       Theme.of(context).textTheme.bodyMedium),
                               value: advanced,
@@ -867,13 +876,14 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                     context,
                                     type == 'RULE-SET' ? '规则集名称' : '匹配内容',
                                   ).copyWith(
-                                    hintText: type == 'RULE-SET'
-                                        ? '输入新名称或点右侧选择已有规则集'
-                                        : null,
+                                    hintText: context.trOptional(
+                                        type == 'RULE-SET'
+                                            ? '输入新名称或点右侧选择已有规则集'
+                                            : null),
                                     suffixIcon: type == 'RULE-SET' &&
                                             existingProviders.isNotEmpty
                                         ? PopupMenuButton<String>(
-                                            tooltip: '选择已有规则集',
+                                            tooltip: context.tr('选择已有规则集'),
                                             icon: const Icon(
                                                 Icons.arrow_drop_down),
                                             onSelected: (name) => update(() {
@@ -906,7 +916,8 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                   for (final policy in policies)
                                     DropdownMenuItem(
                                         value: policy,
-                                        child: Text(policy,
+                                        child: Text(
+                                            context.proxyGroupLabel(policy),
                                             overflow: TextOverflow.ellipsis))
                                 ],
                                 onChanged: (value) => target = value!),
@@ -914,7 +925,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                 .contains(type))
                               CheckboxListTile(
                                   contentPadding: EdgeInsets.zero,
-                                  title: Text('不触发 DNS 解析（no-resolve）',
+                                  title: UiText('不触发 DNS 解析（no-resolve）',
                                       style: Theme.of(context)
                                           .textTheme
                                           .bodyMedium),
@@ -944,7 +955,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                         Icon(Icons.folder_copy_outlined,
                                             size: 16, color: colors.primary),
                                         const SizedBox(width: 6),
-                                        Text('规则集配置',
+                                        UiText('规则集配置',
                                             style: Theme.of(context)
                                                 .textTheme
                                                 .labelLarge
@@ -952,7 +963,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                                     color: colors.primary)),
                                         if (providerType != 'http') ...[
                                           const Spacer(),
-                                          Text('来源：$providerType',
+                                          UiText('来源：$providerType',
                                               style: Theme.of(context)
                                                   .textTheme
                                                   .bodySmall
@@ -1057,7 +1068,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                               items: const [
                                                 DropdownMenuItem(
                                                   value: true,
-                                                  child: Text(
+                                                  child: UiText(
                                                     '加速下载',
                                                     overflow:
                                                         TextOverflow.ellipsis,
@@ -1065,7 +1076,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                                 ),
                                                 DropdownMenuItem(
                                                   value: false,
-                                                  child: Text(
+                                                  child: UiText(
                                                     '官方直源',
                                                     overflow:
                                                         TextOverflow.ellipsis,
@@ -1108,7 +1119,8 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                                                   DropdownMenuItem(
                                                     value: option,
                                                     child: Text(
-                                                      option,
+                                                      context.proxyGroupLabel(
+                                                          option),
                                                       overflow:
                                                           TextOverflow.ellipsis,
                                                     ),
@@ -1194,7 +1206,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                           ],
                           if (error != null) ...[
                             const SizedBox(height: 8),
-                            Text(error!,
+                            UiText(error!,
                                 style: Theme.of(context)
                                     .textTheme
                                     .bodySmall
@@ -1204,7 +1216,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                 actions: [
                   TextButton(
                       onPressed: () => Navigator.pop(context),
-                      child: const Text('取消')),
+                      child: const UiText('取消')),
                   if (initial != null && !protectedMatch)
                     TextButton(
                       style: TextButton.styleFrom(
@@ -1215,7 +1227,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                         providerOldName: null,
                         provider: null,
                       )),
-                      child: const Text('删除'),
+                      child: const UiText('删除'),
                     ),
                   FilledButton(
                       onPressed: () {
@@ -1363,7 +1375,7 @@ Future<_RuleDialogResult?> _ruleDialog(BuildContext context, String content,
                           provider: null,
                         ));
                       },
-                      child: const Text('保存'))
+                      child: const UiText('保存'))
                 ],
               ));
             }));
@@ -1388,6 +1400,7 @@ Future<({String? content})?> _groupDialog(
   final ports = TextEditingController(text: initialPorts?.join(', '));
   final filter = TextEditingController(text: initialFilter);
   final name = TextEditingController(text: initial?['name'] as String? ?? '');
+  final protectedName = isProtectedConfigGroup(initial?['name'] as String?);
   final health = GroupHealthSettings(initial);
   var type = initial?['type'] as String? ?? 'select';
   final types = {
@@ -1403,6 +1416,17 @@ Future<({String? content})?> _groupDialog(
   if (selected.isEmpty) selected.add('DIRECT');
   final builtins = groupBuiltinPolicies(content, initial);
   var builtinPolicy = builtins.join('+');
+  var upstream = initial?[groupChainUpstreamKey] as String?;
+  var chainEnabled = upstream != null;
+  final upstreamGroups = configGroups(content)
+      .where((group) =>
+          group['name'] != initial?['name'] &&
+          group['name'] != 'GLOBAL' &&
+          isConfigGroupEnabled(group))
+      .map((group) => group['name'] as String)
+      .toList();
+  final upstreamNodes = savedProxyNodeNames(content);
+  final upstreams = {...upstreamGroups, ...upstreamNodes};
   String? error;
   try {
     return await showDialog<({String? content})>(
@@ -1410,7 +1434,7 @@ Future<({String? content})?> _groupDialog(
         builder: (context) => StatefulBuilder(
             builder: (context, update) => DialogTypography(
                     child: AlertDialog(
-                  title: Text(initial == null ? '新增代理组' : '编辑代理组',
+                  title: UiText(initial == null ? '新增代理组' : '编辑代理组',
                       style: pulseDialogTitleStyle(context)),
                   shape: pulseDialogShape(context, radius: 20),
                   content: SizedBox(
@@ -1420,11 +1444,13 @@ Future<({String? content})?> _groupDialog(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                            TextField(
+                            TextFormField(
                                 style: Theme.of(context).textTheme.bodyMedium,
-                                controller: name,
-                                enabled: !isProtectedConfigGroup(
-                                    initial?['name'] as String?),
+                                controller: protectedName ? null : name,
+                                initialValue: protectedName
+                                    ? context.proxyGroupLabel(name.text)
+                                    : null,
+                                enabled: !protectedName,
                                 decoration:
                                     managementFieldDecoration(context, '名称')),
                             const SizedBox(height: 10),
@@ -1444,7 +1470,71 @@ Future<({String? content})?> _groupDialog(
                                     update(() => type = value!)),
                             GroupHealthFields(settings: health, type: type),
                             const SizedBox(height: 10),
+                            DropdownButtonFormField<bool>(
+                              style: Theme.of(context).textTheme.bodyMedium,
+                              value: chainEnabled,
+                              decoration:
+                                  managementFieldDecoration(context, '链式代理'),
+                              items: const [
+                                DropdownMenuItem(
+                                    value: false, child: Text('off')),
+                                DropdownMenuItem(
+                                    value: true, child: Text('on')),
+                              ],
+                              onChanged: (value) => update(() {
+                                chainEnabled = value!;
+                                error = null;
+                              }),
+                            ),
+                            if (chainEnabled) ...[
+                              const SizedBox(height: 10),
+                              DropdownButtonFormField<String>(
+                                key: const ValueKey('group-chain-upstream'),
+                                style: Theme.of(context).textTheme.bodyMedium,
+                                value: upstream,
+                                isExpanded: true,
+                                decoration:
+                                    managementFieldDecoration(context, '前置代理'),
+                                hint: const UiText('请选择代理组或节点'),
+                                items: [
+                                  if (upstream != null &&
+                                      !upstreams.contains(upstream))
+                                    DropdownMenuItem(
+                                      value: upstream,
+                                      enabled: false,
+                                      child: UiText(
+                                          '${context.proxyGroupLabel(upstream!)}（不可用）'),
+                                    ),
+                                  for (final (label, options) in [
+                                    ('代理组', upstreamGroups),
+                                    ('节点', upstreamNodes),
+                                  ])
+                                    if (options.isNotEmpty) ...[
+                                      DropdownMenuItem(
+                                        enabled: false,
+                                        child: UiText(label,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelMedium),
+                                      ),
+                                      for (final option in options)
+                                        DropdownMenuItem(
+                                          value: option,
+                                          child: Text(
+                                              context.proxyGroupLabel(option),
+                                              overflow: TextOverflow.ellipsis),
+                                        ),
+                                    ],
+                                ],
+                                onChanged: (value) => update(() {
+                                  upstream = value;
+                                  error = null;
+                                }),
+                              ),
+                            ],
+                            const SizedBox(height: 10),
                             DropdownButtonFormField<String>(
+                              key: const ValueKey('group-builtin-policy'),
                               style: Theme.of(context).textTheme.bodyMedium,
                               value: builtinPolicy,
                               isExpanded: true,
@@ -1501,7 +1591,7 @@ Future<({String? content})?> _groupDialog(
                                     context, '正则表达式')),
                             const SizedBox(height: 10),
                             if (error != null)
-                              Text(error!,
+                              UiText(error!,
                                   style: TextStyle(
                                       color:
                                           Theme.of(context).colorScheme.error)),
@@ -1556,7 +1646,7 @@ Future<({String? content})?> _groupDialog(
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.pop(context),
-                        child: const Text('取消')),
+                        child: const UiText('取消')),
                     if (initial != null &&
                         !isProtectedConfigGroup(initial['name'] as String?))
                       TextButton(
@@ -1565,7 +1655,7 @@ Future<({String? content})?> _groupDialog(
                                 Theme.of(context).colorScheme.error),
                         onPressed: () =>
                             Navigator.pop(context, (content: null)),
-                        child: const Text('删除'),
+                        child: const UiText('删除'),
                       ),
                     FilledButton(
                         onPressed: () {
@@ -1578,21 +1668,20 @@ Future<({String? content})?> _groupDialog(
                             update(() => error = healthError);
                             return;
                           }
+                          if (chainEnabled && !upstreams.contains(upstream)) {
+                            update(() => error = '请选择有效的前置代理');
+                            return;
+                          }
                           final group = <String, dynamic>{
                             ...?initial,
                             'name': name.text.trim(),
                             'type': type,
                             'proxies': selected
                           };
-                          for (final key in [
-                            'filter',
-                            'use',
-                            'include-all',
-                            'include-all-proxies',
-                            'include-all-providers',
-                            'empty-fallback'
-                          ]) {
-                            group.remove(key);
+                          if (chainEnabled) {
+                            group[groupChainUpstreamKey] = upstream;
+                          } else {
+                            group.remove(groupChainUpstreamKey);
                           }
                           health.apply(group, type);
                           try {
@@ -1617,13 +1706,16 @@ Future<({String? content})?> _groupDialog(
                                 ipFilter: selectedIpFilter == initialIpFilter
                                     ? null
                                     : selectedIpFilter,
-                                filter: filter.text.trim());
+                                filter: initial != null &&
+                                        filter.text.trim() == initialFilter
+                                    ? null
+                                    : filter.text.trim());
                             Navigator.pop(context, (content: next));
                           } catch (failure) {
                             update(() => error = failure.toString());
                           }
                         },
-                        child: const Text('保存'))
+                        child: const UiText('保存'))
                   ],
                 ))));
   } finally {

@@ -1,3 +1,4 @@
+import '../shared/interface_strings.dart';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -49,7 +50,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
       if (!mounted) return;
       showTopSnackBar(
         context,
-        SnackBar(content: Text(path == null ? '已保存' : '已保存：$path')),
+        SnackBar(content: UiText(path == null ? '已保存' : '已保存：$path')),
       );
     } on PlatformException catch (error) {
       if (!mounted || error.code == 'cancelled') return;
@@ -69,7 +70,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
   }
 
   void _showMessage(String message) {
-    showTopSnackBar(context, SnackBar(content: Text(message)));
+    showTopSnackBar(context, SnackBar(content: UiText(message)));
   }
 
   @override
@@ -77,7 +78,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
     final info = _info;
     return Scaffold(
       appBar:
-          AppBar(title: Text('设备登记', style: pulseDialogTitleStyle(context))),
+          AppBar(title: UiText('设备登记', style: pulseDialogTitleStyle(context))),
       body: BrowserLoadingOverlay(
         active: _busy,
         child: ListView(
@@ -87,7 +88,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text('读取失败：$_error'),
+                  child: UiText('读取失败：$_error'),
                 ),
               ),
             if (info != null) ...[
@@ -97,7 +98,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      UiText(
                         '设备身份已就绪',
                         style:
                             Theme.of(context).textTheme.titleMedium?.copyWith(
@@ -106,7 +107,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
                                 ),
                       ),
                       const SizedBox(height: 12),
-                      Text('安装 ID',
+                      UiText('安装 ID',
                           style: Theme.of(context).textTheme.bodySmall),
                       SelectableText(info['installationId']?.toString() ?? '',
                           style: Theme.of(context)
@@ -114,7 +115,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
                               .bodyMedium
                               ?.copyWith(fontSize: 13)),
                       const SizedBox(height: 12),
-                      Text('公钥 SHA-256 指纹',
+                      UiText('公钥 SHA-256 指纹',
                           style: Theme.of(context).textTheme.bodySmall),
                       SelectableText(info['fingerprint']?.toString() ?? '',
                           style: Theme.of(context)
@@ -134,7 +135,7 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
                         ?.copyWith(fontSize: 14)),
                 onPressed: _busy ? null : _export,
                 icon: const Icon(Icons.save_alt_rounded, size: 18),
-                label: const Text('导出设备登记 JSON'),
+                label: const UiText('导出设备登记 JSON'),
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
@@ -145,11 +146,11 @@ class _DeviceRegistrationPageState extends State<DeviceRegistrationPage> {
                         ?.copyWith(fontSize: 14)),
                 onPressed: _busy ? null : _copy,
                 icon: const Icon(Icons.copy_rounded, size: 18),
-                label: const Text('复制登记 JSON'),
+                label: const UiText('复制登记 JSON'),
               ),
               const SizedBox(height: 16),
               ExpansionTile(
-                title: Text('查看完整登记信息',
+                title: UiText('查看完整登记信息',
                     style: Theme.of(context).textTheme.bodyMedium),
                 children: [
                   Padding(

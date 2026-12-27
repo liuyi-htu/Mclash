@@ -2,6 +2,7 @@ import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 import 'subscription_filter.dart';
 import 'group_ip_filter.dart';
+import 'group_proxy_chain.dart';
 import 'proxy_chain.dart';
 import 'config_rule.dart';
 import 'rule_provider_management.dart';
@@ -443,7 +444,11 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
   if ((includeDirect != null || includeReject != null) &&
       members.isEmpty &&
       filter == null &&
-      ipFilter == null) {
+      ipFilter == null &&
+      (group['use'] as List?)?.isNotEmpty != true &&
+      group['include-all'] != true &&
+      group['include-all-proxies'] != true &&
+      group['include-all-providers'] != true) {
     throw const FormatException('代理组没有节点，请调整正则表达式或添加内置策略');
   }
   final updated = {...group, 'name': name, 'proxies': members};
@@ -455,6 +460,9 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
   final editor = YamlEditor(content);
   if (oldName != null && oldName != name) {
     for (final item in groups) {
+      if (item[groupChainUpstreamKey] == oldName) {
+        item[groupChainUpstreamKey] = name;
+      }
       if (item['proxies'] is List) {
         item['proxies'] = [
           for (final member in item['proxies'])
@@ -528,7 +536,18 @@ String updateConfigGroup(String content, Map<String, dynamic> group,
         editSubscriptionFilter(result, name, filter ?? filters[name] ?? '');
   }
   _validateGraph(result);
+  validateConfigGroupChains(result);
   return result;
+}
+
+void validateConfigGroupChains(String content) {
+  if (!content.contains(groupChainUpstreamKey)) return;
+  final runtimeGroups = runtimeConfigGroups(loadYaml(content)['proxy-groups']);
+  final enabled = runtimeGroups == null
+      ? content
+      : (YamlEditor(content)..update(['proxy-groups'], runtimeGroups))
+          .toString();
+  applyGroupProxyChains(enabled);
 }
 
 bool _configReferencesGroup(String content, String name,
@@ -546,7 +565,8 @@ bool _configReferencesGroup(String content, String name,
   return configGroups(content).any((group) =>
           group['name'] != name &&
           ((group['proxies'] as List? ?? []).contains(name) ||
-              group['dialer-proxy'] == name)) ||
+              group['dialer-proxy'] == name ||
+              group[groupChainUpstreamKey] == name)) ||
       (config['proxies'] as List? ?? [])
           .any((node) => node['dialer-proxy'] == name) ||
       (config['proxy-providers'] as Map? ?? {})
@@ -692,64 +712,4 @@ String deleteConfigGroup(String content, String name) {
       ? writeGroupDirectOptions(
           withReject, readGroupDirectOptions(content)..remove(name))
       : withReject;
-}
-
-/// Match visible profile metadata to the same actions used by the config menu.
-String orderRuntimeMetadata(String content, {String? profileContent}) {
-  final source = profileContent ?? content;
-  final actions = configActionOrder(source);
-  final sets = readProxyChainSets(source);
-  final lines =
-      runtimeProxyChainComments(content, profileContent: source).split('\n');
-  String? action(String line) {
-    if (line.startsWith('# Mclash 手动节点: ')) return 'addNode';
-    if (line.startsWith('# Mclash HTTP/WS Host: ')) return 'host';
-    if (line.startsWith(frontChainPrefix)) return 'prependProxy';
-    if (line.startsWith(backChainPrefix)) return 'prependProxy';
-    if (line.startsWith(numberedChainPrefix)) {
-      final id = line.substring(numberedChainPrefix.length).split(':').first;
-      return sets[id]?.containsKey('back') == true
-          ? 'prependProxy'
-          : 'prependProxy';
-    }
-    if (line.startsWith('# Mclash 节点链路: ')) return 'prependProxy';
-    if (line.startsWith('# Mclash 链路代理组: ')) return 'groups';
-    if (line.startsWith(groupIpFilterPrefix) ||
-        line.startsWith(groupFilterPrefix)) {
-      return 'groups';
-    }
-    return null;
-  }
-
-  final metadata = [
-    for (var index = 0; index < lines.length; index++)
-      if (lines[index].startsWith('# Mclash '))
-        (index, lines[index].trimRight())
-  ];
-  num rank(String line) {
-    if (line.startsWith(groupFilterPrefix)) {
-      return actions.indexOf('groups') + 0.1;
-    }
-    if (line.startsWith(backChainPrefix)) {
-      return actions.indexOf("prependProxy") + 0.5;
-    }
-    final value = action(line);
-    return value == null ? actions.length : actions.indexOf(value);
-  }
-
-  int chainId(String line) {
-    final prefix = proxyChainCommentPrefix(line);
-    if (prefix == null) return 0;
-    final id = line.substring(prefix.length).split(':').first;
-    return int.tryParse(id) ?? 0;
-  }
-
-  metadata.sort((a, b) {
-    final byAction = rank(a.$2).compareTo(rank(b.$2));
-    if (byAction != 0) return byAction;
-    final byId = chainId(a.$2).compareTo(chainId(b.$2));
-    return byId != 0 ? byId : a.$1.compareTo(b.$1);
-  });
-  final body = lines.where((line) => !line.startsWith('# Mclash ')).join('\n');
-  return '${metadata.map((entry) => '${entry.$2}\n').join()}$body';
 }

@@ -1,6 +1,4 @@
-# Mclash 订阅配置模板
-# Mclash 国内正则: ""
-# Mclash 国外正则: ""
+# Mclash VMess HTTP/WS Host: ""
 mixed-port: 7890
 redir-port: 7891
 tproxy-port: 1536
@@ -85,21 +83,17 @@ dns:
     - "+.msftconnecttest.com"
     - "+.msftncsi.com"
 
-  # Bootstrap DNS
   default-nameserver:
     - 223.5.5.5
     - 119.29.29.29
 
-  # 解析机场服务器域名
   proxy-server-nameserver:
     - https://doh.pub/dns-query
     - https://dns.alidns.com/dns-query
 
-  # 国外域名 DNS → 国外代理
   nameserver:
     - "https://1.1.1.1/dns-query#🌍 国外"
     - "https://8.8.8.8/dns-query#🌍 国外"
-  # 国内域名 DNS → 国内代理
   nameserver-policy:
     "rule-set:geosite-cn":
       - "https://dns.alidns.com/dns-query#🚀 国内"
@@ -319,7 +313,6 @@ rule-providers:
     mclash-disabled: true
 
 rules:
-#  - DST-PORT,22,DIRECT
   - mclash-disabled: RULE-SET,geosite-ads,REJECT
   - mclash-disabled: AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,geosite-cn)))),REJECT
   - RULE-SET,geosite-ai,🌍 国外

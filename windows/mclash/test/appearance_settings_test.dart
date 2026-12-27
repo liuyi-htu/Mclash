@@ -1,3 +1,5 @@
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:mclash/interface_strings.dart';
 import 'package:mclash/management_style.dart';
 import 'dart:io';
 import 'dart:convert';
@@ -21,6 +23,151 @@ class _RecordingController extends AppearanceController {
 }
 
 void main() {
+  testWidgets('language follows the system and switches live', (tester) async {
+    final controller = _RecordingController();
+    addTearDown(controller.dispose);
+    tester.binding.platformDispatcher.localesTestValue = [
+      const Locale('zh', 'CN')
+    ];
+    addTearDown(tester.binding.platformDispatcher.clearLocalesTestValue);
+    await tester.pumpWidget(AppearanceScope(
+      controller: controller,
+      child: ListenableBuilder(
+        listenable: controller,
+        builder: (context, child) => MaterialApp(
+          locale: controller.interfaceLocale,
+          supportedLocales: const [Locale('en'), Locale('zh', 'CN')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          builder: (_, child) => InterfaceLanguageScope(child: child!),
+          home: const Scaffold(body: AppearanceTile()),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final language = find.byKey(const ValueKey('interface-language-menu'));
+    final style = find.byKey(const ValueKey('appearance-style-menu'));
+    expect(
+        tester.getTopLeft(language).dy, lessThan(tester.getTopLeft(style).dy));
+    expect(find.text('跟随系统'), findsOneWidget);
+    await tester.tap(language);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(find.text('简体中文')).dy,
+        lessThan(tester.getTopLeft(find.text('英文')).dy));
+    await tester.tap(find.text('英文'));
+    await tester.pumpAndSettle();
+    expect(find.text('Language'), findsOneWidget);
+    expect(find.text('English'), findsOneWidget);
+    expect(
+        Localizations.localeOf(tester.element(language)), const Locale('en'));
+
+    await tester.tap(language);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('System default'));
+    await tester.pumpAndSettle();
+    expect(find.text('语言'), findsOneWidget);
+    tester.binding.platformDispatcher.localesTestValue = [const Locale('en')];
+    await tester.pumpAndSettle();
+    expect(find.text('Language'), findsOneWidget);
+
+    await tester.tap(language);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Simplified Chinese'));
+    await tester.pumpAndSettle();
+    expect(find.text('语言'), findsOneWidget);
+    expect(find.text('简体中文'), findsOneWidget);
+    expect(Localizations.localeOf(tester.element(language)),
+        const Locale('zh', 'CN'));
+    tester.binding.platformDispatcher.localesTestValue = [
+      const Locale('en'),
+      const Locale('zh', 'CN'),
+    ];
+    await tester.pumpAndSettle();
+    expect(find.text('界面风格'), findsOneWidget);
+  });
+
+  testWidgets(
+      'system language falls back to English when Chinese fonts are missing',
+      (tester) async {
+    final dispatcher = tester.binding.platformDispatcher;
+    dispatcher.localesTestValue = [const Locale('zh', 'CN')];
+    addTearDown(dispatcher.clearLocalesTestValue);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    var hasChineseFont = false;
+    messenger.setMockMethodCallHandler(
+      AppearanceController.systemColorChannel,
+      (call) async {
+        expect(call.method, 'hasChineseInterfaceFont');
+        return hasChineseFont;
+      },
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(
+        AppearanceController.systemColorChannel, null));
+
+    final controller = _RecordingController();
+    addTearDown(controller.dispose);
+    await controller.refreshSystemFontSupport();
+    await tester.pumpWidget(ListenableBuilder(
+      listenable: controller,
+      builder: (_, child) => AppearanceScope(
+        controller: controller,
+        child: MaterialApp(
+          locale: controller.interfaceLocale,
+          supportedLocales: const [Locale('en'), Locale('zh', 'CN')],
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          builder: (_, child) => InterfaceLanguageScope(child: child!),
+          home: const Scaffold(body: AppearanceTile()),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(controller.language, InterfaceLanguage.system);
+    expect(find.text('Language'), findsOneWidget);
+    expect(find.text('System default'), findsOneWidget);
+
+    await controller.setLanguage(InterfaceLanguage.simplifiedChinese);
+    await tester.pumpAndSettle();
+    expect(find.text('语言'), findsOneWidget);
+
+    await controller.setLanguage(InterfaceLanguage.system);
+    await tester.pumpAndSettle();
+    expect(find.text('Language'), findsOneWidget);
+
+    hasChineseFont = true;
+    await controller.refreshSystemFontSupport();
+    await tester.pumpAndSettle();
+    expect(find.text('跟随系统'), findsOneWidget);
+
+    dispatcher.localesTestValue = [const Locale('de', 'DE')];
+    await tester.pumpAndSettle();
+    expect(find.text('System default'), findsOneWidget);
+  });
+
+  test('all three language choices survive restarting the controller',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('mclash-language-');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/appearance.json');
+    final controller = AppearanceController(fileProvider: () async => file);
+    addTearDown(controller.dispose);
+    for (final language in const [
+      InterfaceLanguage.english,
+      InterfaceLanguage.simplifiedChinese,
+      InterfaceLanguage.system,
+    ]) {
+      await controller.setLanguage(language);
+      final reopened = AppearanceController(fileProvider: () async => file);
+      try {
+        await reopened.load();
+        expect(reopened.language, language);
+        expect(
+            jsonDecode(await file.readAsString())['language'], language.name);
+      } finally {
+        reopened.dispose();
+      }
+    }
+  });
+
   test('theme settings survive reopening and consecutive saves', () async {
     final dir =
         await Directory.systemTemp.createTemp('mclash-appearance-test-');
@@ -30,6 +177,7 @@ void main() {
     addTearDown(controller.dispose);
     await controller.load();
     expect(controller.style, InterfaceStyle.mclash);
+    expect(controller.translucentBars, isTrue);
     controller.preview(
         color: const Color(0xFF26745A),
         themeMode: ThemeMode.dark,
@@ -50,9 +198,12 @@ void main() {
     reopened.preview(style: InterfaceStyle.material);
     expect(reopened.themeFor(Brightness.light).colorScheme.primary,
         const Color(0xFF26745A));
-    await reopened.save();
+    await reopened.setTranslucentBars(false);
+    await reopened.setLanguage(InterfaceLanguage.english);
     await controller.load();
     expect(controller.style, InterfaceStyle.material);
+    expect(controller.translucentBars, isFalse);
+    expect(controller.language, InterfaceLanguage.english);
   });
 
   test('the default text size still uses the system text scaler', () {
@@ -77,6 +228,7 @@ void main() {
     await expectLater(controller.save(), throwsA(isA<FileSystemException>()));
     fail = false;
     await controller.load();
+    expect(controller.translucentBars, isTrue);
     expect(controller.color, AppearanceController.defaultColor);
     controller.preview(themeMode: ThemeMode.dark);
     await controller.save();
@@ -100,6 +252,7 @@ void main() {
     await controller.load();
     expect(controller.colorMode, ThemeColorMode.custom);
     expect(controller.style, InterfaceStyle.mclash);
+    expect(controller.translucentBars, isTrue);
     controller.preview(colorMode: ThemeColorMode.system);
     await controller.save();
     final saved = jsonDecode(await file.readAsString()) as Map;
@@ -279,12 +432,12 @@ void main() {
     expect(controller.savedColorMode, ThemeColorMode.custom);
     await tester.tap(palette);
     await tester.pumpAndSettle();
-    expect(controller.savedColor, const Color(0xFF26745A));
+    expect(controller.savedColor, const Color(0xFF208840));
     final hueSlider = find.byKey(const ValueKey('theme-hue-slider'));
     await tester.ensureVisible(hueSlider);
     await tester.drag(hueSlider, const Offset(70, 0));
     await tester.pumpAndSettle();
-    expect(controller.color, isNot(const Color(0xFF26745A)));
+    expect(controller.color, isNot(const Color(0xFF208840)));
     expect(controller.savedColor, controller.color);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

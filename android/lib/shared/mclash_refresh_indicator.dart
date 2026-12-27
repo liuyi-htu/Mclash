@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -363,7 +364,7 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
                         size: 17,
                       ),
                       const SizedBox(width: 8),
-                      Text(
+                      UiText(
                         label,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontSize: 13,
@@ -420,7 +421,7 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
                     size: 17,
                   ),
                   const SizedBox(width: 8),
-                  Text(
+                  UiText(
                     label,
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontSize: 12.5,

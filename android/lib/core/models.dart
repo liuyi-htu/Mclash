@@ -38,6 +38,8 @@ class ConfigInfo {
   final String? runtimeMode;
 }
 
+const defaultSubscriptionProfileName = '机场';
+
 class ConfigProfile {
   const ConfigProfile({
     required this.id,
@@ -112,35 +114,6 @@ class ConfigProfile {
     if (stored != null && stored.isNotEmpty) return stored;
     return !(url ?? '').contains('\n') ? name : '机场 ${index + 1}';
   }
-}
-
-class SubscriptionUrlTestResult {
-  const SubscriptionUrlTestResult({
-    required this.success,
-    required this.message,
-    this.responseTimeMs,
-    this.statusCode,
-    this.contentLength,
-    this.contentType,
-  });
-
-  factory SubscriptionUrlTestResult.fromMap(Map<Object?, Object?> map) {
-    return SubscriptionUrlTestResult(
-      success: map['success'] as bool? ?? false,
-      responseTimeMs: map['responseTimeMs'] as int?,
-      statusCode: map['statusCode'] as int?,
-      contentLength: map['contentLength'] as int?,
-      contentType: map['contentType'] as String?,
-      message: map['message'] as String? ?? '检测失败',
-    );
-  }
-
-  final bool success;
-  final int? responseTimeMs;
-  final int? statusCode;
-  final int? contentLength;
-  final String? contentType;
-  final String message;
 }
 
 enum AndroidProxyTransport {

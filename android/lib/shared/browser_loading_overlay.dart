@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 
 class BrowserLoadingOverlay extends StatefulWidget {
@@ -76,7 +77,7 @@ class _BrowserLoadingOverlayState extends State<BrowserLoadingOverlay>
                   ? Duration.zero
                   : const Duration(milliseconds: 160),
               child: Semantics(
-                label: '正在加载',
+                label: context.tr('正在加载'),
                 child: AnimatedBuilder(
                   animation: _progress,
                   child: ColoredBox(color: color),

@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -130,23 +131,23 @@ try {
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-          title: const Text('扫描二维码'),
+          title: const UiText('扫描二维码'),
           actions: [
             // The Windows camera backend does not implement flash control.
-            const IconButton(
-              tooltip: '闪光灯不可用',
+            IconButton(
+              tooltip: context.tr('闪光灯不可用'),
               icon: Icon(Icons.flash_off),
               onPressed: null,
             ),
             IconButton(
-              tooltip: '相册',
+              tooltip: context.tr('相册'),
               icon: const Icon(Icons.photo_library_outlined),
               onPressed: _picking ? null : _fromAlbum,
             ),
           ],
         ),
         body: _failed
-            ? const Center(child: Text('无法使用摄像头，请检查连接和系统权限'))
+            ? const Center(child: UiText('无法使用摄像头，请检查连接和系统权限'))
             : _ready
                 ? WindowsQrScannerView(controller: _controller)
                 : const Center(child: CircularProgressIndicator()),

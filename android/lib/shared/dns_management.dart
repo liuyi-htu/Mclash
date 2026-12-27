@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
@@ -58,14 +59,13 @@ Future<bool> showDnsManagementDialog({
   try {
     return await showDialog<bool>(
           context: context,
-          barrierDismissible: false,
           builder: (context) => StatefulBuilder(
             builder: (context, update) => PopScope(
               canPop: !saving,
               child: DialogTypography(
                   child: AlertDialog(
                 scrollable: true,
-                title: const Text('DNS 管理'),
+                title: const UiText('DNS 管理'),
                 content: SizedBox(
                   width: 480,
                   child: Column(
@@ -91,7 +91,7 @@ Future<bool> showDnsManagementDialog({
                       if (error != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 12),
-                          child: Text(error!,
+                          child: UiText(error!,
                               style: TextStyle(
                                   color: Theme.of(context).colorScheme.error)),
                         ),
@@ -102,7 +102,7 @@ Future<bool> showDnsManagementDialog({
                   TextButton(
                       onPressed:
                           saving ? null : () => Navigator.pop(context, false),
-                      child: const Text('取消')),
+                      child: const UiText('取消')),
                   FilledButton(
                     onPressed: saving
                         ? null
@@ -125,7 +125,7 @@ Future<bool> showDnsManagementDialog({
                               }
                             }
                           },
-                    child: Text(saving ? '保存中…' : '保存'),
+                    child: UiText(saving ? '保存中…' : '保存'),
                   ),
                 ],
               )),

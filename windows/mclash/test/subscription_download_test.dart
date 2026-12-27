@@ -43,6 +43,10 @@ rules: ['MATCH,Choose']
       expect(updated['profileTypes'], {id: 'subscription'});
       expect(updated['profileUrls'], {id: url});
       expect(updated['profileSubscriptionNames'][id], {url: '扫码机场'});
+      final pending = loadYaml(await service.getConfigContent(id)) as YamlMap;
+      expect(
+          (pending['proxies'] as List).map((node) => node['name']), ['Local']);
+      await service.refreshSubscription(id, url: url);
       final content = loadYaml(await service.getConfigContent(id)) as YamlMap;
       expect((content['proxies'] as List).map((node) => node['name']),
           ['Local', 'Remote']);
@@ -87,17 +91,22 @@ rules: ['MATCH,Choose']
             ProcessResult(1, 0, '{"state":"stopped"}', ''));
     final url = 'http://127.0.0.1:${server.port}/subscription';
     try {
-      await expectLater(service.addSubscription(name: '失败', url: url),
-          throwsA(isA<HttpException>()));
-      failDownload = false;
       final pending = service.addSubscription(name: '机场配置', url: url);
       await expectLater(
           service.addSubscription(name: '并发', url: url), throwsStateError);
       await pending;
       final settings = File('${dir.path}\\settings.json');
-      final before = await settings.readAsString();
+      final created = await settings.readAsString();
       final id =
-          (jsonDecode(before)['profileUrls'] as Map).keys.single as String;
+          (jsonDecode(created)['profileUrls'] as Map).keys.single as String;
+      expect(requests, 0);
+      await expectLater(service.refreshSubscription(id, url: url),
+          throwsA(isA<HttpException>()));
+      expect(requests, 1);
+      expect(await settings.readAsString(), created);
+      failDownload = false;
+      await service.refreshSubscription(id, url: url);
+      final before = await settings.readAsString();
       final downloaded = requests;
       await expectLater(
           service.addSubscription(name: '第二份', url: url), throwsStateError);
@@ -111,17 +120,15 @@ rules: ['MATCH,Choose']
               .values
               .single,
           '$url\n$other');
+      await service.editSubscriptionAirport(id, oldUrl: other);
+      expect(
+          jsonDecode(await settings.readAsString())['profileUrls'], {id: url});
       requestStarted = Completer<void>();
       releaseResponse = Completer<void>();
       final refresh =
           expectLater(service.refreshSubscription(id), throwsStateError);
       await requestStarted.future.timeout(const Duration(seconds: 5));
-      // The existing deletion rule requires deselecting the active profile.
-      final state =
-          jsonDecode(await settings.readAsString()) as Map<String, dynamic>;
-      state['activeProfile'] = null;
-      state['activeMihomoProfile'] = null;
-      await settings.writeAsString(jsonEncode(state));
+      expect(jsonDecode(await settings.readAsString())['activeProfile'], id);
       expect(await service.deleteConfig(id), isEmpty);
       releaseResponse.complete();
       await refresh;
@@ -193,11 +200,15 @@ rules: ['MATCH,Choose']
       expect(state['profileUrls'][id], '$first\n$second');
       expect(state['profileSubscriptionNames'][id],
           {first: '第一机场', second: '第二机场'});
-      expect(state['profileSubscriptionInfos'][id],
+      expect(counts, isEmpty);
+      await service.refreshSubscription(id, url: second);
+      expect(counts, {'/b': 1});
+      await service.refreshSubscription(id, url: first);
+      expect(counts, {'/a': 1, '/b': 1});
+      final initialized = jsonDecode(await settings.readAsString());
+      expect(initialized['profileSubscriptionInfos'][id],
           {first: firstUsage, second: secondUsage});
-      expect(
-          jsonDecode(
-              await settings.readAsString())['profileSubscriptionWebsites'][id],
+      expect(initialized['profileSubscriptionWebsites'][id],
           {first: firstWebsite, second: secondWebsite});
       expect(state['activeProfile'], id);
       expect(state['activeMihomoProfile'], id);
@@ -218,7 +229,7 @@ rules: ['MATCH,Choose']
       expect(
           loadYaml(await profile.readAsString())['proxies'][0]['dialer-proxy'],
           isNull);
-      // The first subscription is selected and ready without an extra click.
+      // Only the selected source is fetched; the other stays on its cached data.
       secondName = '日本';
       final savedFirstUsage = firstUsage;
       firstUsage =
@@ -256,62 +267,47 @@ rules: ['MATCH,Choose']
       expect(await cache.readAsString(), beforeCache);
       expect(await settings.readAsString(), beforeSettings);
       expect(await runtime.readAsString(), beforeRuntime);
-      final testResult = await service.testSubscriptionUrl(id);
-      expect(testResult.success, isFalse);
-      expect(await cache.readAsString(), beforeCache);
       failSecond = false;
-      final beforeOrderRequests = Map<String, int>.from(counts);
+      final beforeEdits = Map<String, int>.from(counts);
       await service.editSubscriptionAirport(id, order: [second, first]);
-      expect(counts,
-          beforeOrderRequests); // Reordering uses the existing node cache.
-      expect(names(await profile.readAsString()), ['¹^日本', '²^香港']);
-      expect(
-          jsonDecode(
-              await settings.readAsString())['profileSubscriptionWebsites'][id],
-          {first: cachedFirstWebsite, second: secondWebsite});
       await service.editSubscriptionAirport(id,
           oldUrl: first, name: '第一机场更名', url: first);
-      expect(counts['/b'], beforeOrderRequests['/b']);
-      expect(counts['/a'], beforeOrderRequests['/a']! + 1);
-      expect(
-          jsonDecode(await settings.readAsString())['profileSubscriptionNames']
-              [id],
+      expect(counts, beforeEdits);
+      expect(await profile.readAsString(), before);
+      var edited = jsonDecode(await settings.readAsString());
+      expect(edited['profileUrls'][id], '$second\n$first');
+      expect(edited['profileSubscriptionNames'][id],
           {first: '第一机场更名', second: '第二机场'});
-      expect(
-          jsonDecode(await settings.readAsString())['profileSubscriptionInfos']
-              [id],
-          {first: firstUsage, second: secondUsage});
+      expect(edited['profileSubscriptionInfos'][id],
+          {first: savedFirstUsage, second: secondUsage});
+
+      await service.refreshSubscription(id, url: second);
+      expect(counts, {'/a': 1, '/b': 4});
+      expect(names(await profile.readAsString()), ['¹^日本', '²^香港']);
+
       final third = 'http://127.0.0.1:${server.port}/c';
       await service.editSubscriptionAirport(id,
           oldUrl: first, name: '第三机场', url: third);
-      expect(counts['/c'], 1);
-      expect(
-          jsonDecode(
-              await settings.readAsString())['profileSubscriptionWebsites'][id],
-          {second: secondWebsite});
-      expect(counts['/b'], beforeOrderRequests['/b']);
-      expect(
-          jsonDecode(await settings.readAsString())['profileSubscriptionNames']
-              [id],
+      expect(counts, {'/a': 1, '/b': 4});
+      edited = jsonDecode(await settings.readAsString());
+      expect(edited['profileSubscriptionNames'][id],
           {third: '第三机场', second: '第二机场'});
+      expect(edited['profileSubscriptionInfos'][id], {second: secondUsage});
       expect(
-          jsonDecode(await settings.readAsString())['profileSubscriptionInfos']
-              [id],
-          {third: secondUsage, second: secondUsage});
-      final beforeDeletion = Map<String, int>.from(counts);
+          edited['profileSubscriptionWebsites'][id], {second: secondWebsite});
+      await service.refreshSubscription(id, url: third);
+      expect(counts, {'/a': 1, '/b': 4, '/c': 1});
+      final withThird = await profile.readAsString();
+
       await service.editSubscriptionAirport(id, oldUrl: third);
-      expect(counts, beforeDeletion);
+      expect(counts, {'/a': 1, '/b': 4, '/c': 1});
+      expect(await profile.readAsString(), withThird);
+      await service.refreshSubscription(id, url: second);
       expect(names(await profile.readAsString()), ['日本']);
-      expect(
-          jsonDecode(await settings.readAsString())['profileSubscriptionNames']
-              [id],
-          {second: '第二机场'});
-      expect(
-          jsonDecode(await settings.readAsString())['profileSubscriptionInfos']
-              [id],
-          {second: secondUsage});
       await service.editSubscriptionAirport(id, name: '重新添加', url: first);
-      expect(counts['/b'], beforeDeletion['/b']);
+      expect(counts, {'/a': 1, '/b': 5, '/c': 1});
+      await service.refreshSubscription(id, url: first);
+      expect(counts, {'/a': 2, '/b': 5, '/c': 1});
       expect(names(await profile.readAsString()), ['¹^日本', '²^香港']);
       expect(
           jsonDecode(await settings.readAsString())['profileSubscriptionNames']
@@ -351,14 +347,15 @@ rules: ['MATCH,Choose']
         subscriptionIdleTimeout: const Duration(seconds: 1),
         serviceProcessRunner: (_, __) async =>
             ProcessResult(1, 0, '{"state":"stopped"}', ''));
-    final elapsed = Stopwatch()..start();
     try {
       await service.addSubscription(
           name: 'Slow', url: 'http://127.0.0.1:${server.port}/slow');
-      expect(elapsed.elapsed, greaterThan(const Duration(seconds: 1)));
       final state =
           jsonDecode(await File('${dir.path}\\settings.json').readAsString());
       final id = (state['profileUrls'] as Map).keys.single as String;
+      final elapsed = Stopwatch()..start();
+      await service.refreshSubscription(id);
+      expect(elapsed.elapsed, greaterThan(const Duration(seconds: 1)));
       expect(loadYaml(await service.getConfigContent(id))['proxies'][0]['name'],
           'KR slow');
     } finally {
@@ -403,6 +400,8 @@ rules: ['MATCH,Choose']
       expect(state['profileUrls'][id], url);
       expect(state['activeProfile'], id);
       expect(state['activeMihomoProfile'], id);
+      expect(requests, 0);
+      await service.refreshSubscription(id, url: url);
       final runtime =
           loadYaml(await File('${dir.path}\\config.yaml').readAsString());
       expect(runtime['proxies'][0]['name'], 'KR default');
@@ -475,16 +474,18 @@ rules: ['MATCH,Choose']
       final settings =
           jsonDecode(await File('${dir.path}\\settings.json').readAsString());
       final id = (settings['profileUrls'] as Map).keys.single as String;
-      expect(settings['profileSubscriptionInfo'][id], userInfo);
+      expect(settings['profileSubscriptionInfo']?[id], isNull);
+      await service.refreshSubscription(id, url: url);
+      expect(
+          jsonDecode(await File('${dir.path}\\settings.json').readAsString())[
+              'profileSubscriptionInfo'][id],
+          userInfo);
       final file = File('${dir.path}\\profiles\\$id');
       var config = loadYaml(await file.readAsString());
       expect(config['proxy-providers'], isNull);
       expect(config['proxies'][0]['name'], 'HK first');
       expect(config['rules'].last, 'MATCH,🌍 国外');
       // Save through the same route as the menu; the active runtime must follow.
-      settings['activeProfile'] = id;
-      await File('${dir.path}\\settings.json')
-          .writeAsString(jsonEncode(settings));
       await service.saveConfigContent(
           id: id,
           content: editSubscriptionFilter(
@@ -506,10 +507,14 @@ rules: ['MATCH,Choose']
       expect(config['proxy-groups'][0]['filter'], isNull);
       response = 'proxies: [{name: 韩国 edited, type: ss, server: example.org}]';
       userInfo = null;
-      await service.updateSubscription(id: id, name: 'edited', url: url);
+      await service.editSubscriptionAirport(id,
+          oldUrl: url, name: 'edited', url: url);
       final editedSettings =
           jsonDecode(await File('${dir.path}\\settings.json').readAsString());
-      expect(editedSettings['profileSubscriptionInfo'][id], isNull);
+      expect(editedSettings['profileSubscriptionInfo'][id], isNotNull);
+      expect(loadYaml(await file.readAsString())['proxies'][0]['name'],
+          '广州 refreshed');
+      await service.refreshSubscription(id, url: url);
       expect(loadYaml(await file.readAsString())['proxies'][0]['name'],
           '韩国 edited');
       final before = await file.readAsString();

@@ -32,7 +32,8 @@ void main() {
     ]);
     expect(config['sub-rules']['child'], ['RULE-SET,new,REJECT']);
     expect(next, contains('# keep this comment'));
-    expect(() => deleteConfigRuleProvider(next, 'new'), throwsFormatException);
+    expect(
+        deleteOrphanedRuleProvidersForRule(next, 'RULE-SET,new,DIRECT'), next);
   });
   test(
       'add and delete preserve other configuration and reject invalid providers',
@@ -46,7 +47,9 @@ void main() {
     final next = updateConfigRuleProvider(empty, 'local', provider);
     expect(configRuleProviders(next)['local']!['payload'], provider['payload']);
     expect(
-        configRuleProviders(deleteConfigRuleProvider(next, 'local')), isEmpty);
+        configRuleProviders(
+            deleteOrphanedRuleProvidersForRule(next, 'RULE-SET,local,DIRECT')),
+        isEmpty);
     for (final invalid in [
       {...provider, 'payload': <String>[]},
       {...provider, 'format': 'mrs'},
@@ -217,13 +220,11 @@ rules:
   - mclash-disabled: RULE-SET,only-disabled-ref,REJECT
   - MATCH,DIRECT
 ''';
-    expect(() => setConfigRuleProviderEnabled(yaml, 'active', false),
-        throwsFormatException);
-    expect(() => setConfigRuleProviderEnabled(yaml, 'cn', false),
-        throwsFormatException);
-
-    final disabled =
-        setConfigRuleProviderEnabled(yaml, 'only-disabled-ref', false);
+    expect(disableUnusedRuleProvidersForRule(yaml, 'RULE-SET,active,DIRECT'),
+        yaml);
+    expect(disableUnusedRuleProvidersForRule(yaml, 'RULE-SET,cn,DIRECT'), yaml);
+    final disabled = disableUnusedRuleProvidersForRule(
+        yaml, 'RULE-SET,only-disabled-ref,REJECT');
     expect(
         isConfigRuleProviderEnabled(
             configRuleProviders(disabled)['only-disabled-ref']!),

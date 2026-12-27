@@ -1,5 +1,8 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
+import 'app_appearance.dart';
 import 'glass_style.dart';
 
 TextStyle? pulseDialogTitleStyle(BuildContext context) {
@@ -15,7 +18,18 @@ TextStyle? pulseDialogTitleStyle(BuildContext context) {
 
 ShapeBorder? pulseDialogShape(BuildContext context, {double radius = 20}) {
   if (InterfaceTheme.isStandard(context)) return null;
-  return RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius));
+  final theme = Theme.of(context);
+  final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+  final dark = theme.brightness == Brightness.dark;
+  return RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(radius),
+    side: glass
+        ? BorderSide(
+            color: theme.colorScheme.outlineVariant
+                .withValues(alpha: dark ? .75 : .85),
+          )
+        : BorderSide.none,
+  );
 }
 
 /// Shared type sizes for modal titles, controls, body text and hints.
@@ -54,6 +68,13 @@ class DialogTypography extends StatelessWidget {
       fontWeight: regularWeight ? FontWeight.normal : null,
     );
     final control = body(theme.textTheme.labelLarge);
+    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+    final wrapped = glass && child is AlertDialog
+        ? BackdropFilter(
+            filter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+            child: child,
+          )
+        : child;
     return Theme(
       data: theme.copyWith(
         textTheme: theme.textTheme.copyWith(
@@ -95,7 +116,7 @@ class DialogTypography extends StatelessWidget {
               .copyWith(textStyle: WidgetStatePropertyAll(control)),
         ),
       ),
-      child: child,
+      child: wrapped,
     );
   }
 }

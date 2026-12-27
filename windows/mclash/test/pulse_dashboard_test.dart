@@ -53,8 +53,7 @@ void main() {
     expect(toggles, 1);
   });
 
-  testWidgets('desktop keeps the rail in wide and narrow windows',
-      (tester) async {
+  testWidgets('navigation rail is reserved for wide windows', (tester) async {
     await tester.pumpWidget(MaterialApp(
         home: SizedBox(
             width: 900,
@@ -68,7 +67,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
         home: PulseNavigation(
             index: 0, onSelected: (_) {}, child: const Text('Body'))));
-    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
   });
 
   testWidgets('small screen and enlarged text have no overflow',

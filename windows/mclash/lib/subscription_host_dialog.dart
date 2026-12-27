@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'models.dart';
@@ -25,7 +26,7 @@ Future<bool> showSubscriptionHostDialog({
                       canPop: !saving,
                       child: DialogTypography(
                           child: AlertDialog(
-                        title: Text('修改 Host',
+                        title: UiText('修改 Host',
                             style: pulseDialogTitleStyle(context)),
                         shape: pulseDialogShape(context, radius: 20),
                         actionsPadding:
@@ -58,7 +59,7 @@ Future<bool> showSubscriptionHostDialog({
                                             color: Theme.of(context)
                                                 .colorScheme
                                                 .error),
-                                    errorText: error,
+                                    errorText: context.trOptional(error),
                                     errorMaxLines: 8,
                                   ),
                                 ),
@@ -97,7 +98,7 @@ Future<bool> showSubscriptionHostDialog({
                                           }
                                         }
                                       },
-                            child: Text(saving ? '保存中…' : '保存'),
+                            child: UiText(saving ? '保存中…' : '保存'),
                           ),
                         ],
                       )),

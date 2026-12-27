@@ -2,16 +2,44 @@ import 'dart:convert';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
-const _hostPrefix = '# Mclash HTTP/WS Host: ';
+const vmessHostCommentPrefix = '# Mclash VMess HTTP/WS Host: ';
+const _legacyHostCommentPrefix = '# Mclash HTTP/WS Host: ';
+
+String? _hostCommentPrefix(String line) {
+  if (line.startsWith(vmessHostCommentPrefix)) return vmessHostCommentPrefix;
+  if (line.startsWith(_legacyHostCommentPrefix)) {
+    return _legacyHostCommentPrefix;
+  }
+  return null;
+}
 
 String readSubscriptionHost(String content) {
-  for (final line in content.split('\n')) {
-    if (line.startsWith(_hostPrefix)) {
-      return jsonDecode(line.substring(_hostPrefix.length)) as String;
+  for (final line in _hostCommentLines(content)) {
+    final prefix = _hostCommentPrefix(line);
+    if (prefix != null) {
+      return jsonDecode(line.substring(prefix.length)) as String;
     }
   }
   return '';
 }
+
+List<String> _hostCommentLines(String content) =>
+    (content.startsWith('\uFEFF') ? content.substring(1) : content).split('\n');
+
+String subscriptionHostComment(String host) =>
+    '$vmessHostCommentPrefix${jsonEncode(host)}';
+
+String writeSubscriptionHostComment(String content, String host) {
+  final body = _hostCommentLines(content)
+      .where((line) => _hostCommentPrefix(line) == null)
+      .join('\n');
+  return '${subscriptionHostComment(host)}\n$body';
+}
+
+String normalizeSubscriptionHostComment(String content) =>
+    _hostCommentLines(content).any((line) => _hostCommentPrefix(line) != null)
+        ? writeSubscriptionHostComment(content, readSubscriptionHost(content))
+        : content;
 
 bool usesSubscriptionHost(Map node) =>
     node['type'] == 'vmess' && ['http', 'ws'].contains(node['network']);
@@ -79,10 +107,5 @@ String editSubscriptionHost(String content, String value) {
       editor.update(['proxies', i, key], updated[key]);
     }
   }
-  final body = editor
-      .toString()
-      .split('\n')
-      .where((line) => !line.startsWith(_hostPrefix))
-      .join('\n');
-  return host.isEmpty ? body : '$_hostPrefix${jsonEncode(host)}\n$body';
+  return writeSubscriptionHostComment(editor.toString(), host);
 }

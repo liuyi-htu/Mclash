@@ -275,7 +275,7 @@ internal object MihomoProcess {
             "secret",
         )
 
-        val original = SubscriptionConfig.runtimeMetadata(importedConfig.readText(Charsets.UTF_8))
+        val original = importedConfig.readText(Charsets.UTF_8).removePrefix("\uFEFF")
 
         val ipv6Adjusted = overrideDnsIpv6(original, ipv6Enabled)
         val filtered = removeTopLevelKeys(ipv6Adjusted, controlledKeys).trimEnd()
@@ -289,7 +289,6 @@ internal object MihomoProcess {
             if (filtered.isNotEmpty()) append('\n')
             append(
                 """
-                # Injected by Mclash for Android VpnService.
                 mixed-port: ${connection.mixedPort}
                 allow-lan: false
                 ipv6: $ipv6Enabled

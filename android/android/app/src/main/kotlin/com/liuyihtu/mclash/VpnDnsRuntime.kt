@@ -20,6 +20,7 @@ internal object VpnDnsRuntime {
         filterRuntimeGroups(config)
         filterRuntimeRuleProviders(config)
         applyDefaultHttpProviderProxy(config)
+        applyGroupProxyChains(config)
         DefaultGeoxUrl.applyIfMissing(config)
         val dns = (config["dns"] as? Map<*, *>)?.entries
             ?.associateTo(linkedMapOf<String, Any?>()) { (k, v) -> k.toString() to v }
@@ -70,7 +71,6 @@ internal object VpnDnsRuntime {
         ))
         config["listeners"] = listeners
         val options = DumperOptions().apply { defaultFlowStyle = DumperOptions.FlowStyle.BLOCK }
-        val metadata = source.lineSequence().filter { it.startsWith("# Mclash ") }.joinToString("") { "$it\n" }
-        return metadata + Yaml(options).dump(config)
+        return "${SubscriptionConfig.runtimeHostComment(source, yaml)}\n" + Yaml(options).dump(config)
     }
 }

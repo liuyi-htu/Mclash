@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 
 /// Editable health checks; constructing this form never mutates saved settings.
@@ -155,7 +156,7 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
           initialValue: value,
           keyboardType: number ? TextInputType.number : TextInputType.text,
           decoration: InputDecoration(
-              labelText: label, border: const OutlineInputBorder()),
+              labelText: context.tr(label), border: const OutlineInputBorder()),
           onChanged: change,
         ),
       );
@@ -188,8 +189,8 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
             // Flutter 3.32 CI compatibility.
             // ignore: deprecated_member_use
             value: s.strategy,
-            decoration: const InputDecoration(
-                labelText: '均衡策略', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: context.tr('均衡策略'), border: OutlineInputBorder()),
             items: {
               'consistent-hashing',
               'round-robin',
@@ -213,8 +214,8 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
             // ignore: deprecated_member_use
             value: s.lazy,
             isExpanded: true,
-            decoration: const InputDecoration(
-                labelText: '懒检测', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: context.tr('懒检测'), border: OutlineInputBorder()),
             items: const [
               DropdownMenuItem(value: true, child: Text('on')),
               DropdownMenuItem(value: false, child: Text('off')),
@@ -226,8 +227,9 @@ class _GroupHealthFieldsState extends State<GroupHealthFields> {
             padding: const EdgeInsets.only(top: 10),
             child: TextField(
                 controller: statusController,
-                decoration: const InputDecoration(
-                    labelText: '期望状态码（留空不限）', border: OutlineInputBorder()),
+                decoration: InputDecoration(
+                    labelText: context.tr('期望状态码（留空不限）'),
+                    border: OutlineInputBorder()),
                 onChanged: (v) {
                   s.statusEdited = true;
                   s.expectedStatus = v;

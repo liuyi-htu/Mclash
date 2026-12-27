@@ -4,6 +4,7 @@ import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
 import 'config_rule.dart';
+import 'group_proxy_chain.dart';
 import 'manual_node_fields.dart';
 import 'node_link.dart';
 import 'proxy_chain.dart';
@@ -156,6 +157,9 @@ String saveManualNode(String content, Map<String, dynamic> node,
     }
     if (group['dialer-proxy'] == oldName) {
       editor.update(['proxy-groups', i, 'dialer-proxy'], name);
+    }
+    if (group[groupChainUpstreamKey] == oldName) {
+      editor.update(['proxy-groups', i, groupChainUpstreamKey], name);
     }
   }
   String renameRule(String rule) {

@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -96,12 +97,12 @@ class _ConfigQrScannerState extends State<_ConfigQrScanner>
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(
-          title: const Text('扫描二维码'),
+          title: const UiText('扫描二维码'),
           actions: [
             ValueListenableBuilder<MobileScannerState>(
               valueListenable: _controller,
               builder: (context, state, _) => IconButton(
-                tooltip: '闪光灯',
+                tooltip: context.tr('闪光灯'),
                 icon: Icon(state.torchState == TorchState.on
                     ? Icons.flash_on
                     : Icons.flash_off),
@@ -114,7 +115,7 @@ class _ConfigQrScannerState extends State<_ConfigQrScanner>
               ),
             ),
             IconButton(
-              tooltip: '相册',
+              tooltip: context.tr('相册'),
               icon: const Icon(Icons.photo_library_outlined),
               onPressed: _picking ? null : _fromAlbum,
             ),
@@ -126,7 +127,7 @@ class _ConfigQrScannerState extends State<_ConfigQrScanner>
             if (!_picking) _accept(capture);
           },
           errorBuilder: (_, error, __) => Center(
-            child: Text(
+            child: UiText(
                 error.errorCode == MobileScannerErrorCode.permissionDenied
                     ? '请在系统设置中允许使用摄像头后重试'
                     : '无法打开摄像头'),

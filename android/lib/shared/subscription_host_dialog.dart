@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dialog_typography.dart';
 import 'management_style.dart';
 import 'package:flutter/material.dart';
@@ -20,7 +21,7 @@ Future<bool> showSubscriptionHostDialog({
               canPop: !saving,
               child: DialogTypography(
                   child: AlertDialog(
-                title: Text('修改 Host', style: pulseDialogTitleStyle(context)),
+                title: UiText('修改 Host', style: pulseDialogTitleStyle(context)),
                 shape: pulseDialogShape(context, radius: 20),
                 actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                 content: SizedBox(
@@ -48,7 +49,7 @@ Future<bool> showSubscriptionHostDialog({
                                 .bodySmall
                                 ?.copyWith(
                                     color: Theme.of(context).colorScheme.error),
-                            errorText: error,
+                            errorText: context.trOptional(error),
                             errorMaxLines: 8,
                           ),
                         ),
@@ -60,7 +61,7 @@ Future<bool> showSubscriptionHostDialog({
                   TextButton(
                     onPressed:
                         saving ? null : () => Navigator.of(context).pop(false),
-                    child: const Text('取消'),
+                    child: const UiText('取消'),
                   ),
                   FilledButton(
                     style: FilledButton.styleFrom(
@@ -91,7 +92,7 @@ Future<bool> showSubscriptionHostDialog({
                               }
                             }
                           },
-                    child: Text(saving ? '保存中…' : '保存'),
+                    child: UiText(saving ? '保存中…' : '保存'),
                   ),
                 ],
               )),

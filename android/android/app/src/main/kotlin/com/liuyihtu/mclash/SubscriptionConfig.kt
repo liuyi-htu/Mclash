@@ -6,85 +6,25 @@ import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 
 internal object SubscriptionConfig {
-    private const val ipPrefix = "# Mclash 代理组 IP 筛选: "
+    private const val VMESS_HOST_COMMENT_PREFIX = "# Mclash VMess HTTP/WS Host: "
+    private const val legacyHostPrefix = "# Mclash HTTP/WS Host: "
 
-    // Runtime comments describe effective settings; editor-only chain roles stay in the profile.
-    fun runtimeMetadata(source: String): String {
-        val generic = "# Mclash 代理组正则: "
-        val regions = linkedMapOf("🚀 国内" to "# Mclash 国内正则: ", "🌍 国外" to "# Mclash 国外正则: ")
-        val lines = source.removePrefix("\uFEFF").replace("# Mclash 前置链路 ", "# Mclash 链式节点 ").lineSequence().toList()
-        val loader = Yaml(SafeConstructor(LoaderOptions().apply { codePointLimit = 8 * 1024 * 1024 }))
-        val saved = lines.firstOrNull { it.startsWith(generic) }
-        val legacy = regions.filterValues { prefix -> lines.any { it.startsWith(prefix) } }
-        val hasFilters = saved != null || legacy.isNotEmpty()
-        val filters = linkedMapOf<String, String>()
-        if (saved != null) filters.putAll(loader.load<Map<String, String>>(saved.removePrefix(generic)))
-        for ((name, prefix) in legacy) {
-            if (saved == null || filters.containsKey(name)) {
-                filters[name] = loader.load<String>(lines.first { it.startsWith(prefix) }.removePrefix(prefix))
-            }
-        }
-        val setsPrefix = "# Mclash 链路设置: "
-        val setsLine = lines.firstOrNull { it.startsWith(setsPrefix) }
-        val sets = setsLine?.let { loader.load<Map<String, Map<String, List<String>>>>(it.removePrefix(setsPrefix)) }.orEmpty()
-        val globalPrefix = "# Mclash 全局链路: "
-        val global = lines.firstOrNull { it.startsWith(globalPrefix) }
-            ?.let { loader.load<Map<String, List<String>>>(it.removePrefix(globalPrefix)) }.orEmpty()
-        val frontPrefix = "# Mclash 链式节点 "
-        val backPrefix = "# Mclash 后置链路 "
-        val numberedPrefix = "# Mclash 节点链路 "
-        val aggregatePrefix = "# Mclash 节点链路: "
-        fun chainPrefix(line: String) = listOf(frontPrefix, backPrefix, numberedPrefix).firstOrNull { line.startsWith(it) }
-        val chains = lines.mapNotNull { line ->
-            val prefix = chainPrefix(line) ?: return@mapNotNull null
-            if (prefix != numberedPrefix) line else {
-                val id = line.removePrefix(prefix).substringBefore(":")
-                (if (sets[id]?.containsKey("back") == true) backPrefix else frontPrefix) + line.removePrefix(prefix)
-            }
-        }.toMutableList()
-        if (chains.isEmpty()) {
-            val aggregate = lines.firstOrNull { it.startsWith(aggregatePrefix) }
-                ?.let { loader.load<Map<String, String>>(it.removePrefix(aggregatePrefix)) }
-            if (aggregate != null) {
-                fun comment(prefix: String, id: Int, edges: Map<String, String>) = prefix + "$id: {" +
-                    edges.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}"
-                val back = global["back"].orEmpty().toSet()
-                val front = global["front"].orEmpty()
-                if (back.isEmpty()) chains += comment(frontPrefix, 1, aggregate)
-                else if (front.isEmpty()) chains += comment(backPrefix, 1, aggregate)
-                else {
-                    chains += comment(frontPrefix, 1, aggregate.filterKeys { it !in back })
-                    chains += comment(backPrefix, 2, aggregate.filterKeys { it in back })
-                }
-            }
-        }
-        val body = lines.filterNot { line ->
-            line.startsWith(setsPrefix) || line.startsWith(aggregatePrefix) || chainPrefix(line) != null ||
-                line.startsWith(globalPrefix) || line.startsWith(generic) ||
-                regions.values.any { line.startsWith(it) } || line.startsWith("# Mclash 代理组「")
-        }.joinToString("\n")
-        val header = if (hasFilters) generic + "{" + filters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}\n" else ""
-        val normalized = header + chains.joinToString("") { "$it\n" } + body
-        val config = loader.load<Map<String, Any?>>(source.removePrefix("\uFEFF"))
-        val sections = (config.keys.filter { it in listOf("proxies", "proxy-groups", "rules") } +
-            listOf("proxies", "proxy-groups", "rules")).distinct()
-        fun action(line: String): Pair<String, Int>? = when {
-            line.startsWith("# Mclash 手动节点: ") -> "proxies" to 0
-            line.startsWith("# Mclash HTTP/WS Host: ") -> "proxies" to 1
-            line.startsWith(frontPrefix) -> "proxies" to 2
-            line.startsWith(backPrefix) -> "proxies" to 3
-            line.startsWith("# Mclash 链路代理组: ") -> "proxy-groups" to 0
-            line.startsWith(ipPrefix) -> "proxy-groups" to 1
-            line.startsWith(generic) -> "proxy-groups" to 2
-            else -> null
-        }
-        val metadata = normalized.lineSequence().filter { it.startsWith("# Mclash ") }.toList()
-            .sortedWith(compareBy<String> { line ->
-                action(line)?.let { (section, index) -> sections.indexOf(section) * 10 + index } ?: 1000
-            }.thenBy { line -> chainPrefix(line)?.let { line.removePrefix(it).substringBefore(":").toIntOrNull() } ?: 0 })
-        val yaml = normalized.lineSequence().filterNot { it.startsWith("# Mclash ") }.joinToString("\n")
-        return metadata.joinToString("") { "$it\n" } + yaml
+    private fun hostCommentPrefix(line: String): String? = when {
+        line.startsWith(VMESS_HOST_COMMENT_PREFIX) -> VMESS_HOST_COMMENT_PREFIX
+        line.startsWith(legacyHostPrefix) -> legacyHostPrefix
+        else -> null
     }
+
+    fun runtimeHostComment(source: String, loader: Yaml): String =
+        hostComment(readHost(source, loader))
+
+    private fun hostComment(host: String): String = VMESS_HOST_COMMENT_PREFIX + quote(host)
+
+    private fun readHost(source: String, loader: Yaml): String = source.removePrefix("\uFEFF").lineSequence()
+        .mapNotNull { line -> hostCommentPrefix(line)?.let { line.removePrefix(it) } }
+        .firstOrNull()?.let { loader.load<String>(it) }.orEmpty()
+
+    private const val ipPrefix = "# Mclash 代理组 IP 筛选: "
 
     fun links(value: String): List<String> {
         val urls = value.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
@@ -287,6 +227,10 @@ internal object SubscriptionConfig {
                     if (members is List<*>) this["proxies"] = members.map(::rename)
                     val upstream = rename(group["dialer-proxy"])
                     if (upstream != group["dialer-proxy"]) this["dialer-proxy"] = upstream
+                    val groupUpstream = rename(group[GROUP_CHAIN_UPSTREAM_KEY])
+                    if (groupUpstream != group[GROUP_CHAIN_UPSTREAM_KEY]) {
+                        this[GROUP_CHAIN_UPSTREAM_KEY] = groupUpstream
+                    }
                 }
             }
         if (globalRoles.isNotEmpty() || roleSets != null) {
@@ -359,11 +303,8 @@ internal object SubscriptionConfig {
             if ((node["name"] !in retainedNames || roleSets != null) && upstream != null && (upstream in names || groups.any { (it as Map<*, *>)["name"] == upstream })) node.toMutableMap().apply { this["dialer-proxy"] = upstream }
             else node
         }
-        val hostPrefix = "# Mclash HTTP/WS Host: "
-        val hostComment = (previousConfig ?: template).lineSequence()
-            .firstOrNull { it.startsWith(hostPrefix) }
-        val host = hostComment?.let { loader.load<String>(it.removePrefix(hostPrefix)) }
-        config["proxies"] = if (host.isNullOrEmpty()) chainedNodes else {
+        val host = readHost(previousConfig ?: template, loader)
+        config["proxies"] = if (host.isEmpty()) chainedNodes else {
             require(host.none { it.isWhitespace() || it in "/\\?#" }) { "Host 格式无效" }
             chainedNodes.map { item ->
                 @Suppress("UNCHECKED_CAST")
@@ -477,17 +418,22 @@ internal object SubscriptionConfig {
             active.remove(name)
         }
         for (name in graph.keys) visit(name)
+        if ((config["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>()
+                .any { GROUP_CHAIN_UPSTREAM_KEY in it }) {
+            val runtime = config.toMutableMap()
+            filterRuntimeGroups(runtime)
+            applyGroupProxyChains(runtime)
+        }
         val setMetadata = if (roleSets == null) "" else setsPrefix + "{" + roleSets.entries.joinToString(",") { (id, roles) ->
             quote(id) + ":{" + roles.entries.joinToString(",") { (role, members) -> quote(role) + ":[" + members.joinToString(",", transform = ::quote) + "]" } + "}"
         } + "}\n" + numberedChains.entries.joinToString("") { (id, chains) ->
             (if (roleSets[id]?.containsKey("back") == true) "# Mclash 后置链路 $id: {" else "# Mclash 链式节点 $id: {") + chains.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}\n"
         }
-        val header = setMetadata + (globalComment?.let { "$it\n" } ?: "") + filterPrefix + "{" + filters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}" +
+        val header = hostComment(host) + "\n" + setMetadata + (globalComment?.let { "$it\n" } ?: "") + filterPrefix + "{" + filters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}" +
             (if (ipFilters.isEmpty()) "" else "\n$ipPrefix{" +
                 ipFilters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}") +
             (directComment?.let { "\n$it" } ?: "") +
             (rejectComment?.let { "\n$it" } ?: "") +
-            (if (host.isNullOrEmpty()) "" else "\n$hostPrefix${quote(host)}") +
             (if (manualNames.isEmpty()) "" else "\n$manualPrefix[${manualNames.joinToString(",", transform = ::quote)}]") +
             (if (chainOverrides.isEmpty()) "" else "\n$chainPrefix{${chainOverrides.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) }}}") +
             (if (chainGroups.isEmpty()) "" else "\n$chainGroupPrefix{${chainGroups.entries.joinToString(",") { quote(it.key) + ":[" + it.value.joinToString(",", transform = ::quote) + "]" }}}")

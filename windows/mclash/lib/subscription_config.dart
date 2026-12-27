@@ -7,11 +7,13 @@ import 'config_management.dart'
         rulePolicy,
         replaceRulePolicy,
         configRuleEntries,
-        isDisabledDefaultGroup;
+        isDisabledDefaultGroup,
+        validateConfigGroupChains;
 import 'config_rule.dart';
 import 'subscription_host.dart';
 import 'node_link.dart';
 import 'proxy_chain.dart';
+import 'group_proxy_chain.dart' show groupChainUpstreamKey;
 
 Object? _plainSubscriptionValue(Object? value) {
   if (value is Map) {
@@ -85,7 +87,10 @@ String _migrateAirportReferences(String content, List downloaded,
   void updateReferences(String section, List items) {
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
-      for (final field in ['dialer-proxy', if (section == 'proxies') 'name']) {
+      for (final field in [
+        'dialer-proxy',
+        if (section == 'proxies') 'name' else groupChainUpstreamKey,
+      ]) {
         final value = renames[item[field]];
         if (value != null) editor.update([section, i, field], value);
       }
@@ -306,6 +311,9 @@ String buildSubscriptionConfig(String template, String subscription,
               filtered, readManualNodeNames(previousConfig ?? '')),
           previousConfig ?? ''),
       previousConfig);
-  return normalizeYamlPaths(
-      host.isEmpty ? result : editSubscriptionHost(result, host));
+  final updated = normalizeYamlPaths(host.isEmpty
+      ? writeSubscriptionHostComment(result, host)
+      : editSubscriptionHost(result, host));
+  validateConfigGroupChains(updated);
+  return updated;
 }

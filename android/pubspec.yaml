@@ -27,3 +27,7 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: CountryFlags
+      fonts:
+        - asset: android/app/src/main/assets/dashboard/assets/NotoColorEmoji-flagsonly-CWWDk9km.ttf

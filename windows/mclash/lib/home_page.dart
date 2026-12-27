@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'config_menu_settings.dart';
 import 'settings_sheet.dart';
 import 'dialog_typography.dart';
@@ -20,14 +21,25 @@ import 'config_page.dart';
 import 'proxy_panel_page.dart';
 import 'models.dart';
 import 'native_proxy_service.dart';
+import 'network_test_page.dart';
 import 'proxy_platform_service.dart';
 import 'remote_icon_cache.dart';
 
+enum _HomeTab { overview, proxies, configs, settings }
+
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.service, this.configMenuPreferences});
+  const HomePage({
+    super.key,
+    this.service,
+    this.configMenuPreferences,
+    this.homeVisibilityPreferences,
+    this.panelVisibilityPreferences,
+  });
 
   final ProxyPlatformService? service;
   final ConfigMenuPreferences? configMenuPreferences;
+  final HomeVisibilityPreferences? homeVisibilityPreferences;
+  final PanelVisibilityPreferences? panelVisibilityPreferences;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -36,8 +48,13 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final _configMenuPreferences =
       widget.configMenuPreferences ?? ConfigMenuPreferences();
+  late final _homeVisibilityPreferences =
+      widget.homeVisibilityPreferences ?? HomeVisibilityPreferences();
+  late final _panelVisibilityPreferences =
+      widget.panelVisibilityPreferences ?? PanelVisibilityPreferences();
   late final ProxyPlatformService _service =
       widget.service ?? NativeProxyService.instance;
+  NetworkSpeedTestController? _networkSpeedTest;
 
   final _statusNotifier = ValueNotifier(ProxyStatus.checking);
   ProxyStatus get _status => _statusNotifier.value;
@@ -48,8 +65,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _serviceAutoStartEnabled = false;
   bool _ipv6Enabled = false;
   bool _bypassLanEnabled = true;
-  NetworkMode _networkMode = NetworkMode.proxy;
-  NetworkMode _savedNetworkMode = NetworkMode.proxy;
+  NetworkMode _networkMode = NetworkMode.tun;
+  NetworkMode _savedNetworkMode = NetworkMode.tun;
   CoreType _coreType = CoreType.mihomo;
   bool _operationDialogOpen = false;
   Timer? _statusTimer;
@@ -57,9 +74,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   HttpClient? _trafficClient;
   bool _windowHidden = false;
   bool _samplingTraffic = false;
-  int _selectedHomeTab = 0;
+  _HomeTab _selectedHomeTab = _HomeTab.overview;
   double _downloadBytesPerSecond = 0;
   double _uploadBytesPerSecond = 0;
+  double _downloadBytesTotal = 0;
+  double _uploadBytesTotal = 0;
+  String? _appVersion;
+  ({int? memoryBytes, double? cpuPercent})? _coreResources;
+  bool get _showCoreResources => !_homeVisibilityPreferences.current
+      .contains(HomeHiddenItem.coreResources);
   String _proxyMode = 'rule';
   bool _changingProxyMode = false;
   Future<void>? _statusPoll;
@@ -82,6 +105,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    _homeVisibilityPreferences.addListener(_onHomeVisibilityChanged);
+    unawaited(_homeVisibilityPreferences.load());
     WidgetsBinding.instance.addObserver(this);
     RemoteIconCache.instance.configure(
       proxyResolver: () async {
@@ -91,12 +116,36 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       },
     );
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      unawaited(_readAppVersion().then((version) {
+        if (mounted) setState(() => _appVersion = version);
+      }));
       await _showUsageNoticeIfNeeded();
       await _refresh();
       if (!mounted) return;
       _startTimers();
     });
     _startStatusTimer();
+  }
+
+  void _selectHomeTab(int index) {
+    final tab = _HomeTab.values[index];
+    if (_selectedHomeTab == tab) return;
+    setState(() => _selectedHomeTab = tab);
+    if (tab == _HomeTab.overview) unawaited(_refresh());
+  }
+
+  void _openNetworkTest() {
+    final speedTest =
+        _networkSpeedTest ??= NetworkSpeedTestController(_service);
+    Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => NetworkTestPage(
+          proxyRunning: _status == ProxyStatus.running,
+          service: _service,
+          speedTest: speedTest,
+        ),
+      ),
+    );
   }
 
   void _startStatusTimer() {
@@ -160,14 +209,23 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _detectStatus() async {
     final generation = _operationGeneration;
+    final resources =
+        _showCoreResources && _selectedHomeTab == _HomeTab.overview
+            ? _service
+                .getCoreResourceStats()
+                .onError((_, __) => (memoryBytes: null, cpuPercent: null))
+            : null;
     try {
       final next =
           await _service.getProxyStatus().timeout(const Duration(seconds: 12));
+      final coreResources =
+          next == ProxyStatus.running ? await resources : null;
       if (!mounted || generation != _operationGeneration) return;
       final previous = _status;
       setState(() {
         _status = next;
         _statusError = null;
+        _coreResources = coreResources;
       });
       if (next == ProxyStatus.stopped && previous != next) {
         await _service.syncSystemProxy();
@@ -186,6 +244,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _networkSpeedTest?.dispose();
+    _homeVisibilityPreferences.removeListener(_onHomeVisibilityChanged);
     WidgetsBinding.instance.removeObserver(this);
     _stopTimers();
     _trafficClient?.close(force: true);
@@ -194,6 +254,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _coreBusy.dispose();
     _settingsBusy.dispose();
     super.dispose();
+  }
+
+  void _onHomeVisibilityChanged() {
+    if (!mounted) return;
+    setState(() {});
+    if (_showCoreResources) unawaited(_pollStatus());
   }
 
   Future<void> _showUsageNoticeIfNeeded() async {
@@ -225,7 +291,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   color: Theme.of(dialogContext).colorScheme.onPrimaryContainer,
                 ),
               ),
-              title: const Text('使用声明与合规承诺', textAlign: TextAlign.center),
+              title: const UiText('使用声明与合规承诺', textAlign: TextAlign.center),
               content: SizedBox(
                 width: double.maxFinite,
                 child: SingleChildScrollView(
@@ -233,7 +299,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text(
+                      const UiText(
                         '使用 Mclash 前，请认真阅读以下声明：',
                         style: TextStyle(fontWeight: FontWeight.w400),
                       ),
@@ -268,7 +334,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         value: confirmed,
                         contentPadding: EdgeInsets.zero,
                         controlAffinity: ListTileControlAffinity.leading,
-                        title: const Text(
+                        title: const UiText(
                           '我已阅读、理解并同意遵守以上声明',
                           style: TextStyle(fontWeight: FontWeight.w400),
                         ),
@@ -289,7 +355,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   onPressed: saving
                       ? null
                       : () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('不同意并退出'),
+                  child: const UiText('不同意并退出'),
                 ),
                 FilledButton(
                   onPressed: !confirmed || saving
@@ -315,7 +381,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                           dimension: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('同意并继续'),
+                      : const UiText('同意并继续'),
                 ),
               ],
             )),
@@ -377,15 +443,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   Future<void> _updateTrafficSpeed() async {
     if (_samplingTraffic || !mounted || _windowHidden) return;
     if (_status != ProxyStatus.running) {
-      if (_downloadBytesPerSecond != 0 || _uploadBytesPerSecond != 0) {
+      if (_downloadBytesPerSecond != 0 ||
+          _uploadBytesPerSecond != 0 ||
+          _downloadBytesTotal != 0 ||
+          _uploadBytesTotal != 0) {
         setState(() {
           _downloadBytesPerSecond = 0;
           _uploadBytesPerSecond = 0;
+          _downloadBytesTotal = 0;
+          _uploadBytesTotal = 0;
         });
       }
       return;
     }
-    if (_selectedHomeTab != 0) return;
+    if (_selectedHomeTab != _HomeTab.overview) return;
     _samplingTraffic = true;
     final client = _trafficClient ??= HttpClient()
       ..connectionTimeout = const Duration(seconds: 3)
@@ -414,6 +485,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() {
         _downloadBytesPerSecond = (stats['down'] as num? ?? 0).toDouble();
         _uploadBytesPerSecond = (stats['up'] as num? ?? 0).toDouble();
+        _downloadBytesTotal = (stats['downTotal'] as num? ?? 0).toDouble();
+        _uploadBytesTotal = (stats['upTotal'] as num? ?? 0).toDouble();
       });
     } catch (_) {
       // The controller may be unavailable while the service is restarting.
@@ -586,29 +659,29 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _showDeveloperSettings() async {
-    final openHiddenMenu = await showSettingsSheet<bool>(
+    await showSettingsSheet<void>(
         context: context,
         builder: (sheetContext) => AnimatedBuilder(
             animation:
                 Listenable.merge([_statusNotifier, _coreBusy, _settingsBusy]),
             builder: (_, child) => SettingsSheetContent(
-                  title: Text('开发者选项', style: pulseDialogTitleStyle(context)),
+                  title: UiText('开发者选项', style: pulseDialogTitleStyle(context)),
                   content: Column(mainAxisSize: MainAxisSize.min, children: [
                     ListTile(
                         leading: const Icon(Icons.settings_ethernet_rounded),
-                        title: Text('内核连接设置',
+                        title: UiText('内核连接设置',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodyMedium
                                 ?.copyWith(
                                     fontSize: 14, fontWeight: FontWeight.w400)),
-                        subtitle: const Text('控制接口、密钥与代理端口'),
+                        subtitle: const UiText('控制接口、密钥与代理端口'),
                         onTap: _canEditSettings
                             ? _showCoreConnectionSettings
                             : null),
                     ListTile(
                         leading: const Icon(Icons.memory_rounded),
-                        title: Text('内核内存策略',
+                        title: UiText('内核内存策略',
                             style: Theme.of(context)
                                 .textTheme
                                 .bodyMedium
@@ -620,21 +693,102 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                             ? _showMemoryProfileSettings
                             : null),
                     ListTile(
-                        leading: const Icon(Icons.visibility_off_outlined),
-                        title: const Text('隐藏配置菜单项'),
-                        onTap: _canEditSettings
-                            ? () => Navigator.of(sheetContext).pop(true)
-                            : null),
+                      leading: const Icon(Icons.visibility_off_outlined),
+                      title: const UiText('隐藏'),
+                      subtitle: const UiText('首页、配置菜单项、面板'),
+                      onTap: () => _showHiddenSettings(sheetContext),
+                    ),
                     ListTile(
                         leading: const Icon(Icons.article_outlined),
-                        title: const Text('调试日志'),
+                        title: const UiText('调试日志'),
                         onTap: _showDebugLogSettings),
                   ]),
                 )));
-    if (!mounted || openHiddenMenu != true) return;
-    await Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (_) => HiddenConfigMenuPage(preferences: _configMenuPreferences),
-    ));
+  }
+
+  Future<void> _showHiddenSettings(BuildContext developerContext) async {
+    var hiddenHome = await _homeVisibilityPreferences.load();
+    var hiddenMenu = await _configMenuPreferences.load();
+    var hiddenPanel = await _panelVisibilityPreferences.load();
+    if (!developerContext.mounted ||
+        ModalRoute.of(developerContext)?.isCurrent != true) {
+      return;
+    }
+    await showSettingsSheet<void>(
+      context: developerContext,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          final theme = Theme.of(sheetContext);
+
+          Widget option<T>({
+            required IconData icon,
+            required String title,
+            required String emptyLabel,
+            required Set<T> hidden,
+            required Future<Set<T>?> Function() edit,
+            required ValueChanged<Set<T>> onSaved,
+          }) =>
+              ListTile(
+                leading: Icon(icon,
+                    size: 20, color: theme.colorScheme.onSurfaceVariant),
+                title: UiText(title,
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(fontSize: 14, fontWeight: FontWeight.w400)),
+                subtitle: UiText(
+                    hidden.isEmpty ? emptyLabel : '已隐藏 ${hidden.length} 项',
+                    style: theme.textTheme.bodySmall),
+                onTap: () async {
+                  try {
+                    final updated = await edit();
+                    if (updated != null && sheetContext.mounted) {
+                      setSheetState(() => onSaved(updated));
+                    }
+                  } catch (error) {
+                    if (mounted) _showError(error);
+                  }
+                },
+              );
+
+          return DialogTypography(
+            child: SettingsSheetContent(
+              title: UiText('隐藏', style: pulseDialogTitleStyle(sheetContext)),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  option(
+                    icon: Icons.home_outlined,
+                    title: '首页',
+                    emptyLabel: '未隐藏任何首页项',
+                    hidden: hiddenHome,
+                    edit: () => showHiddenHomeItemsDialog(
+                        sheetContext, _homeVisibilityPreferences),
+                    onSaved: (updated) => hiddenHome = updated,
+                  ),
+                  option(
+                    icon: Icons.tune_rounded,
+                    title: '配置菜单项',
+                    emptyLabel: '未隐藏任何菜单项',
+                    hidden: hiddenMenu,
+                    edit: () => showHiddenConfigMenuDialog(
+                        sheetContext, _configMenuPreferences),
+                    onSaved: (updated) => hiddenMenu = updated,
+                  ),
+                  option(
+                    icon: Icons.dashboard_outlined,
+                    title: '面板',
+                    emptyLabel: '未隐藏任何面板项',
+                    hidden: hiddenPanel,
+                    edit: () => showHiddenPanelItemsDialog(
+                        sheetContext, _panelVisibilityPreferences),
+                    onSaved: (updated) => hiddenPanel = updated,
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   String _memoryProfileSummary(String profile) => switch (profile) {
@@ -668,14 +822,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => DialogTypography(
           child: SettingsSheetContent(
-            title: Text('内核内存策略', style: pulseDialogTitleStyle(dialogContext)),
+            title:
+                UiText('内核内存策略', style: pulseDialogTitleStyle(dialogContext)),
             content: SizedBox(
               width: 400,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
+                  UiText(
                     '调整 Mihomo 内核 GC 与内存软上限，下次启动代理生效。',
                     style: Theme.of(dialogContext).textTheme.bodySmall,
                   ),
@@ -696,11 +851,11 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 .colorScheme
                                 .onSurfaceVariant,
                       ),
-                      title: Text(
+                      title: UiText(
                         option.title,
                         style: Theme.of(dialogContext).textTheme.bodyMedium,
                       ),
-                      subtitle: Text(
+                      subtitle: UiText(
                         option.subtitle,
                         style: Theme.of(dialogContext).textTheme.bodySmall,
                       ),
@@ -751,16 +906,22 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     required ValueChanged<bool>? onChanged,
   }) {
     final standard = InterfaceTheme.isStandard(context);
-    return SwitchListTile.adaptive(
-      contentPadding: standard ? null : EdgeInsets.zero,
-      title: Text(
-        title,
-        style: standard ? null : Theme.of(context).textTheme.bodyMedium,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
+    final rowHeight = PulseSettingsGroup.rowHeightOf(context);
+    return SizedBox(
+      height: rowHeight,
+      child: SwitchListTile.adaptive(
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: PulseSettingsGroup.rowInset),
+        minTileHeight: rowHeight,
+        title: UiText(
+          title,
+          style: standard ? null : Theme.of(context).textTheme.bodyMedium,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        value: value,
+        onChanged: onChanged,
       ),
-      value: value,
-      onChanged: onChanged,
     );
   }
 
@@ -859,7 +1020,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       builder: (dialogContext) => DialogTypography(
           child: SettingsSheetContent(
         title:
-            Text('$name 内核更新失败', style: pulseDialogTitleStyle(dialogContext)),
+            UiText('$name 内核更新失败', style: pulseDialogTitleStyle(dialogContext)),
         content: SizedBox(
           width: 640,
           child: ConstrainedBox(
@@ -880,7 +1041,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               AppNotice.show(dialogContext, '失败日志已复制');
             },
             icon: const Icon(Icons.copy),
-            label: const Text('复制日志'),
+            label: const UiText('复制日志'),
           ),
         ],
       )),
@@ -901,7 +1062,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       context: context,
       builder: (dialogContext) => DialogTypography(
           child: SettingsSheetContent(
-        title: Text('关于', style: pulseDialogTitleStyle(dialogContext)),
+        title: UiText('关于', style: pulseDialogTitleStyle(dialogContext)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -914,7 +1075,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ),
             ),
             const SizedBox(height: 8),
-            Text('版本：$version',
+            UiText('版本：$version',
                 style: Theme.of(dialogContext).textTheme.bodyMedium),
             const SizedBox(height: 12),
             const Row(
@@ -923,7 +1084,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 Icon(Icons.code_rounded, size: 18),
                 SizedBox(width: 9),
                 Expanded(
-                  child: Text(
+                  child: UiText(
                     '本项目完全透明开源，构建脚本与完整源码均随发布包提供。',
                     style: TextStyle(fontSize: 14, height: 1.45),
                   ),
@@ -931,7 +1092,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
               ],
             ),
             const SizedBox(height: 12),
-            const Text('开源地址',
+            const UiText('开源地址',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Semantics(
@@ -1029,12 +1190,12 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      UiText(
                         title,
                         style: const TextStyle(fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 6),
-                      Text('预计约 $seconds 秒'),
+                      UiText('预计约 $seconds 秒'),
                     ],
                   ),
                 ),
@@ -1071,7 +1232,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         builder: (_, child) => StatefulBuilder(
           builder: (dialogContext, setDialogState) => DialogTypography(
               child: SettingsSheetContent(
-            title: Text('调试日志', style: pulseDialogTitleStyle(dialogContext)),
+            title: UiText('调试日志', style: pulseDialogTitleStyle(dialogContext)),
             content: SizedBox(
               width: 400,
               child: Column(
@@ -1079,7 +1240,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 children: [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text('启用调试日志',
+                    title: UiText('启用调试日志',
                         style: Theme.of(dialogContext).textTheme.bodyMedium),
                     value: enabled,
                     onChanged: !_canEditSettings
@@ -1104,9 +1265,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                                 ? Icons.memory_rounded
                                 : Icons.settings_applications_outlined,
                       ),
-                      title: Text(log.displayName,
+                      title: UiText(log.displayName,
                           style: Theme.of(dialogContext).textTheme.bodyMedium),
-                      subtitle: Text(log.description,
+                      subtitle: UiText(log.description,
                           style: Theme.of(dialogContext).textTheme.bodySmall),
                       trailing: const Icon(Icons.chevron_right_rounded),
                       onTap: () => _showDebugLog(log),
@@ -1125,7 +1286,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     ? null
                     : () => Navigator.of(dialogContext).pop('clear'),
                 icon: const Icon(Icons.delete_outline, size: 20),
-                label: const Text('清除'),
+                label: const UiText('清除'),
               ),
             ],
           )),
@@ -1149,8 +1310,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             builder: (_, child) => DialogTypography(
                 child: SettingsSheetContent(
               title:
-                  Text('清除调试日志', style: pulseDialogTitleStyle(dialogContext)),
-              content: const Text(
+                  UiText('清除调试日志', style: pulseDialogTitleStyle(dialogContext)),
+              content: const UiText(
                 '将清空服务日志、mihomo 日志和内核更新日志。'
                 '此操作不会删除配置文件。',
                 style: TextStyle(fontSize: 14, height: 1.45),
@@ -1165,7 +1326,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   onPressed: !_canEditSettings
                       ? null
                       : () => Navigator.of(dialogContext).pop(true),
-                  child: const Text('清除'),
+                  child: const UiText('清除'),
                 ),
               ],
             )),
@@ -1191,7 +1352,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         context: context,
         builder: (dialogContext) => DialogTypography(
             child: SettingsSheetContent(
-          title: Text(file.displayName,
+          title: UiText(file.displayName,
               style: pulseDialogTitleStyle(dialogContext)),
           content: SizedBox(
             width: double.maxFinite,
@@ -1219,7 +1380,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                 AppNotice.show(dialogContext, '日志已复制');
               },
               icon: const Icon(Icons.copy, size: 20),
-              label: const Text('复制'),
+              label: const UiText('复制'),
             ),
           ],
         )),
@@ -1255,150 +1416,201 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     final serviceMode = _networkMode == NetworkMode.proxy ? '系统代理' : 'TUN';
     final dashboardBusy = busy || _changingProxyMode || _settingsBusy.value;
     final tab = _selectedHomeTab;
-    final navIndex = const [0, 2, 3, 1][tab];
-
-    void handleDestination(int index) {
-      if (index == _selectedHomeTab) return;
-      setState(() => _selectedHomeTab = index);
-      if (index == 0) _refresh();
-    }
+    final memory = running ? _coreResources?.memoryBytes : null;
+    final cpu = running ? _coreResources?.cpuPercent : null;
 
     return Scaffold(
-      body: PulseNavigation(
-        appBar: tab == 3
-            ? null
-            : pulseAppBar(context,
-                badge: 'Windows',
-                title: tab == 1
-                    ? '配置与订阅'
-                    : tab == 2
-                        ? '设置'
-                        : 'Mclash'),
-        index: navIndex,
-        onSelected: (index) => handleDestination(const [0, 3, 1, 2][index]),
-        child: IndexedStack(
-          index: tab,
-          children: [
-            PulseDashboard(
-              running: running,
-              busy: dashboardBusy,
-              status: _statusText,
-              detail: _statusError == null
-                  ? '$serviceMode · ${_config.fileName ?? '未选择配置'}'
-                  : '状态检测失败：$_statusError',
-              download: _formatSpeed(_downloadBytesPerSecond),
-              upload: _formatSpeed(_uploadBytesPerSecond),
-              mode: _proxyMode,
-              changingMode: _changingProxyMode,
-              onToggle: _canOperate ? _toggle : null,
-              onMode: _setProxyMode,
-              onRefresh: _refresh,
-            ),
-            ConfigPage(
-                proxyRunning: _status != ProxyStatus.stopped,
-                service: _service,
-                proxyStatus: _statusNotifier,
-                menuPreferences: _configMenuPreferences),
-            ListView(
-              padding: EdgeInsets.fromLTRB(
-                  MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-                  0,
-                  MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-                  18),
+      extendBody: true,
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: PulseNavigation(
+            mobileLayout: true,
+            index: tab.index,
+            onSelected: _selectHomeTab,
+            child: IndexedStack(
+              index: tab.index,
               children: [
-                const PulseSectionLabel('代理接管'),
-                PulseSettingsGroup(children: [
-                  SettingsDropdown<NetworkMode>(
-                    label: '代理模式',
-                    value: _savedNetworkMode,
-                    options: const {
-                      NetworkMode.proxy: '系统代理',
-                      NetworkMode.tun: 'TUN',
-                    },
-                    onSelected: _canEditSettings
-                        ? (mode) => _switchRunMode(CoreType.mihomo, mode)
-                        : null,
-                  ),
-                  _settingsSwitchRow(
-                    context: context,
-                    title: '绕过局域网',
-                    value: _bypassLanEnabled,
-                    onChanged: !_canEditSettings
+                PulseScrollingPage(
+                  title: 'Mclash',
+                  child: PulseDashboard(
+                    running: running,
+                    busy: dashboardBusy,
+                    status: _statusText,
+                    version: _appVersion,
+                    showCoreResources: _showCoreResources,
+                    coreMemory: memory == null
                         ? null
-                        : (enabled) => _changeSetting(() async {
-                              await _service.setBypassLanEnabled(enabled);
-                              if (_status == ProxyStatus.stopped) {
-                                await _service.syncSystemProxy();
-                              }
-                              if (mounted) {
-                                setState(() => _bypassLanEnabled = enabled);
-                              }
-                            }),
+                        : '${(memory / (1024 * 1024)).toStringAsFixed(1)} MB',
+                    coreCpu: cpu == null ? null : '${cpu.toStringAsFixed(1)}%',
+                    coreCpuPercent: cpu,
+                    detail: _statusError == null
+                        ? '$serviceMode · ${_config.fileName ?? '未选择配置'}'
+                        : '状态检测失败：$_statusError',
+                    download: _formatSpeed(_downloadBytesPerSecond),
+                    upload: _formatSpeed(_uploadBytesPerSecond),
+                    downloadTotal:
+                        _formatSpeed(_downloadBytesTotal).split('/').first,
+                    uploadTotal:
+                        _formatSpeed(_uploadBytesTotal).split('/').first,
+                    mode: _proxyMode,
+                    changingMode: _changingProxyMode,
+                    onToggle: _canOperate ? _toggle : null,
+                    onMode: _setProxyMode,
+                    onRefresh: _refresh,
                   ),
-                  _settingsSwitchRow(
-                    context: context,
-                    title: 'IPv6',
-                    value: _ipv6Enabled,
-                    onChanged: !_canEditSettings
-                        ? null
-                        : (enabled) => _changeSetting(() async {
-                              await _service.setIpv6Enabled(enabled);
-                              if (mounted) {
-                                setState(() => _ipv6Enabled = enabled);
-                              }
-                            }),
+                ),
+                TickerMode(
+                  enabled: tab == _HomeTab.proxies,
+                  child: ProxyPanelPage(
+                    proxyRunning: running,
+                    proxyMode: _proxyMode,
+                    visible: tab == _HomeTab.proxies,
+                    panelVisibilityPreferences: _panelVisibilityPreferences,
+                    service: _service,
                   ),
-                ]),
-                const PulseSectionLabel('工具'),
-                PulseSettingsGroup(children: [
-                  _settingsSwitchRow(
-                    context: context,
-                    title: '开机自启',
-                    value: _serviceAutoStartEnabled,
-                    onChanged: !_canEditSettings
-                        ? null
-                        : (enabled) => _changeSetting(() async {
-                              await _service
-                                  .setServiceAutoStartEnabled(enabled);
-                              if (mounted) {
-                                setState(
-                                    () => _serviceAutoStartEnabled = enabled);
-                              }
-                            }),
+                ),
+                PulseScrollingPage(
+                  title: '配置与订阅',
+                  child: ConfigPage(
+                    proxyRunning: _status != ProxyStatus.stopped,
+                    service: _service,
+                    proxyStatus: _statusNotifier,
+                    menuPreferences: _configMenuPreferences,
                   ),
-                  SettingsCard(
-                      icon: Icons.system_update_alt_rounded,
-                      title: '更新内核',
-                      subtitle: 'Mihomo',
-                      onTap: _showCoreUpdate),
-                ]),
-                const PulseSectionLabel('外观'),
-                PulseSettingsGroup(children: [
-                  const AppearanceTile(),
-                ]),
-                const PulseSectionLabel('关于'),
-                PulseSettingsGroup(children: [
-                  SettingsCard(
-                      icon: Icons.developer_mode_rounded,
-                      title: '开发者选项',
-                      onTap: _showDeveloperSettings),
-                  SettingsCard(
-                      icon: Icons.info_outline_rounded,
-                      title: '关于 Mclash',
-                      onTap: _showAbout),
-                ]),
+                ),
+                PulseScrollingPage(
+                  title: '设置',
+                  child: Builder(
+                      builder: (context) => CustomScrollView(
+                            slivers: [
+                              SliverPadding(
+                                padding: EdgeInsets.fromLTRB(
+                                    MediaQuery.sizeOf(context).width < 380
+                                        ? 12
+                                        : 16,
+                                    PulseScrollingPage.topInsetOf(context),
+                                    MediaQuery.sizeOf(context).width < 380
+                                        ? 12
+                                        : 16,
+                                    18 + MediaQuery.paddingOf(context).bottom),
+                                sliver: SliverList.list(children: [
+                                  const PulseSectionLabel('代理接管'),
+                                  PulseSettingsGroup(children: [
+                                    SettingsDropdown<NetworkMode>(
+                                      label: '代理模式',
+                                      value: _savedNetworkMode,
+                                      options: const {
+                                        NetworkMode.proxy: '系统代理',
+                                        NetworkMode.tun: 'TUN',
+                                      },
+                                      onSelected: _canEditSettings
+                                          ? (mode) => _switchRunMode(
+                                              CoreType.mihomo, mode)
+                                          : null,
+                                    ),
+                                    _settingsSwitchRow(
+                                      context: context,
+                                      title: '绕过局域网',
+                                      value: _bypassLanEnabled,
+                                      onChanged: !_canEditSettings
+                                          ? null
+                                          : (enabled) =>
+                                              _changeSetting(() async {
+                                                await _service
+                                                    .setBypassLanEnabled(
+                                                        enabled);
+                                                if (_status ==
+                                                    ProxyStatus.stopped) {
+                                                  await _service
+                                                      .syncSystemProxy();
+                                                }
+                                                if (mounted) {
+                                                  setState(() =>
+                                                      _bypassLanEnabled =
+                                                          enabled);
+                                                }
+                                              }),
+                                    ),
+                                    _settingsSwitchRow(
+                                      context: context,
+                                      title: 'IPv6',
+                                      value: _ipv6Enabled,
+                                      onChanged: !_canEditSettings
+                                          ? null
+                                          : (enabled) =>
+                                              _changeSetting(() async {
+                                                await _service
+                                                    .setIpv6Enabled(enabled);
+                                                if (mounted) {
+                                                  setState(() =>
+                                                      _ipv6Enabled = enabled);
+                                                }
+                                              }),
+                                    ),
+                                  ]),
+                                  const PulseSectionLabel('工具'),
+                                  PulseSettingsGroup(children: [
+                                    SettingsCard(
+                                        icon: Icons.network_check_rounded,
+                                        title: '网络测试',
+                                        onTap: _openNetworkTest),
+                                    _settingsSwitchRow(
+                                      context: context,
+                                      title: '开机自启',
+                                      value: _serviceAutoStartEnabled,
+                                      onChanged: !_canEditSettings
+                                          ? null
+                                          : (enabled) =>
+                                              _changeSetting(() async {
+                                                await _service
+                                                    .setServiceAutoStartEnabled(
+                                                        enabled);
+                                                if (mounted) {
+                                                  setState(() =>
+                                                      _serviceAutoStartEnabled =
+                                                          enabled);
+                                                }
+                                              }),
+                                    ),
+                                    SettingsCard(
+                                        icon: Icons.system_update_alt_rounded,
+                                        title: '更新内核',
+                                        subtitle: 'Mihomo',
+                                        onTap: _showCoreUpdate),
+                                  ]),
+                                  const PulseSectionLabel('界面'),
+                                  PulseSettingsGroup(children: [
+                                    const AppearanceTile(),
+                                  ]),
+                                  const PulseSectionLabel('关于'),
+                                  PulseSettingsGroup(children: [
+                                    SettingsCard(
+                                        icon: Icons.developer_mode_rounded,
+                                        title: '开发者选项',
+                                        onTap: _showDeveloperSettings),
+                                    SettingsCard(
+                                        icon: Icons.info_outline_rounded,
+                                        title: '关于 Mclash',
+                                        onTap: _showAbout),
+                                  ]),
+                                ]),
+                              ),
+                              const PulseCollapseSlack(),
+                            ],
+                          )),
+                ),
               ],
             ),
-            TickerMode(
-              enabled: tab == 3,
-              child: ProxyPanelPage(
-                proxyRunning: running,
-                proxyMode: _proxyMode,
-                visible: tab == 3,
-                service: _service,
-              ),
-            ),
-          ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: Align(
+        alignment: Alignment.bottomCenter,
+        heightFactor: 1,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: PulseBottomBar(index: tab.index, onSelected: _selectHomeTab),
         ),
       ),
     );
@@ -1442,7 +1654,7 @@ class _UsageNoticeItem extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                UiText(
                   title,
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
@@ -1450,7 +1662,7 @@ class _UsageNoticeItem extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(
+                UiText(
                   body,
                   style: TextStyle(
                     height: 1.45,

@@ -51,6 +51,31 @@ void main() {
     expect(state['activeMihomoProfile'], 'selected.yaml');
   });
 
+  test('core resources display zero CPU and reset after a process restart',
+      () async {
+    var createdAt = 1;
+    final service = WindowsProxyPlatformService(
+      dataDir: dataDir.path,
+      serviceProcessRunner: (_, __) async => ProcessResult(
+        1,
+        0,
+        jsonEncode({
+          'state': 'running',
+          'memoryBytes': 64 * 1024 * 1024,
+          'processCreatedAt': createdAt,
+          'cpuTime100ns': 0,
+        }),
+        '',
+      ),
+    );
+
+    expect(await service.getCoreResourceStats(),
+        (memoryBytes: 64 * 1024 * 1024, cpuPercent: null));
+    expect((await service.getCoreResourceStats()).cpuPercent, 0);
+    createdAt++;
+    expect((await service.getCoreResourceStats()).cpuPercent, isNull);
+  });
+
   test('deleted default profile is not generated again', () async {
     final separator = Platform.pathSeparator;
     final runtime = File('${dataDir.path}${separator}config.yaml');
@@ -83,5 +108,32 @@ void main() {
     expect(await defaultProfile.exists(), isFalse);
     state = await readState();
     expect(state['defaultProfileDeleted'], isTrue);
+  });
+
+  test('deleting the active local profile selects the remaining profile',
+      () async {
+    final removed = File('${dataDir.path}\\profiles\\selected.yaml');
+    final remaining = File('${dataDir.path}\\profiles\\remaining.yaml');
+    final runtime = File('${dataDir.path}\\config.yaml');
+    await removed.writeAsString('rules: ["MATCH,REJECT"]\n');
+    await remaining.writeAsString('rules: ["MATCH,DIRECT"]\n');
+    await runtime.writeAsString(await removed.readAsString());
+    await File('${dataDir.path}\\settings.json').writeAsString(jsonEncode({
+      'activeProfile': 'selected.yaml',
+      'activeMihomoProfile': 'selected.yaml',
+      'profileNames': {'selected.yaml': 'Selected', 'remaining.yaml': 'Keep'},
+    }));
+
+    final profiles = await service.deleteConfig('selected.yaml');
+
+    expect(profiles.single.id, 'remaining.yaml');
+    expect(profiles.single.active, isTrue);
+    expect(await removed.exists(), isFalse);
+    expect(await remaining.exists(), isTrue);
+    expect(await runtime.readAsString(), contains('MATCH,DIRECT'));
+    expect(await runtime.readAsString(), isNot(contains('MATCH,REJECT')));
+    final state = await readState();
+    expect(state['activeProfile'], 'remaining.yaml');
+    expect(state['activeMihomoProfile'], 'remaining.yaml');
   });
 }

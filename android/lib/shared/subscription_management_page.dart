@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'top_notice.dart';
@@ -86,7 +87,7 @@ class _SubscriptionManagementPageState
       height: 44,
       child: IconButton(
         padding: EdgeInsets.zero,
-        tooltip: website == null ? '打开订阅域名' : '打开机场官网',
+        tooltip: context.tr(website == null ? '打开订阅域名' : '打开机场官网'),
         color: Theme.of(context).colorScheme.onSurfaceVariant,
         icon: const Icon(Icons.link_rounded, size: 20),
         onPressed: _working ? null : () => _openWebsite(target),
@@ -139,7 +140,8 @@ class _SubscriptionManagementPageState
                           child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: Text(
-                                  _profile.subscriptionNameFor(links[i], i),
+                                  context.subscriptionProviderLabel(
+                                      _profile, links[i], i),
                                   maxLines: 1,
                                   softWrap: false,
                                   style: TextStyle(
@@ -154,7 +156,7 @@ class _SubscriptionManagementPageState
                             height: 44,
                             child: IconButton(
                               padding: EdgeInsets.zero,
-                              tooltip: '更新机场',
+                              tooltip: context.tr('更新机场'),
                               color: colors.onSurfaceVariant,
                               icon: _updatingLink == links[i]
                                   ? TickerMode(
@@ -180,7 +182,7 @@ class _SubscriptionManagementPageState
                             height: 44,
                             child: IconButton(
                               padding: EdgeInsets.zero,
-                              tooltip: '删除机场',
+                              tooltip: context.tr('删除机场'),
                               color: colors.onSurfaceVariant,
                               icon: const Icon(Icons.delete_outline, size: 20),
                               onPressed: editable && widget.onDelete != null
@@ -206,7 +208,7 @@ class _SubscriptionManagementPageState
                           child: SingleChildScrollView(
                               scrollDirection: Axis.horizontal,
                               child: Text(
-                                  '${i + 1}. ${subscriptionUsageSummary(_profile.subscriptionInfoFor(links[i])).replaceAll('\n', ' · ')}',
+                                  '${i + 1}. ${context.tr(subscriptionUsageSummary(_profile.subscriptionInfoFor(links[i]))).replaceAll('\n', ' · ')}',
                                   maxLines: 1,
                                   softWrap: false,
                                   style:
@@ -232,7 +234,7 @@ class _SubscriptionManagementPageState
         ? null
         : Padding(
             padding: const EdgeInsets.all(16),
-            child: Text(_error!, style: TextStyle(color: colors.error)));
+            child: UiText(_error!, style: TextStyle(color: colors.error)));
     return Column(children: [
       if (error != null) error,
       cards,

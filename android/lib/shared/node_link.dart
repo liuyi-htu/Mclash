@@ -1,6 +1,7 @@
 import 'share_link.dart';
 import 'mihomo_node_input.dart';
 import 'proxy_chain.dart';
+import 'group_proxy_chain.dart';
 import 'dart:convert';
 import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
@@ -282,6 +283,10 @@ String deleteManualNode(String content, String name) {
     throw const FormatException('只能删除手动添加的节点');
   }
   final config = loadYaml(content) as YamlMap;
+  final groups = config['proxy-groups'] as List? ?? [];
+  if (groups.any((group) => group[groupChainUpstreamKey] == name)) {
+    throw const FormatException('此节点仍被用作前置代理，请先修改代理组');
+  }
   final nodes = [
     for (final node in config['proxies'] as List)
       if (node['name'] != name) Map<dynamic, dynamic>.from(node as Map)
@@ -290,7 +295,6 @@ String deleteManualNode(String content, String name) {
     if (node['dialer-proxy'] == name) node.remove('dialer-proxy');
   }
   final editor = YamlEditor(content)..update(['proxies'], nodes);
-  final groups = config['proxy-groups'] as List? ?? [];
   for (var i = 0; i < groups.length; i++) {
     final members = groups[i]['proxies'];
     if (members is List && members.contains(name)) {

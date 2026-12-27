@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'manual_node_dialog.dart';
 import 'manual_node_edit.dart';
 import 'package:flutter/services.dart';
@@ -115,7 +116,7 @@ class _AddNodePageState extends State<AddNodePage> {
       await Clipboard.setData(ClipboardData(text: link));
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('节点链接已复制，包含节点连接信息')),
+          const SnackBar(content: UiText('节点链接已复制，包含节点连接信息')),
         );
       }
     } catch (_) {
@@ -139,7 +140,7 @@ class _AddNodePageState extends State<AddNodePage> {
                     alignment: Alignment.center,
                     insetPadding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 24),
-                    title: const Text('添加节点'),
+                    title: const UiText('添加节点'),
                     titleTextStyle: pulseDialogTitleStyle(context),
                     contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
                     scrollable: true,
@@ -158,7 +159,7 @@ class _AddNodePageState extends State<AddNodePage> {
                         decoration: managementFieldDecoration(
                                 context, '节点链接或 Mihomo YAML')
                             .copyWith(
-                                errorText: error,
+                                errorText: context.trOptional(error),
                                 errorMaxLines: 8,
                                 errorStyle: Theme.of(context)
                                     .textTheme
@@ -199,7 +200,7 @@ class _AddNodePageState extends State<AddNodePage> {
                                       Navigator.of(context).pop();
                                       _showNodeEditor();
                                     },
-                              child: const Text('手动'),
+                              child: const UiText('手动'),
                             ),
                             TextButton(
                               onPressed:
@@ -227,13 +228,13 @@ class _AddNodePageState extends State<AddNodePage> {
                                             if (context.mounted) update(() {});
                                           }
                                         },
-                              child: const Text('文件'),
+                              child: const UiText('文件'),
                             ),
                             TextButton(
                               onPressed: _saving
                                   ? null
                                   : () => Navigator.of(context).pop(),
-                              child: const Text('取消'),
+                              child: const UiText('取消'),
                             ),
                             FilledButton(
                                 style: FilledButton.styleFrom(
@@ -274,7 +275,7 @@ class _AddNodePageState extends State<AddNodePage> {
                                           }
                                         }
                                       },
-                                child: const Text('保存')),
+                                child: const UiText('保存')),
                           ].map((button) => Expanded(child: button)).toList(),
                         ),
                       ),
@@ -289,20 +290,20 @@ class _AddNodePageState extends State<AddNodePage> {
   Widget build(BuildContext context) => PopScope(
         canPop: !_saving,
         child: Scaffold(
-          appBar: AppBar(title: Text('添加节点（${_nodes.length}）')),
+          appBar: AppBar(title: UiText('添加节点（${_nodes.length}）')),
           floatingActionButtonLocation: managementAddButtonLocation(context),
           floatingActionButton: AddActionButton(
               tooltip: '添加节点',
               onPressed:
                   !ProxyEditAccess.allowed(context) || _saving ? null : _add),
           body: ManagementBody(
+            loading: _saving,
             child: Column(children: [
-              if (_saving) const LinearProgressIndicator(),
               if (_error != null)
-                Text(_error!,
+                UiText(_error!,
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error)),
-              if (_nodes.isEmpty) const Text('暂无手动节点'),
+              if (_nodes.isEmpty) const UiText('暂无手动节点'),
               Expanded(
                   child: ReorderableListView(
                 padding: const EdgeInsets.fromLTRB(16, 16, 16, 168),
@@ -331,7 +332,7 @@ class _AddNodePageState extends State<AddNodePage> {
                             Row(mainAxisSize: MainAxisSize.min, children: [
                           if (widget.onReadNode != null)
                             PopupMenuButton<String>(
-                              tooltip: '节点操作',
+                              tooltip: context.tr('节点操作'),
                               enabled: !_saving,
                               onSelected: (action) {
                                 if (action == 'edit') {
@@ -345,11 +346,11 @@ class _AddNodePageState extends State<AddNodePage> {
                                   PopupMenuItem(
                                     value: 'edit',
                                     enabled: ProxyEditAccess.allowed(context),
-                                    child: const Text('编辑'),
+                                    child: const UiText('编辑'),
                                   ),
                                 const PopupMenuItem(
                                   value: 'share',
-                                  child: Text('复制节点链接'),
+                                  child: UiText('复制节点链接'),
                                 ),
                               ],
                             ),

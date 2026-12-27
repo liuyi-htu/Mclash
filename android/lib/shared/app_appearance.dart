@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dialog_typography.dart';
 import 'glass_style.dart';
 import 'settings_sheet.dart';
@@ -185,16 +186,6 @@ ThemeData buildPulseTheme(
   );
 }
 
-Color pulsePanelCardColor(BuildContext context,
-    {bool selected = false, double unselectedTint = .65}) {
-  final colors = Theme.of(context).colorScheme;
-  if (selected) return pulseGlassFill(context);
-  return Theme.of(context).brightness == Brightness.dark
-      ? colors.surfaceContainerLow
-      : Color.lerp(
-          colors.surfaceContainerLow, colors.primaryContainer, unselectedTint)!;
-}
-
 RoundedRectangleBorder pulsePanelCardShape(BuildContext context,
     {bool selected = false}) {
   final colors = Theme.of(context).colorScheme;
@@ -220,6 +211,15 @@ Future<File?> appPreferenceFile(String filename) async {
   return directory == null ? null : File('$directory/$filename');
 }
 
+enum InterfaceLanguage {
+  system(null),
+  simplifiedChinese(Locale('zh', 'CN')),
+  english(Locale('en'));
+
+  const InterfaceLanguage(this.locale);
+  final Locale? locale;
+}
+
 class AppearanceController extends ChangeNotifier {
   AppearanceController({Future<File?> Function()? fileProvider})
       : _fileProvider =
@@ -231,9 +231,12 @@ class AppearanceController extends ChangeNotifier {
   static const defaultColorMode = ThemeColorMode.system;
   ThemeColorMode colorMode = defaultColorMode;
   static const defaultStyle = InterfaceStyle.mclash;
+  static const defaultTranslucentBars = true;
   InterfaceStyle style = defaultStyle;
   Color? _systemColor;
   int _systemColorRequest = 0;
+  bool _hasChineseSystemFont = true;
+  int _systemFontRequest = 0;
 
   ThemeData themeFor(Brightness brightness) => buildPulseTheme(
         brightness,
@@ -263,10 +266,35 @@ class AppearanceController extends ChangeNotifier {
     }
   }
 
+  Locale? get interfaceLocale =>
+      language == InterfaceLanguage.system && !_hasChineseSystemFont
+          ? const Locale('en')
+          : language.locale;
+
+  Future<void> refreshSystemFontSupport() async {
+    final request = ++_systemFontRequest;
+    bool? supported;
+    try {
+      supported = await systemColorChannel
+          .invokeMethod<bool>('hasChineseInterfaceFont');
+    } on PlatformException {
+      return;
+    }
+    if (_disposed ||
+        request != _systemFontRequest ||
+        supported == null ||
+        supported == _hasChineseSystemFont) {
+      return;
+    }
+    _hasChineseSystemFont = supported;
+    if (language == InterfaceLanguage.system) notifyListeners();
+  }
+
   ThemeMode themeMode = ThemeMode.system;
+  InterfaceLanguage language = InterfaceLanguage.system;
   bool floatingBottomBar = true;
   bool savingFloatingBottomBar = false;
-  bool translucentBars = false;
+  bool translucentBars = defaultTranslucentBars;
   bool savingTranslucentBars = false;
   bool _disposed = false;
   @override
@@ -284,12 +312,16 @@ class AppearanceController extends ChangeNotifier {
       final data = jsonDecode(await file.readAsString()) as Map;
       final savedColor = data['color'];
       final savedMode = data['themeMode'];
+      language = InterfaceLanguage.values.firstWhere(
+        (entry) => entry.name == data['language'],
+        orElse: () => InterfaceLanguage.system,
+      );
       floatingBottomBar = data['floatingBottomBar'] is bool
           ? data['floatingBottomBar'] as bool
           : true;
       translucentBars = data['translucentBars'] is bool
           ? data['translucentBars'] as bool
-          : false;
+          : defaultTranslucentBars;
       themeMode = ThemeMode.values.firstWhere(
         (mode) => mode.name == savedMode,
         orElse: () => ThemeMode.system,
@@ -327,6 +359,22 @@ class AppearanceController extends ChangeNotifier {
         colorMode ?? (color != null ? ThemeColorMode.custom : this.colorMode);
     if (style != null) this.style = style;
     notifyListeners();
+  }
+
+  Future<void> setLanguage(InterfaceLanguage value) async {
+    if (value == language) return;
+    final previous = language;
+    language = value;
+    notifyListeners();
+    try {
+      await save();
+    } catch (_) {
+      if (language == value && !_disposed) {
+        language = previous;
+        notifyListeners();
+      }
+      rethrow;
+    }
   }
 
   Future<void> setTranslucentBars(bool value) async {
@@ -367,6 +415,7 @@ class AppearanceController extends ChangeNotifier {
       'colorMode': colorMode.name,
       'style': style.name,
       'themeMode': themeMode.name,
+      'language': language.name,
       'floatingBottomBar': floatingBottomBar,
       'translucentBars': translucentBars
     });
@@ -427,7 +476,7 @@ Future<void> _saveAppearance(
   } catch (_) {
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('主题设置保存失败，请重试')));
+          .showSnackBar(const SnackBar(content: UiText('主题设置保存失败，请重试')));
     }
   }
 }
@@ -503,7 +552,7 @@ class _SettingsDropdownState<T> extends State<SettingsDropdown<T>> {
                 selected: entry.key == widget.value,
                 child: Row(children: [
                   Expanded(
-                    child: Text(
+                    child: UiText(
                       entry.value,
                       style: (standard
                               ? theme.textTheme.labelLarge
@@ -545,9 +594,9 @@ class _SettingsDropdownState<T> extends State<SettingsDropdown<T>> {
     final canOpen = !_expanded && widget.onSelected != null;
     if (InterfaceTheme.isStandard(context)) {
       return ListTile(
-        title: Text(widget.label),
+        title: UiText(widget.label),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(widget.options[widget.value]!,
+          UiText(widget.options[widget.value]!,
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: colors.onSurfaceVariant)),
           const SizedBox(width: 4),
@@ -571,7 +620,7 @@ class _SettingsDropdownState<T> extends State<SettingsDropdown<T>> {
                 horizontal: inset, vertical: grouped ? 0 : 10),
             child: Row(children: [
               Expanded(
-                child: Text(widget.label,
+                child: UiText(widget.label,
                     style: theme.textTheme.bodyMedium,
                     maxLines: grouped ? 1 : null,
                     overflow: grouped ? TextOverflow.ellipsis : null),
@@ -582,7 +631,7 @@ class _SettingsDropdownState<T> extends State<SettingsDropdown<T>> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     Flexible(
-                      child: Text(
+                      child: UiText(
                         widget.options[widget.value]!,
                         style: secondary,
                         textAlign: TextAlign.end,
@@ -614,6 +663,27 @@ class AppearanceTile extends StatelessWidget {
     final controller = AppearanceScope.maybeOf(context);
     if (controller == null) return const SizedBox.shrink();
     final rows = [
+      SettingsDropdown<InterfaceLanguage>(
+        key: const ValueKey('interface-language-menu'),
+        label: '语言',
+        value: controller.language,
+        options: const {
+          InterfaceLanguage.system: '跟随系统',
+          InterfaceLanguage.simplifiedChinese: '简体中文',
+          InterfaceLanguage.english: '英文',
+        },
+        onSelected: (value) async {
+          try {
+            await controller.setLanguage(value);
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: UiText('语言设置保存失败，请重试')),
+              );
+            }
+          }
+        },
+      ),
       SettingsDropdown<InterfaceStyle>(
         key: const ValueKey('appearance-style-menu'),
         label: '界面风格',
@@ -667,7 +737,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
     Future<void> save() => _saveAppearance(context, controller);
 
     return SettingsSheetContent(
-      title: const Text('主题设置'),
+      title: const UiText('主题设置'),
       content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -686,7 +756,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
               SwitchListTile.adaptive(
                 key: const ValueKey('floating-bottom-bar'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('悬浮底栏'),
+                title: const UiText('悬浮底栏'),
                 value: controller.floatingBottomBar,
                 onChanged: controller.savingFloatingBottomBar
                     ? null
@@ -696,7 +766,8 @@ class _ThemeSettingsSheet extends StatelessWidget {
                         } catch (_) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('主题设置保存失败，请重试')));
+                                const SnackBar(
+                                    content: UiText('主题设置保存失败，请重试')));
                           }
                         }
                       },
@@ -704,7 +775,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
               SwitchListTile.adaptive(
                 key: const ValueKey('translucent-bars'),
                 contentPadding: EdgeInsets.zero,
-                title: const Text('玻璃效果'),
+                title: const UiText('玻璃效果'),
                 value: controller.translucentBars,
                 onChanged: controller.savingTranslucentBars
                     ? null
@@ -714,14 +785,15 @@ class _ThemeSettingsSheet extends StatelessWidget {
                         } catch (_) {
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(content: Text('主题设置保存失败，请重试')));
+                                const SnackBar(
+                                    content: UiText('主题设置保存失败，请重试')));
                           }
                         }
                       },
               ),
             ],
             const SizedBox(height: 12),
-            const Text('主题颜色'),
+            const UiText('主题颜色'),
             const SizedBox(height: 6),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final entry in const {
@@ -730,7 +802,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
               }.entries)
                 ChoiceChip(
                   key: ValueKey('theme-color-mode-${entry.key.name}'),
-                  label: Text(entry.value),
+                  label: UiText(entry.value),
                   showCheckmark: false,
                   selected: controller.colorMode == entry.key,
                   onSelected: (_) {
@@ -747,7 +819,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
               Wrap(spacing: 12, runSpacing: 12, children: [
                 for (var i = 0; i < colors.length; i++)
                   Semantics(
-                      label: '主题颜色 ${i + 1}',
+                      label: context.tr('主题颜色 ${i + 1}'),
                       button: true,
                       selected: controller.color == colors[i],
                       child: InkWell(
@@ -778,7 +850,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
                   min: 0,
                   max: 360,
                   value: hue,
-                  label: '色相 ${hue.round()}',
+                  label: context.tr('色相 ${hue.round()}'),
                   onChanged: (value) => controller.preview(
                       color: HSVColor.fromAHSV(1, value, .65, .6).toColor()),
                   onChangeEnd: (_) => save()),
@@ -811,12 +883,12 @@ class SettingsCard extends StatelessWidget {
     if (InterfaceTheme.isStandard(context)) {
       final tile = ListTile(
         leading: Icon(icon),
-        title: Text(title,
+        title: UiText(title,
             maxLines: grouped ? 1 : null,
             overflow: grouped ? TextOverflow.ellipsis : null),
         subtitle: subtitle == null
             ? null
-            : Text(subtitle!,
+            : UiText(subtitle!,
                 maxLines: grouped ? 1 : null,
                 overflow: grouped ? TextOverflow.ellipsis : null),
         onTap: onTap,
@@ -838,14 +910,14 @@ class SettingsCard extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 22),
             child: Row(children: [
               Expanded(
-                child: Text(title,
+                child: UiText(title,
                     maxLines: grouped ? 1 : null,
                     overflow: grouped ? TextOverflow.ellipsis : null),
               ),
               if (subtitle != null) ...[
                 const SizedBox(width: 10),
                 Flexible(
-                    child: Text(subtitle!,
+                    child: UiText(subtitle!,
                         textAlign: TextAlign.end,
                         maxLines: grouped ? 1 : null,
                         overflow: grouped ? TextOverflow.ellipsis : null,
@@ -872,7 +944,7 @@ class PulseSectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
       padding: const EdgeInsets.fromLTRB(3, 14, 3, 7),
-      child: Text(label,
+      child: UiText(label,
           style: Theme.of(context)
               .textTheme
               .bodySmall

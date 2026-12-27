@@ -1,3 +1,4 @@
+import '../shared/interface_strings.dart';
 import '../shared/settings_sheet.dart';
 import '../shared/browser_loading_overlay.dart';
 import '../shared/config_menu_settings.dart';
@@ -13,14 +14,15 @@ import '../shared/pulse_dashboard.dart';
 import '../shared/mclash_refresh_indicator.dart';
 import '../shared/management_style.dart';
 import '../shared/add_action_button.dart';
-import '../shared/config_management.dart' show configActionOrder;
+import '../shared/config_management.dart'
+    show configActionOrder, validateConfigGroupChains;
+import '../shared/proxy_chain.dart';
+import '../shared/proxy_chain_page.dart';
 import '../shared/config_management_page.dart';
 import '../shared/subscription_links.dart';
 import '../shared/subscription_management_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../shared/proxy_chain.dart';
-import '../shared/proxy_chain_page.dart';
 import '../shared/node_link.dart';
 import '../shared/manual_node_edit.dart';
 import '../shared/add_node_page.dart';
@@ -120,7 +122,7 @@ class _ConfigPageState extends State<ConfigPage> {
 
   void _savedNotice() {
     if (!mounted || !widget.proxyRunning) return;
-    showTopSnackBar(context, const SnackBar(content: Text('配置已保存，下次启动代理生效')));
+    showTopSnackBar(context, const SnackBar(content: UiText('配置已保存，下次启动代理生效')));
   }
 
   Future<List<ConfigProfile>> _saveContent(
@@ -128,26 +130,6 @@ class _ConfigPageState extends State<ConfigPage> {
     final profiles = await _service.saveConfigContent(id: id, content: content);
     _savedNotice();
     return profiles;
-  }
-
-  Future<void> _confirmConfigApplied(String message) async {
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      builder: (dialogContext) => DialogTypography(
-          child: AlertDialog(
-        title: Text(message),
-        content: Text(
-          '配置已保存，新配置将在下次启动时应用。',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('确定'),
-          ),
-        ],
-      )),
-    );
   }
 
   Future<void> _importLink(Future<String?> Function() readLink) async {
@@ -169,7 +151,7 @@ class _ConfigPageState extends State<ConfigPage> {
           if (!mounted) return;
           setState(() => _profiles = profiles);
           if (!widget.proxyRunning) {
-            showTopSnackBar(context, const SnackBar(content: Text('节点已添加')));
+            showTopSnackBar(context, const SnackBar(content: UiText('节点已添加')));
           }
         } finally {
           if (mounted) setState(() => _working = false);
@@ -178,21 +160,19 @@ class _ConfigPageState extends State<ConfigPage> {
       }
 
       final url = link.subscription!;
-      final existing =
-          current == null ? -1 : _airportLinks(current).indexOf(url);
-      final name = existing < 0
-          ? link.name!
-          : current!.subscriptionNameFor(url, existing);
+      if (current != null && _airportLinks(current).contains(url)) {
+        throw const FormatException('订阅链接重复');
+      }
+      final name = link.name!;
       await _applyAirportChange(
         () => current == null
             ? _service.addSubscription(
-                name: '机场', url: url, subscriptionNames: {url: name})
-            : existing >= 0
-                ? _service.refreshSubscription(current.id, url: url)
-                : _service.editSubscriptionAirport(current.id,
-                    name: name, url: url),
-        updatedProfileId: current?.id,
-        message: existing < 0 ? '机场已添加' : '“$name”已更新',
+                name: defaultSubscriptionProfileName,
+                url: url,
+                subscriptionNames: {url: name})
+            : _service.editSubscriptionAirport(current.id,
+                name: name, url: url),
+        message: '机场已添加',
       );
     } catch (error) {
       if (mounted) _showError(error);
@@ -247,16 +227,17 @@ class _ConfigPageState extends State<ConfigPage> {
           context: context,
           builder: (dialogContext) => DialogTypography(
               child: AlertDialog(
-            title: const Text('删除配置'),
-            content: Text('确定删除“${profile.name}”吗？'),
+            title: const UiText('删除配置'),
+            content:
+                UiText('确定删除“${dialogContext.configProfileLabel(profile)}”吗？'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('取消'),
+                child: const UiText('取消'),
               ),
               DestructiveActionButton(
                 onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('删除'),
+                child: const UiText('删除'),
               ),
             ],
           )),
@@ -329,7 +310,7 @@ class _ConfigPageState extends State<ConfigPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              profile.name,
+                              context.configProfileLabel(profile),
                               style: InterfaceTheme.isStandard(sheetContext)
                                   ? Theme.of(sheetContext).textTheme.titleMedium
                                   : Theme.of(sheetContext)
@@ -341,7 +322,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                       ),
                             ),
                             const SizedBox(height: 4),
-                            Text(
+                            UiText(
                               profile.isSubscription ? '机场订阅' : '本地 YAML 配置',
                               style: TextStyle(color: colors.onSurfaceVariant),
                             ),
@@ -358,7 +339,7 @@ class _ConfigPageState extends State<ConfigPage> {
                             color: proxyLowLatencyGreen.withValues(alpha: .1),
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: Text(
+                          child: UiText(
                             '当前使用',
                             style: const TextStyle(
                               color: proxyLowLatencyGreen,
@@ -371,7 +352,7 @@ class _ConfigPageState extends State<ConfigPage> {
                   ),
                   if (profile.isSubscription && profile.url != null) ...[
                     const SizedBox(height: 18),
-                    const Text(
+                    const UiText(
                       '订阅链接',
                       style: TextStyle(fontWeight: FontWeight.normal),
                     ),
@@ -383,7 +364,7 @@ class _ConfigPageState extends State<ConfigPage> {
                     ),
                   ],
                   const SizedBox(height: 18),
-                  Text(
+                  UiText(
                     widget.proxyRunning
                         ? '代理运行中：修改保存后，下次启动代理生效。'
                         : '点击非当前配置可切换，长按可管理。',
@@ -410,13 +391,13 @@ class _ConfigPageState extends State<ConfigPage> {
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => DialogTypography(
             child: AlertDialog(
-          title: const Text('配置名称'),
+          title: const UiText('配置名称'),
           content: TextField(
             style: Theme.of(dialogContext).textTheme.bodyMedium,
             controller: controller,
             autofocus: true,
-            decoration: managementFieldDecoration(dialogContext, '名称')
-                .copyWith(errorText: validationMessage),
+            decoration: managementFieldDecoration(dialogContext, '名称').copyWith(
+                errorText: dialogContext.trOptional(validationMessage)),
             textInputAction: TextInputAction.done,
             onSubmitted: (_) {
               if (controller.text.trim().isEmpty) {
@@ -429,7 +410,7 @@ class _ConfigPageState extends State<ConfigPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('取消'),
+              child: const UiText('取消'),
             ),
             FilledButton(
               onPressed: () {
@@ -439,7 +420,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 }
                 Navigator.of(dialogContext).pop(true);
               },
-              child: const Text('保存'),
+              child: const UiText('保存'),
             ),
           ],
         )),
@@ -662,6 +643,7 @@ class _ConfigPageState extends State<ConfigPage> {
           builder: (_) => ProxyChainPage(
                 content: content,
                 onSave: (next) async {
+                  validateConfigGroupChains(next);
                   await _saveContent(id: profile.id, content: next);
                 },
               )));
@@ -698,7 +680,6 @@ class _ConfigPageState extends State<ConfigPage> {
       final before = updatedProfileId == null
           ? null
           : await _service.getConfigContent(updatedProfileId);
-      final previousIds = _profiles.map((profile) => profile.id).toSet();
       final profiles = await operation();
       if (!mounted) return;
       setState(() => _profiles = profiles);
@@ -710,24 +691,8 @@ class _ConfigPageState extends State<ConfigPage> {
         await showSubscriptionChanges(context,
             message: message ?? '订阅更新成功',
             changes: SubscriptionChanges.compare(before, after));
-      } else if (message == '机场已添加' &&
-          profiles.any((profile) => !previousIds.contains(profile.id))) {
-        final added =
-            profiles.firstWhere((profile) => !previousIds.contains(profile.id));
-        final content = await _service.getConfigContent(added.id);
-        if (!mounted) return;
-        setState(() => _working = false);
-        _savedNotice();
-        await showSubscriptionChanges(context,
-            message: '机场已添加',
-            changes: SubscriptionChanges.compare('proxies: []\n', content));
       } else {
-        if (widget.proxyRunning) {
-          setState(() => _working = false);
-          _savedNotice();
-        } else if (message != null) {
-          await _confirmConfigApplied(message);
-        }
+        showTopSnackBar(context, SnackBar(content: UiText(message ?? '已保存')));
       }
     } catch (error) {
       if (mounted) _showError(error);
@@ -739,21 +704,22 @@ class _ConfigPageState extends State<ConfigPage> {
   Future<void> _removeAirport(ConfigProfile profile, String link) async {
     if (!_ensureEditable()) return;
     final links = subscriptionLinks(profile.url ?? '');
-    final name = profile.subscriptionNameFor(link, links.indexOf(link));
+    final name =
+        context.subscriptionProviderLabel(profile, link, links.indexOf(link));
     final confirmed = await showDialog<bool>(
             context: context,
             builder: (dialogContext) => DialogTypography(
                     child: AlertDialog(
-                  title: const Text('删除机场'),
-                  content: Text(
+                  title: const UiText('删除机场'),
+                  content: UiText(
                       '确定删除“$name”吗？${links.length == 1 ? '\n这是最后一个机场，会同时删除该配置。' : ''}'),
                   actions: [
                     TextButton(
                         onPressed: () => Navigator.of(dialogContext).pop(false),
-                        child: const Text('取消')),
+                        child: const UiText('取消')),
                     DestructiveActionButton(
                         onPressed: () => Navigator.of(dialogContext).pop(true),
-                        child: const Text('删除')),
+                        child: const UiText('删除')),
                   ],
                 ))) ??
         false;
@@ -779,7 +745,7 @@ class _ConfigPageState extends State<ConfigPage> {
         builder: (dialogContext) => StatefulBuilder(
               builder: (dialogContext, setDialogState) => DialogTypography(
                   child: AlertDialog(
-                title: Text(link == null ? '添加机场' : '编辑机场'),
+                title: UiText(link == null ? '添加机场' : '编辑机场'),
                 insetPadding:
                     const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
                 titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
@@ -793,9 +759,9 @@ class _ConfigPageState extends State<ConfigPage> {
                             Column(mainAxisSize: MainAxisSize.min, children: [
                       SwitchListTile.adaptive(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('节点域名转 IP',
+                        title: const UiText('节点域名转 IP',
                             style: TextStyle(fontSize: 14)),
-                        subtitle: const Text('更新时解析，失败保留域名',
+                        subtitle: const UiText('更新时解析，失败保留域名',
                             style: TextStyle(fontSize: 12)),
                         value: resolveDomains,
                         onChanged: _loading
@@ -827,7 +793,7 @@ class _ConfigPageState extends State<ConfigPage> {
                               .copyWith(
                                   hintText: 'https://...',
                                   hintStyle: const TextStyle(fontSize: 12),
-                                  errorText: error,
+                                  errorText: dialogContext.trOptional(error),
                                   errorStyle: const TextStyle(fontSize: 12)),
                           keyboardType: TextInputType.url,
                           autocorrect: false,
@@ -846,7 +812,7 @@ class _ConfigPageState extends State<ConfigPage> {
                       onPressed: _loading
                           ? null
                           : () => Navigator.of(dialogContext).pop(),
-                      child: const Text('取消')),
+                      child: const UiText('取消')),
                   FilledButton(
                       style: FilledButton.styleFrom(
                           textStyle: Theme.of(dialogContext)
@@ -875,7 +841,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                 setDialogState(() => error = failure.message);
                               }
                             },
-                      child: Text(link == null ? '添加' : '保存并更新')),
+                      child: UiText(link == null ? '添加' : '保存')),
                 ],
               )),
             ));
@@ -890,7 +856,7 @@ class _ConfigPageState extends State<ConfigPage> {
       await _applyAirportChange(
           () => profile == null
               ? _service.addSubscription(
-                  name: '机场',
+                  name: defaultSubscriptionProfileName,
                   url: url,
                   subscriptionNames: {url: name},
                   subscriptionResolveDomains: {url: resolveDomains})
@@ -899,8 +865,7 @@ class _ConfigPageState extends State<ConfigPage> {
                   name: name,
                   url: url,
                   resolveDomains: resolveDomains),
-          updatedProfileId: profile?.id,
-          message: link == null ? '机场已添加' : '“$name”已更新');
+          message: link == null ? '机场已添加' : '已保存');
     }
   }
 
@@ -922,12 +887,16 @@ class _ConfigPageState extends State<ConfigPage> {
       },
       onUpdate: (current, link) async {
         final links = subscriptionLinks(current.url ?? '');
-        final name = current.subscriptionNameFor(link, links.indexOf(link));
+        final name = context.subscriptionProviderLabel(
+          current,
+          link,
+          links.indexOf(link),
+        );
         await _applyAirportChange(
-            () => _service.editSubscriptionAirport(current.id,
-                oldUrl: link, name: name, url: link),
-            updatedProfileId: current.id,
-            message: '“$name”已更新');
+          () => _service.refreshSubscription(current.id, url: link),
+          updatedProfileId: current.id,
+          message: '“$name”已更新',
+        );
         return latestProfile();
       },
       onDelete: (current, link) async {
@@ -965,9 +934,10 @@ class _ConfigPageState extends State<ConfigPage> {
       }
     }
     if (!mounted) return;
+    final actionsByName = ConfigMenuAction.values.asNameMap();
     final editingActions = [
       for (final name in orderedActions) ...[
-        ConfigMenuAction.values.byName(name),
+        if (actionsByName[name] case final action?) action,
         if (name == 'groups') ConfigMenuAction.groupIcons,
       ],
     ]
@@ -1021,7 +991,7 @@ class _ConfigPageState extends State<ConfigPage> {
                     for (final action in maintenanceActions)
                       menuTile(sheetContext, action),
                     if (editingActions.isEmpty && maintenanceActions.isEmpty)
-                      const ListTile(title: Text('暂无显示的菜单项')),
+                      const ListTile(title: UiText('暂无显示的菜单项')),
                     const SizedBox(height: 8),
                   ],
                 ),
@@ -1137,6 +1107,11 @@ class _ConfigPageState extends State<ConfigPage> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final standard = InterfaceTheme.isStandard(context);
+    final description = profile.isSubscription
+        ? context.tr('${_airportLinks(profile).length} 个机场')
+        : context.tr('本地 YAML');
+    final managementHint =
+        stacked || _profiles.length == 1 ? context.tr(' · 点按管理') : '';
     return Card(
         key: ValueKey('config-card-${profile.id}'),
         color: cardColor,
@@ -1173,7 +1148,7 @@ class _ConfigPageState extends State<ConfigPage> {
                           .clamp(48, double.infinity)),
                   child: Row(children: [
                     Expanded(
-                        child: Text(profile.name,
+                        child: Text(context.configProfileLabel(profile),
                             style: standard
                                 ? theme.textTheme.titleMedium
                                 : theme.textTheme.bodyMedium,
@@ -1190,11 +1165,11 @@ class _ConfigPageState extends State<ConfigPage> {
                         onPressed: _working || widget.proxyRunning
                             ? null
                             : () => setState(() => _profilesExpanded = true),
-                        child: Text('展开 (${_profiles.length})'),
+                        child: UiText('展开 (${_profiles.length})'),
                       ),
                     if (!stacked && _profiles.length > 1)
                       IconButton(
-                        tooltip: '管理配置',
+                        tooltip: context.tr('管理配置'),
                         icon: const Icon(Icons.more_horiz, size: 20),
                         onPressed:
                             _working ? null : () => _showActions(profile),
@@ -1208,10 +1183,7 @@ class _ConfigPageState extends State<ConfigPage> {
                           1.45),
                   child: Row(children: [
                     Expanded(
-                      child: Text(
-                          profile.isSubscription
-                              ? '${_airportLinks(profile).length} 个机场${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}'
-                              : '本地 YAML${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}',
+                      child: Text('$description$managementHint',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: standard
@@ -1221,7 +1193,7 @@ class _ConfigPageState extends State<ConfigPage> {
                     ),
                     if (profile.active) ...[
                       const SizedBox(width: 8),
-                      Text('当前使用',
+                      UiText('当前使用',
                           style: standard
                               ? theme.textTheme.labelMedium
                                   ?.copyWith(color: proxyLowLatencyGreen)
@@ -1320,14 +1292,14 @@ class _ConfigPageState extends State<ConfigPage> {
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 14, vertical: 24),
                               child: Column(children: [
-                                Text('尚未添加配置',
+                                UiText('尚未添加配置',
                                     style: Theme.of(context)
                                         .textTheme
                                         .titleMedium
                                         ?.copyWith(
                                             fontWeight: FontWeight.normal)),
                                 const SizedBox(height: 6),
-                                Text('点击右下角“＋”添加本地配置或机场配置',
+                                UiText('点击右下角“＋”添加本地配置或机场配置',
                                     textAlign: TextAlign.center,
                                     style:
                                         Theme.of(context).textTheme.bodySmall),
@@ -1362,7 +1334,7 @@ class _ConfigPageState extends State<ConfigPage> {
             ? null
             : AddActionIcon.borderRadius,
         enabled: !_working && !_loading,
-        tooltip: '添加配置',
+        tooltip: context.tr('添加配置'),
         onSelected: _handleAdd,
         offset: const Offset(0, -224),
         itemBuilder: (context) {
@@ -1378,7 +1350,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.qr_code_scanner_rounded, size: 21),
                   const SizedBox(width: 11),
-                  Text('扫描二维码', style: style),
+                  UiText('扫描二维码', style: style),
                 ],
               ),
             ),
@@ -1390,7 +1362,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.content_paste_rounded, size: 21),
                   const SizedBox(width: 11),
-                  Text('从粘贴板导入', style: style),
+                  UiText('从粘贴板导入', style: style),
                 ],
               ),
             ),
@@ -1402,7 +1374,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.file_open_outlined, size: 21),
                   const SizedBox(width: 11),
-                  Text('添加本地配置', style: style),
+                  UiText('添加本地配置', style: style),
                 ],
               ),
             ),
@@ -1414,7 +1386,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.cloud_download_outlined, size: 21),
                   const SizedBox(width: 11),
-                  Text('添加机场配置', style: style),
+                  UiText('添加机场配置', style: style),
                 ],
               ),
             ),

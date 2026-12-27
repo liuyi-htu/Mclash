@@ -281,26 +281,6 @@ RuleProviderReferences countRuleProviderReferences(String content, String name,
       rules: rulesCount, subRules: subRulesCount, dns: dnsCount);
 }
 
-String setConfigRuleProviderEnabled(String content, String name, bool enabled) {
-  final providers = configRuleProviders(content);
-  final provider = providers[name];
-  if (provider == null) {
-    throw const FormatException('规则集不存在');
-  }
-  if (isConfigRuleProviderEnabled(provider) == enabled) return content;
-  if (!enabled) {
-    final config = loadYaml(content);
-    if (_isProviderReferenced(config, name, includeDisabledRules: false)) {
-      throw const FormatException('该规则集仍被已启用的规则或 DNS 策略引用，请先关闭或修改相关引用');
-    }
-    provider[ruleProviderDisabledKey] = true;
-  } else {
-    provider.remove(ruleProviderDisabledKey);
-  }
-  return (YamlEditor(content)..update(['rule-providers'], providers))
-      .toString();
-}
-
 String enableRuleProvidersForRule(String content, String ruleText) {
   final names = referencedRuleProvidersInRule(ruleText);
   if (names.isEmpty) return content;
@@ -479,16 +459,6 @@ String updateConfigRuleProvider(
     }
   }
   return editor.toString();
-}
-
-String deleteConfigRuleProvider(String content, String name) {
-  final config = loadYaml(content) as Map;
-  if (_isProviderReferenced(config, name, includeDisabledRules: true)) {
-    throw const FormatException('该规则集仍被规则或 DNS 策略引用，请先修改或删除对应引用');
-  }
-  final providers = configRuleProviders(content)..remove(name);
-  return (YamlEditor(content)..update(['rule-providers'], providers))
-      .toString();
 }
 
 String applyRuleEditWithProvider(

@@ -1,20 +1,29 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 
+import 'app_appearance.dart';
+import 'browser_loading_overlay.dart';
 import 'glass_style.dart';
 
 InputDecoration managementFieldDecoration(BuildContext context, String label) {
   final colors = Theme.of(context).colorScheme;
   final standard = InterfaceTheme.isStandard(context);
+  final dark = Theme.of(context).brightness == Brightness.dark;
+  final glass =
+      !standard && (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
   OutlineInputBorder outline(Color color, {double width = 1}) =>
       OutlineInputBorder(
         borderRadius: BorderRadius.circular(standard ? 4 : 14),
         borderSide: BorderSide(color: color, width: width),
       );
   return InputDecoration(
-    labelText: label,
+    labelText: context.tr(label),
     labelStyle: standard ? null : const TextStyle(fontSize: 14),
     isDense: !standard,
     filled: !standard,
+    fillColor: glass
+        ? colors.surfaceContainerLow.withValues(alpha: dark ? .30 : .42)
+        : null,
     contentPadding: standard
         ? null
         : const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
@@ -28,17 +37,24 @@ InputDecoration managementFieldDecoration(BuildContext context, String label) {
 }
 
 class ManagementBody extends StatelessWidget {
-  const ManagementBody({super.key, required this.child});
+  const ManagementBody({super.key, required this.child, this.loading});
   final Widget child;
+  final bool? loading;
 
   @override
-  Widget build(BuildContext context) => Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 840),
-          child: SizedBox(width: double.infinity, child: child),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final content = Align(
+      alignment: Alignment.topCenter,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: SizedBox(width: double.infinity, child: child),
+      ),
+    );
+    final active = loading;
+    return active == null
+        ? content
+        : BrowserLoadingOverlay(active: active, child: content);
+  }
 }
 
 class ManagementCard extends StatelessWidget {
@@ -100,7 +116,7 @@ class ManagementDeleteButton extends StatelessWidget {
         width: 48,
         height: 48,
         child: IconButton(
-          tooltip: tooltip,
+          tooltip: context.tr(tooltip),
           color: Theme.of(context).colorScheme.error,
           icon: const Icon(Icons.delete_outline, size: 22),
           onPressed: onPressed,
@@ -140,7 +156,7 @@ class ManagementMenuTile extends StatelessWidget {
                 : destructive
                     ? colors.error
                     : colors.onSurfaceVariant),
-        title: Text(title, style: TextStyle(color: foreground)),
+        title: UiText(title, style: TextStyle(color: foreground)),
         enabled: enabled,
         onTap: enabled ? onTap : null,
       );
@@ -160,7 +176,7 @@ class ManagementMenuTile extends StatelessWidget {
             size: 18,
             color: enabled ? color : colors.onSurface.withValues(alpha: 0.38)),
       ),
-      title: Text(title,
+      title: UiText(title,
           style: Theme.of(context).textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w400,
               color: !enabled

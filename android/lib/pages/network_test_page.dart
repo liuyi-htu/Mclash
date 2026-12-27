@@ -1,7 +1,9 @@
+import '../shared/interface_strings.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -16,10 +18,23 @@ import '../shared/settings_sheet.dart';
 import '../shared/top_notice.dart';
 import 'network_test_icons.dart';
 
+import '../shared/mclash_refresh_indicator.dart';
+
+part 'network_speed_test.dart';
+
+const _browserUserAgent =
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
+    '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
 class NetworkTestPage extends StatefulWidget {
-  const NetworkTestPage({super.key, this.proxyRunning = false});
+  const NetworkTestPage({
+    super.key,
+    this.proxyRunning = false,
+    this.speedTest,
+  });
 
   final bool proxyRunning;
+  final NetworkSpeedTestController? speedTest;
 
   @override
   State<NetworkTestPage> createState() => _NetworkTestPageState();
@@ -27,19 +42,7 @@ class NetworkTestPage extends StatefulWidget {
 
 enum _NetworkTab { connectivity, speed, ip }
 
-enum _SpeedProvider { cloudflare, apple }
-
-extension _SpeedProviderLabel on _SpeedProvider {
-  String get label => switch (this) {
-        _SpeedProvider.cloudflare => 'Cloudflare',
-        _SpeedProvider.apple => 'Apple',
-      };
-
-  String get defaultNode => switch (this) {
-        _SpeedProvider.cloudflare => 'speed.cloudflare.com',
-        _SpeedProvider.apple => 'mensura.cdn-apple.com',
-      };
-}
+typedef _SpeedExit = ({_IpInfo info, int latencyMs});
 
 class _ConnectivityGroup {
   const _ConnectivityGroup(this.title, this.items);
@@ -131,14 +134,15 @@ String _flagEmoji(String? countryCode) {
   return String.fromCharCodes([0x1F1E6 + first - 65, 0x1F1E6 + second - 65]);
 }
 
-String _countryLabel(String? countryCode, {String? regionLabel}) {
+String _countryLabel(BuildContext context, String? countryCode,
+    {String? regionLabel}) {
   final code = (countryCode ?? '').trim().toUpperCase();
   if (code.length != 2) return '';
   final flag = _flagEmoji(code);
   final city = regionLabel?.trim();
-  if (city != null && city.isNotEmpty) return '$flag $city';
+  if (city != null && city.isNotEmpty) return '$flag ${context.tr(city)}';
   final name = _countryNamesZh[code] ?? code;
-  return '$flag $name';
+  return '$flag ${context.tr(name)}';
 }
 
 class _IpInfo {
@@ -250,82 +254,20 @@ class _IpInfo {
 
   String get flag => _flagEmoji(countryCode);
 
-  String get locationLabel {
+  String get locationLabel => localizedLocation();
+
+  String localizedLocation({bool english = false, bool showFlag = true}) {
     final c = (country ?? '').trim();
     final ct = (city ?? '').trim();
     final parts = <String>[
-      if (c.isNotEmpty) _countryNamesZh[countryCode?.toUpperCase()] ?? c,
+      if (c.isNotEmpty)
+        english
+            ? (c == '中国' ? 'China' : c)
+            : _countryNamesZh[countryCode?.toUpperCase()] ?? c,
       if (ct.isNotEmpty && ct.toLowerCase() != c.toLowerCase()) ct,
     ];
     if (parts.isEmpty) return region?.isNotEmpty == true ? region! : '未知';
-    return '${flag.isEmpty ? '' : '$flag '}${parts.join(' ')}';
-  }
-}
-
-class _SpeedRecord {
-  const _SpeedRecord({
-    required this.timestampMs,
-    required this.provider,
-    required this.node,
-    this.latencyMs,
-    this.jitterMs,
-    required this.downloadMbps,
-    required this.uploadMbps,
-    required this.rxBytes,
-    required this.txBytes,
-    this.ip,
-    this.location,
-  });
-
-  final int timestampMs;
-  final String provider;
-  final String node;
-  final int? latencyMs;
-  final int? jitterMs;
-  final double downloadMbps;
-  final double uploadMbps;
-  final int rxBytes;
-  final int txBytes;
-  final String? ip;
-  final String? location;
-
-  Map<String, Object?> toJson() => {
-        't': timestampMs,
-        'p': provider,
-        'n': node,
-        'l': latencyMs,
-        'j': jitterMs,
-        'd': downloadMbps,
-        'u': uploadMbps,
-        'rx': rxBytes,
-        'tx': txBytes,
-        'ip': ip,
-        'loc': location,
-      };
-
-  static _SpeedRecord? fromJson(Object? raw) {
-    if (raw is! Map) return null;
-    final t = raw['t'];
-    final p = raw['p'];
-    final n = raw['n'];
-    final d = raw['d'];
-    final u = raw['u'];
-    if (t is! num || p is! String || n is! String || d is! num || u is! num) {
-      return null;
-    }
-    return _SpeedRecord(
-      timestampMs: t.toInt(),
-      provider: p,
-      node: n,
-      latencyMs: raw['l'] is num ? (raw['l'] as num).toInt() : null,
-      jitterMs: raw['j'] is num ? (raw['j'] as num).toInt() : null,
-      downloadMbps: d.toDouble(),
-      uploadMbps: u.toDouble(),
-      rxBytes: raw['rx'] is num ? (raw['rx'] as num).toInt() : 0,
-      txBytes: raw['tx'] is num ? (raw['tx'] as num).toInt() : 0,
-      ip: raw['ip'] is String ? raw['ip'] as String : null,
-      location: raw['loc'] is String ? raw['loc'] as String : null,
-    );
+    return '${!showFlag || flag.isEmpty ? '' : '$flag '}${parts.join(' ')}';
   }
 }
 
@@ -482,11 +424,8 @@ const _connectivityGroups = <_ConnectivityGroup>[
 ];
 
 class _NetworkTestPageState extends State<NetworkTestPage> {
-  static const _browserUserAgent =
-      'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 '
-      '(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
   late HttpClient _client =
-      _createClient(null, requireProxy: widget.proxyRunning);
+      _createTestClient((active: widget.proxyRunning, connection: null));
   final HttpClient _controllerClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 2)
     ..findProxy = (_) => 'DIRECT';
@@ -502,81 +441,48 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   bool _checkingAll = false;
   int _checkGeneration = 0;
 
-  // Speed test state
-  _SpeedProvider _provider = _SpeedProvider.cloudflare;
-  bool _testingSpeed = false;
-  String _speedPhase = '待测';
-  String _speedNode = _SpeedProvider.cloudflare.defaultNode;
-  int? _latencyMs;
-  int? _jitterMs;
-  double _downloadMbps = 0;
-  double _uploadMbps = 0;
-  int _rxBytes = 0;
-  int _txBytes = 0;
-  String? _speedError;
-  int _speedGeneration = 0;
-  final List<HttpClientRequest> _activeRequests = [];
-  List<_SpeedRecord> _history = const [];
-
   // IP state
   _IpInfo? _ipInfo;
   bool _loadingIp = false;
+  _SpeedExit? _domesticExit;
+  _SpeedExit? _generalExit;
+  final _revealedExitIps = <_SpeedExit>{};
+  HttpClient? _exitLookupClient;
   String? _ipError;
   int _ipGeneration = 0;
 
-  HttpClient _createClient(int? proxyPort, {bool requireProxy = false}) {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
-    if (proxyPort != null) {
-      client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
-    } else if (requireProxy) {
-      client.findProxy = (_) => throw StateError('代理正在运行，但无法获取本机代理端口，已禁止直连');
-    } else {
-      client.findProxy = (_) => 'DIRECT';
-    }
-    return client;
-  }
+  final List<HttpClientRequest> _activeRequests = [];
+  late final _ownsSpeedTest = widget.speedTest == null;
+  late final _speed = widget.speedTest ??
+      NetworkSpeedTestController(NativeProxyService.instance);
 
-  void _applyProxyPort(int? port, {bool requireProxy = false}) {
-    if (_proxyPort == port && _proxyActive == requireProxy) return;
+  Future<void> _resolveProxyPort() async {
+    final proxy = await _resolveTestProxy(
+      NativeProxyService.instance,
+      wasActive: _proxyActive,
+    );
+    if (_disposed || !mounted) return;
+    final port = proxy.connection?.mixedPort;
+    _runningConnection = proxy.connection;
+    if (_proxyPort == port && _proxyActive == proxy.active) return;
     final previous = _client;
-    _proxyPort = port;
-    _ipInfo = null;
-    _client = _createClient(port, requireProxy: requireProxy);
+    setState(() {
+      _proxyActive = proxy.active;
+      _proxyPort = port;
+      _ipInfo = null;
+      _client = _createTestClient(proxy);
+    });
     previous.close(force: true);
   }
 
-  Future<void> _resolveProxyPort() async {
-    int? port;
-    CoreConnectionSettings? connection;
-    var active = _proxyActive;
-    try {
-      final status = await NativeProxyService.instance.getProxyStatus();
-      active = status == ProxyStatus.running;
-      if (active) {
-        final settings = await NativeProxyService.instance
-            .getRunningCoreConnectionSettings();
-        if (settings.mixedPort >= 1 && settings.mixedPort <= 65535) {
-          port = settings.mixedPort;
-          connection = settings;
-        }
-      }
-    } catch (_) {
-      // Never silently downgrade to DIRECT if proxy is known to be running.
-      port = null;
-      connection = null;
-    }
-    if (_disposed || !mounted) return;
-    _runningConnection = connection;
-    _applyProxyPort(port, requireProxy: active);
-    if (_proxyActive != active) {
-      setState(() => _proxyActive = active);
-    }
+  void _onSpeedChanged() {
+    if (mounted && _tab == _NetworkTab.speed) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
-    unawaited(_loadHistory());
+    _speed.addListener(_onSpeedChanged);
     unawaited(_resolveProxyPort());
   }
 
@@ -584,10 +490,16 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   void dispose() {
     _disposed = true;
     _checkGeneration++;
-    _speedGeneration++;
     _ipGeneration++;
+    _speed.removeListener(_onSpeedChanged);
+    if (_ownsSpeedTest) {
+      _speed.dispose();
+    } else {
+      _speed._leaveForeground();
+    }
     _abortActiveRequests();
     _client.close(force: true);
+    _exitLookupClient?.close(force: true);
     _controllerClient.close(force: true);
     super.dispose();
   }
@@ -599,33 +511,6 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
       } catch (_) {}
     }
     _activeRequests.clear();
-  }
-
-  Future<void> _loadHistory() async {
-    try {
-      final file = await appPreferenceFile('network_test_history.json');
-      if (file == null || !await file.exists()) return;
-      final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! List) return;
-      final loaded = <_SpeedRecord>[];
-      for (final item in decoded) {
-        final record = _SpeedRecord.fromJson(item);
-        if (record != null) loaded.add(record);
-      }
-      if (mounted) setState(() => _history = loaded);
-    } catch (_) {
-      // Ignore corrupt local history.
-    }
-  }
-
-  Future<void> _saveHistory(List<_SpeedRecord> records) async {
-    try {
-      final file = await appPreferenceFile('network_test_history.json');
-      if (file == null) return;
-      await file.parent.create(recursive: true);
-      final encoded = jsonEncode([for (final item in records) item.toJson()]);
-      await file.writeAsString(encoded, flush: true);
-    } catch (_) {}
   }
 
   Future<void> _runAllConnectivity() async {
@@ -751,51 +636,12 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   Future<String?> _lookupConnectionChain(String host) async {
     final connection = _runningConnection;
     if (connection == null) return null;
-    HttpClientRequest? request;
-    try {
-      final uri = connection.endpoint.replace(path: '/connections');
-      request = await _controllerClient
-          .getUrl(uri)
-          .timeout(const Duration(milliseconds: 1500));
-      if (connection.secret.isNotEmpty) {
-        request.headers.set(
-          HttpHeaders.authorizationHeader,
-          'Bearer ${connection.secret}',
-        );
-      }
-      request.headers.set(HttpHeaders.acceptHeader, ContentType.json.mimeType);
-      final response =
-          await request.close().timeout(const Duration(milliseconds: 1500));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.drain<void>();
-        return null;
-      }
-      final body = await utf8
-          .decodeStream(response)
-          .timeout(const Duration(milliseconds: 1500));
-      final decoded = jsonDecode(body);
-      if (decoded is! Map || decoded['connections'] is! List) return null;
-      final target = host.toLowerCase();
-      String? fuzzyMatch;
-      for (final raw in (decoded['connections'] as List).reversed) {
-        if (raw is! Map) continue;
-        final meta = raw['metadata'];
-        final chains = raw['chains'];
-        if (meta is! Map || chains is! List || chains.isEmpty) continue;
-        final metaHost = (meta['host'] ?? '').toString().toLowerCase();
-        if (metaHost.isEmpty) continue;
-        final node = chains.first.toString();
-        if (metaHost == target) return node;
-        if (fuzzyMatch == null &&
-            (target.endsWith('.$metaHost') || metaHost.endsWith('.$target'))) {
-          fuzzyMatch = node;
-        }
-      }
-      return fuzzyMatch;
-    } catch (_) {
-      request?.abort();
-      return null;
-    }
+    final path = await _lookupConnectionPath(
+      _controllerClient,
+      connection,
+      host: host,
+    );
+    return path?.firstOrNull;
   }
 
   static String? _countryCodeFromNodeName(String node) {
@@ -999,28 +845,25 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     }
   }
 
-  Future<void> _refreshIpInfo({int? generation}) async {
-    final ipGen = generation ?? ++_ipGeneration;
-    if (mounted && generation == null) {
-      setState(() {
-        _loadingIp = true;
-        _ipError = null;
-      });
-    }
+  Future<void> _refreshIpInfo() async {
+    final ipGen = ++_ipGeneration;
+    bool isCurrent() => mounted && ipGen == _ipGeneration;
+    setState(() {
+      _loadingIp = true;
+      _ipError = null;
+    });
     try {
-      if (generation == null) {
-        await _resolveProxyPort();
-        if (!mounted || ipGen != _ipGeneration) return;
-      }
-      final info = await _fetchIpInfo(includeRisk: true);
-      if (!mounted || (generation == null && ipGen != _ipGeneration)) return;
+      await _resolveProxyPort();
+      if (!isCurrent()) return;
+      final info = await _fetchIpInfo();
+      if (!isCurrent()) return;
       setState(() {
         _ipInfo = info;
         _loadingIp = false;
         _ipError = null;
       });
     } catch (error) {
-      if (!mounted || (generation == null && ipGen != _ipGeneration)) return;
+      if (!isCurrent()) return;
       setState(() {
         _loadingIp = false;
         _ipError = '获取失败：$error';
@@ -1029,441 +872,60 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   }
 
   Future<_IpInfo> _fetchIpInfo({bool includeRisk = true}) async {
-    _IpInfo? base;
-    try {
-      final text = await _getText('https://ipwho.is/', timeout: 6);
-      final map = jsonDecode(text);
-      if (map is Map && map['success'] != false && map['ip'] is String) {
-        final conn = map['connection'] is Map ? map['connection'] as Map : null;
-        final tz = map['timezone'] is Map ? map['timezone'] as Map : null;
-        base = _IpInfo(
-          ip: map['ip'] as String,
-          country: map['country'] as String?,
-          countryCode: map['country_code'] as String?,
-          region: map['region'] as String?,
-          city: map['city'] as String?,
-          isp: conn?['isp'] as String?,
-          org: conn?['org'] as String?,
-          asn: conn?['asn'] != null ? 'AS${conn!['asn']}' : null,
-          timezone: tz?['id'] as String?,
-          type: map['type'] as String?,
-          source: 'ipwho.is',
-        );
-      }
-    } catch (_) {}
-
-    if (base == null) {
-      try {
-        final text = await _getText('https://ipinfo.io/json', timeout: 6);
-        final map = jsonDecode(text);
-        if (map is Map && map['ip'] is String) {
-          final org = map['org'] as String?;
-          String? asn;
-          if (org != null && org.startsWith('AS')) {
-            asn = org.split(' ').first;
-          }
-          base = _IpInfo(
-            ip: map['ip'] as String,
-            country: map['country'] as String?,
-            countryCode: map['country'] as String?,
-            region: map['region'] as String?,
-            city: map['city'] as String?,
-            org: org,
-            asn: asn,
-            timezone: map['timezone'] as String?,
-            source: 'ipinfo.io',
-          );
-        }
-      } catch (_) {}
-    }
-
-    if (base == null) {
-      final trace = await _getText('https://www.cloudflare.com/cdn-cgi/trace',
-          timeout: 6);
-      final entries = <String, String>{};
-      for (final line in trace.split('\n')) {
-        final index = line.indexOf('=');
-        if (index > 0) {
-          entries[line.substring(0, index)] = line.substring(index + 1).trim();
-        }
-      }
-      final ip = entries['ip'];
-      if (ip == null || ip.isEmpty) throw const FormatException('无有效 IP 响应');
-      base = _IpInfo(
-        ip: ip,
-        country: entries['loc'],
-        countryCode: entries['loc'],
-        source: 'cloudflare trace',
-      );
-    }
-
-    if (!includeRisk) return base;
-    return _enrichIpRisk(base);
+    final base = await _lookupExitInfo(_getText);
+    return includeRisk ? _enrichIpRisk(base) : base;
   }
+
+  Future<String> _getText(String url, {int timeout = 6}) =>
+      _readNetworkText(_client, url,
+          timeout: timeout, activeRequests: _activeRequests);
 
   Future<_IpInfo> _enrichIpRisk(_IpInfo base) async {
     final encodedIp = Uri.encodeComponent(base.ip);
     int? riskScore;
     bool? pcProxy;
     String? riskType;
-    bool? apiProxy;
-    bool? apiHosting;
-    bool? apiMobile;
-    final sources = <String>[];
-
-    final pcFuture = () async {
-      try {
-        final text = await _getText(
-          'https://proxycheck.io/v2/$encodedIp?vpn=1&asn=1&risk=1',
-          timeout: 5,
-        );
-        final map = jsonDecode(text);
-        if (map is Map && map['status'] == 'ok') {
-          final entry = map[base.ip];
-          if (entry is Map) {
-            final p = entry['proxy']?.toString().toLowerCase();
-            if (p == 'yes') pcProxy = true;
-            if (p == 'no') pcProxy = false;
-            final t = entry['type']?.toString().trim();
-            if (t != null && t.isNotEmpty) riskType = t;
-            final r = entry['risk'];
-            if (r is num) riskScore = r.toInt().clamp(0, 100);
-            sources.add('proxycheck.io');
-          }
+    try {
+      final text = await _getText(
+        'https://proxycheck.io/v2/$encodedIp?vpn=1&asn=1&risk=1',
+        timeout: 5,
+      );
+      final map = jsonDecode(text);
+      if (map is Map && map['status'] == 'ok') {
+        final entry = map[base.ip];
+        if (entry is Map) {
+          final p = entry['proxy']?.toString().toLowerCase();
+          if (p == 'yes') pcProxy = true;
+          if (p == 'no') pcProxy = false;
+          final t = entry['type']?.toString().trim();
+          if (t != null && t.isNotEmpty) riskType = t;
+          final r = entry['risk'];
+          if (r is num) riskScore = r.toInt().clamp(0, 100);
         }
-      } catch (_) {}
-    }();
-
-    final ipApiFuture = () async {
-      try {
-        final text = await _getText(
-          'http://ip-api.com/json/$encodedIp?fields=status,mobile,proxy,hosting',
-          timeout: 5,
-        );
-        final map = jsonDecode(text);
-        if (map is Map && map['status'] == 'success') {
-          if (map['mobile'] is bool) apiMobile = map['mobile'] as bool;
-          if (map['proxy'] is bool) apiProxy = map['proxy'] as bool;
-          if (map['hosting'] is bool) apiHosting = map['hosting'] as bool;
-          sources.add('ip-api.com');
-        }
-      } catch (_) {}
-    }();
-
-    await Future.wait([pcFuture, ipApiFuture]);
-    if (sources.isEmpty) return base;
-
-    final mergedProxy = (pcProxy == true || apiProxy == true)
-        ? true
-        : (pcProxy == false || apiProxy == false ? false : null);
-    final mergedHosting =
-        apiHosting ?? (riskType?.toLowerCase() == 'hosting' ? true : null);
+      }
+    } catch (_) {}
+    if (riskScore == null && pcProxy == null && riskType == null) return base;
     return base.withRisk(
       riskScore: riskScore,
-      isProxy: mergedProxy,
-      isHosting: mergedHosting,
-      isMobile: apiMobile,
+      isProxy: pcProxy,
+      isHosting: riskType?.toLowerCase() == 'hosting' ? true : null,
       riskType: riskType,
-      riskSource: sources.join(' + '),
+      riskSource: 'proxycheck.io',
     );
-  }
-
-  Future<String> _getText(String url, {int timeout = 6}) async {
-    final request = await _client
-        .getUrl(Uri.parse(url))
-        .timeout(Duration(seconds: timeout));
-    _activeRequests.add(request);
-    try {
-      request.headers
-          .set(HttpHeaders.acceptHeader, 'application/json,text/plain');
-      final response =
-          await request.close().timeout(Duration(seconds: timeout));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.drain<void>();
-        throw HttpException('HTTP ${response.statusCode}');
-      }
-      return await utf8
-          .decodeStream(response)
-          .timeout(Duration(seconds: timeout));
-    } catch (_) {
-      request.abort();
-      rethrow;
-    } finally {
-      _activeRequests.remove(request);
-    }
-  }
-
-  Future<void> _toggleSpeedTest() async {
-    if (_testingSpeed) {
-      _speedGeneration++;
-      _abortActiveRequests();
-      setState(() {
-        _testingSpeed = false;
-        _speedPhase = '已取消';
-      });
-      return;
-    }
-
-    final generation = ++_speedGeneration;
-    final provider = _provider;
-    setState(() {
-      _testingSpeed = true;
-      _speedPhase = '测延迟中';
-      _speedNode = provider.defaultNode;
-      _latencyMs = null;
-      _jitterMs = null;
-      _downloadMbps = 0;
-      _uploadMbps = 0;
-      _rxBytes = 0;
-      _txBytes = 0;
-      _speedError = null;
-    });
-
-    await _resolveProxyPort();
-    if (!mounted || generation != _speedGeneration) return;
-
-    final ipFuture = _refreshIpInfo(generation: generation);
-
-    try {
-      void applySpeedHeaders(
-        HttpClientRequest request, {
-        bool isUpload = false,
-      }) {
-        request.headers.set(HttpHeaders.userAgentHeader, _browserUserAgent);
-        if (provider == _SpeedProvider.cloudflare) {
-          request.headers.set(
-            HttpHeaders.refererHeader,
-            'https://speed.cloudflare.com/',
-          );
-          if (isUpload) {
-            request.headers.set('Origin', 'https://speed.cloudflare.com');
-          }
-        }
-      }
-
-      // 1. Latency & jitter (per-sample error tolerance so one blip won't
-      // abort the entire speed test).
-      final samples = <int>[];
-      String? lastSpeedError;
-      for (var i = 0; i < 5; i++) {
-        if (!mounted || generation != _speedGeneration) return;
-        final ts = DateTime.now().microsecondsSinceEpoch;
-        final latencyUrl = provider == _SpeedProvider.cloudflare
-            ? 'https://speed.cloudflare.com/__down?bytes=1&ts=$ts'
-            : 'https://mensura.cdn-apple.com/api/v1/gm/small';
-        HttpClientRequest? request;
-        final watch = Stopwatch()..start();
-        try {
-          request = await _client
-              .getUrl(Uri.parse(latencyUrl))
-              .timeout(const Duration(seconds: 6));
-          applySpeedHeaders(request);
-          _activeRequests.add(request);
-          final response =
-              await request.close().timeout(const Duration(seconds: 6));
-          watch.stop();
-          final status = response.statusCode;
-          await response.drain<void>().timeout(const Duration(seconds: 3));
-          if (status >= 200 && status < 400) {
-            samples.add(watch.elapsedMilliseconds);
-          } else {
-            lastSpeedError = 'HTTP $status';
-          }
-        } catch (error) {
-          request?.abort();
-          lastSpeedError = '$error';
-        } finally {
-          if (request != null) _activeRequests.remove(request);
-        }
-      }
-      if (!mounted || generation != _speedGeneration) return;
-      if (samples.isNotEmpty) {
-        samples.sort();
-        final median = samples[samples.length ~/ 2];
-        var jitter = 0;
-        if (samples.length > 1) {
-          var diffSum = 0;
-          for (var i = 1; i < samples.length; i++) {
-            diffSum += (samples[i] - samples[i - 1]).abs();
-          }
-          jitter = (diffSum / (samples.length - 1)).round();
-        }
-        setState(() {
-          _latencyMs = median;
-          _jitterMs = jitter;
-          _speedPhase = '下载测速中';
-        });
-      } else {
-        setState(() => _speedPhase = '下载测速中');
-      }
-
-      // 2. Download test (up to 6s, 2 concurrent streams)
-      final dlWatch = Stopwatch()..start();
-      var totalRx = 0;
-      Future<void> dlWorker() async {
-        while (mounted &&
-            generation == _speedGeneration &&
-            dlWatch.elapsedMilliseconds < 6500) {
-          final ts = DateTime.now().microsecondsSinceEpoch;
-          final downloadUrl = provider == _SpeedProvider.cloudflare
-              ? 'https://speed.cloudflare.com/__down?bytes=16777216&ts=$ts'
-              : 'https://mensura.cdn-apple.com/api/v1/gm/large';
-          HttpClientRequest? request;
-          try {
-            request = await _client
-                .getUrl(Uri.parse(downloadUrl))
-                .timeout(const Duration(seconds: 6));
-            applySpeedHeaders(request);
-            _activeRequests.add(request);
-            final response =
-                await request.close().timeout(const Duration(seconds: 6));
-            if (response.statusCode < 200 || response.statusCode >= 300) {
-              lastSpeedError = '下载 HTTP ${response.statusCode}';
-              await response.drain<void>().timeout(const Duration(seconds: 2));
-              break;
-            }
-            final host = response.headers.host;
-            if (host != null && host.isNotEmpty) _speedNode = host;
-            await for (final chunk in response) {
-              if (!mounted || generation != _speedGeneration) return;
-              totalRx += chunk.length;
-              final secs = math.max(0.15, dlWatch.elapsedMilliseconds / 1000);
-              setState(() {
-                _rxBytes = totalRx;
-                _downloadMbps = (totalRx * 8) / secs / 1e6;
-              });
-              if (dlWatch.elapsedMilliseconds >= 6500) {
-                request.abort();
-                return;
-              }
-            }
-          } catch (error) {
-            if (!mounted || generation != _speedGeneration) return;
-            lastSpeedError = '$error';
-            break;
-          } finally {
-            if (request != null) _activeRequests.remove(request);
-          }
-        }
-      }
-
-      await Future.wait([dlWorker(), dlWorker()]);
-      if (!mounted || generation != _speedGeneration) return;
-
-      // 3. Upload test (Cloudflare POST endpoint; Apple skips if unsupported)
-      String? uploadError;
-      if (provider == _SpeedProvider.cloudflare) {
-        setState(() => _speedPhase = '上传测速中');
-        final rng = math.Random(42);
-        final warmupPayload = Uint8List.fromList(
-            List<int>.generate(256 * 1024, (_) => rng.nextInt(256)));
-        final mainPayload = Uint8List.fromList(
-            List<int>.generate(1024 * 1024, (_) => rng.nextInt(256)));
-        final ulWatch = Stopwatch()..start();
-        var totalTx = 0;
-        Future<void> ulWorker(int workerIndex) async {
-          var sentOnce = false;
-          while (mounted &&
-              generation == _speedGeneration &&
-              ulWatch.elapsedMilliseconds < 6000) {
-            final payload =
-                !sentOnce && workerIndex == 0 ? warmupPayload : mainPayload;
-            final ts = DateTime.now().microsecondsSinceEpoch;
-            HttpClientRequest? request;
-            try {
-              request = await _client
-                  .postUrl(
-                    Uri.parse('https://speed.cloudflare.com/__up?ts=$ts'),
-                  )
-                  .timeout(const Duration(seconds: 6));
-              applySpeedHeaders(request, isUpload: true);
-              _activeRequests.add(request);
-              request.headers.contentType = ContentType.binary;
-              request.contentLength = payload.length;
-              request.add(payload);
-              final response =
-                  await request.close().timeout(const Duration(seconds: 10));
-              final status = response.statusCode;
-              await response.drain<void>().timeout(const Duration(seconds: 3));
-              if (!mounted || generation != _speedGeneration) return;
-              if (status < 200 || status >= 300) {
-                uploadError = '上传 HTTP $status';
-                lastSpeedError = uploadError;
-                break;
-              }
-              sentOnce = true;
-              totalTx += payload.length;
-              final secs = math.max(0.15, ulWatch.elapsedMilliseconds / 1000);
-              setState(() {
-                _txBytes = totalTx;
-                _uploadMbps = (totalTx * 8) / secs / 1e6;
-              });
-            } catch (error) {
-              request?.abort();
-              if (!mounted || generation != _speedGeneration) return;
-              uploadError ??= '上传失败：$error';
-              lastSpeedError = uploadError;
-              break;
-            } finally {
-              if (request != null) _activeRequests.remove(request);
-            }
-          }
-        }
-
-        await Future.wait([ulWorker(0), ulWorker(1)]);
-      }
-
-      await ipFuture;
-      if (!mounted || generation != _speedGeneration) return;
-
-      if (samples.isEmpty && totalRx == 0 && _txBytes == 0) {
-        throw HttpException(lastSpeedError ?? '测速请求全部失败');
-      }
-
-      final record = _SpeedRecord(
-        timestampMs: DateTime.now().millisecondsSinceEpoch,
-        provider: provider.label,
-        node: _speedNode,
-        latencyMs: _latencyMs,
-        jitterMs: _jitterMs,
-        downloadMbps: _downloadMbps,
-        uploadMbps: _uploadMbps,
-        rxBytes: _rxBytes,
-        txBytes: _txBytes,
-        ip: _ipInfo?.ip,
-        location: _ipInfo?.locationLabel,
-      );
-      final nextHistory = [record, ..._history].take(30).toList();
-      setState(() {
-        _testingSpeed = false;
-        _speedPhase = '已完成';
-        _speedError = provider == _SpeedProvider.cloudflare && _txBytes == 0
-            ? uploadError
-            : null;
-        _history = nextHistory;
-      });
-      await _saveHistory(nextHistory);
-    } catch (error) {
-      if (!mounted || generation != _speedGeneration) return;
-      setState(() {
-        _testingSpeed = false;
-        _speedPhase = '失败';
-        _speedError = '$error';
-      });
-    }
   }
 
   Future<void> _showHistory() async {
     await showSettingsSheet<void>(
       context: context,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setModalState) => SettingsSheetContent(
-          title: const Text('测速历史'),
-          content: _history.isEmpty
+      builder: (sheetContext) => ListenableBuilder(
+        listenable: _speed,
+        builder: (context, _) => SettingsSheetContent(
+          title: const UiText('测速历史'),
+          content: _speed._history.isEmpty
               ? Padding(
                   padding: const EdgeInsets.symmetric(vertical: 24),
                   child: Center(
-                    child: Text(
+                    child: UiText(
                       '暂无测速记录',
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
@@ -1472,31 +934,29 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    for (var i = 0; i < _history.length; i++) ...[
+                    for (var i = 0; i < _speed._history.length; i++) ...[
                       if (i > 0) const Divider(height: 1),
-                      _HistoryRow(record: _history[i]),
+                      _HistoryRow(record: _speed._history[i]),
                     ],
                   ],
                 ),
           actions: [
-            if (_history.isNotEmpty)
+            if (_speed._history.isNotEmpty)
               TextButton(
                 onPressed: () async {
-                  setState(() => _history = const []);
-                  setModalState(() {});
-                  await _saveHistory(const []);
+                  await _speed._clearHistory();
                   if (sheetContext.mounted) {
                     showTopSnackBar(
                       sheetContext,
-                      const SnackBar(content: Text('已清空测速历史')),
+                      const SnackBar(content: UiText('已清空测速历史')),
                     );
                   }
                 },
-                child: const Text('清空'),
+                child: const UiText('清空'),
               ),
             TextButton(
               onPressed: () => Navigator.of(sheetContext).pop(),
-              child: const Text('关闭'),
+              child: const UiText('关闭'),
             ),
           ],
         ),
@@ -1504,16 +964,162 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     );
   }
 
+  Future<void> _loadSpeedExits() async {
+    _exitLookupClient?.close(force: true);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    _exitLookupClient = client;
+    setState(() {
+      _domesticExit = null;
+      _generalExit = null;
+      _revealedExitIps.clear();
+    });
+    Future<_SpeedExit?> domestic() async {
+      try {
+        final watch = Stopwatch()..start();
+        final text = await _readNetworkText(
+            client, 'https://myip.ipip.net/json',
+            timeout: 4);
+        watch.stop();
+        final info = _parseDomesticSpeedExit(text);
+        return info == null
+            ? null
+            : (info: info, latencyMs: watch.elapsedMilliseconds);
+      } catch (_) {
+        return null;
+      }
+    }
+
+    try {
+      await _resolveProxyPort();
+      if (!mounted || _exitLookupClient != client) return;
+      // The domestic and general probes both follow the active routing rules.
+      final port = _proxyPort;
+      final active = _proxyActive;
+      client.findProxy = (_) {
+        if (port != null) return 'PROXY 127.0.0.1:$port';
+        if (active) throw StateError('无法获取本机代理端口');
+        return 'DIRECT';
+      };
+      var generalLatencyMs = 0;
+      await Future.wait([
+        domestic().then((result) {
+          if (mounted && _exitLookupClient == client) {
+            setState(() => _domesticExit = result);
+          }
+        }),
+        _lookupExitInfo((url, {required timeout}) async {
+          final watch = Stopwatch()..start();
+          final body = await _readNetworkText(client, url, timeout: timeout);
+          generalLatencyMs = watch.elapsedMilliseconds;
+          return body;
+        }).then<void>((info) {
+          if (mounted &&
+              _exitLookupClient == client &&
+              InternetAddress.tryParse(info.ip) != null) {
+            setState(() {
+              _generalExit = (info: info, latencyMs: generalLatencyMs);
+            });
+          }
+        }, onError: (Object _) {}),
+      ]);
+    } finally {
+      client.close(force: true);
+      if (_exitLookupClient == client) _exitLookupClient = null;
+    }
+  }
+
+  Future<void> _refreshCurrentTab() async {
+    switch (_tab) {
+      case _NetworkTab.connectivity:
+        _checkGeneration++;
+        _abortActiveRequests();
+        setState(() {
+          _checkingAll = false;
+          _results.clear();
+          _scrollOffset = 0;
+        });
+      case _NetworkTab.speed:
+        _speed._leaveForeground();
+        setState(() {
+          _speed._resetSpeedResults();
+          _speed._speedPhase = '待测';
+          _scrollOffset = 0;
+        });
+        await _loadSpeedExits();
+      case _NetworkTab.ip:
+        setState(() => _ipInfo = null);
+        await _refreshIpInfo();
+    }
+  }
+
   void _selectTab(_NetworkTab tab) {
     if (_tab == tab) return;
+    if (_tab == _NetworkTab.speed) {
+      _speed._leaveForeground();
+      _exitLookupClient?.close(force: true);
+      _exitLookupClient = null;
+    }
     setState(() {
       _tab = tab;
       _scrollOffset = 0;
     });
+    if (tab == _NetworkTab.speed) unawaited(_loadSpeedExits());
     if (tab == _NetworkTab.ip &&
         (_ipInfo == null || !_ipInfo!.hasRisk) &&
         !_loadingIp) {
       unawaited(_refreshIpInfo());
+    }
+  }
+
+  Future<void> _selectSpeedProvider(_SpeedProvider provider) async {
+    if (provider != _SpeedProvider.custom) {
+      _speed._setProvider(provider);
+      return;
+    }
+
+    final form = GlobalKey<FormState>();
+    var address = _speed._customDownload?.toString() ?? '';
+    final uri = await showSettingsSheet<Uri>(
+      context: context,
+      builder: (sheetContext) {
+        void submit() {
+          if (form.currentState?.validate() != true) return;
+          Navigator.of(sheetContext).pop(_parseSpeedDownloadUri(address));
+        }
+
+        return SettingsSheetContent(
+          title: const UiText('自定义下载链接'),
+          content: Form(
+            key: form,
+            child: TextFormField(
+              initialValue: address,
+              autofocus: true,
+              keyboardType: TextInputType.url,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: sheetContext.tr('下载链接'),
+                hintText: 'https://',
+                helperText: sheetContext.tr('使用可直接下载的 HTTP 或 HTTPS 链接'),
+              ),
+              onChanged: (value) => address = value,
+              onFieldSubmitted: (_) => submit(),
+              validator: (value) => _parseSpeedDownloadUri(value ?? '') == null
+                  ? '请输入有效的 HTTP 或 HTTPS 下载链接'
+                  : null,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(sheetContext).pop(),
+              child: const UiText('取消'),
+            ),
+            FilledButton(onPressed: submit, child: const UiText('使用链接')),
+          ],
+        );
+      },
+    );
+    if (mounted && uri != null) {
+      _speed._setProvider(provider, customDownload: uri);
     }
   }
 
@@ -1537,12 +1143,12 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
 
     final actionButton = switch (_tab) {
       _NetworkTab.speed => IconButton(
-          tooltip: '测速历史',
+          tooltip: context.tr('测速历史'),
           onPressed: _showHistory,
           icon: const Icon(Icons.history_rounded),
         ),
       _NetworkTab.connectivity => IconButton(
-          tooltip: _checkingAll ? '停止测试' : '开始测试',
+          tooltip: context.tr(_checkingAll ? '停止测试' : '开始测试'),
           onPressed: _runAllConnectivity,
           icon: Icon(
             _checkingAll
@@ -1551,7 +1157,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
           ),
         ),
       _NetworkTab.ip => IconButton(
-          tooltip: '重新检测',
+          tooltip: context.tr('重新检测'),
           onPressed: _loadingIp ? null : () => _refreshIpInfo(),
           icon: const Icon(Icons.refresh_rounded),
         ),
@@ -1570,7 +1176,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                 const BackButton(),
                 const SizedBox(width: 4),
                 Expanded(
-                  child: Text(
+                  child: UiText(
                     '网络测试',
                     style: TextStyle(
                       fontFamily: theme.textTheme.titleMedium?.fontFamily,
@@ -1605,7 +1211,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                   color: colors.primaryContainer.withValues(alpha: .45),
                   borderRadius: BorderRadius.circular(standard ? 8 : 12),
                 ),
-                child: Text(
+                child: UiText(
                   '当前未启动代理，测试将直接走本地网络。',
                   style: TextStyle(fontSize: 12, color: colors.primary),
                 ),
@@ -1633,26 +1239,30 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     return Scaffold(
       body: Stack(
         children: [
-          NotificationListener<ScrollNotification>(
-            onNotification: (notification) {
-              if (notification.metrics.axis == Axis.vertical &&
-                  notification.depth == 0) {
-                final next = notification.metrics.pixels.clamp(0.0, 24.0);
-                if ((next - _scrollOffset).abs() > .5) {
-                  setState(() => _scrollOffset = next);
+          MclashRefreshIndicator(
+            edgeOffset: contentTopInset,
+            onRefresh: _refreshCurrentTab,
+            child: NotificationListener<ScrollNotification>(
+              onNotification: (notification) {
+                if (notification.metrics.axis == Axis.vertical &&
+                    notification.depth == 0) {
+                  final next = notification.metrics.pixels.clamp(0.0, 24.0);
+                  if ((next - _scrollOffset).abs() > .5) {
+                    setState(() => _scrollOffset = next);
+                  }
                 }
-              }
-              return false;
-            },
-            child: MediaQuery.removePadding(
-              context: context,
-              removeTop: true,
-              child: switch (_tab) {
-                _NetworkTab.connectivity =>
-                  _buildConnectivity(horizontal, contentTopInset),
-                _NetworkTab.speed => _buildSpeed(horizontal, contentTopInset),
-                _NetworkTab.ip => _buildIp(horizontal, contentTopInset),
+                return false;
               },
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: switch (_tab) {
+                  _NetworkTab.connectivity =>
+                    _buildConnectivity(horizontal, contentTopInset),
+                  _NetworkTab.speed => _buildSpeed(horizontal, contentTopInset),
+                  _NetworkTab.ip => _buildIp(horizontal, contentTopInset),
+                },
+              ),
             ),
           ),
           Positioned(
@@ -1680,6 +1290,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     final bottom = MediaQuery.paddingOf(context).bottom + 18;
     return ListView(
       key: const ValueKey('nettest-list-connectivity'),
+      physics: const AlwaysScrollableScrollPhysics(),
       padding:
           EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
       children: [
@@ -1692,7 +1303,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
               children: [
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                  child: Text(
+                  child: UiText(
                     _connectivityGroups[g].title,
                     style: TextStyle(
                       fontSize: 15,
@@ -1718,228 +1329,268 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   }
 
   Widget _buildSpeed(double horizontal, double topInset) {
-    final colors = Theme.of(context).colorScheme;
-    final bottom = MediaQuery.paddingOf(context).bottom + 18;
-    final bigValue = _testingSpeed
-        ? (_speedPhase == '上传测速中'
-            ? _uploadMbps.toStringAsFixed(1)
-            : _speedPhase == '下载测速中'
-                ? _downloadMbps.toStringAsFixed(1)
-                : _latencyMs != null
-                    ? '$_latencyMs ms'
-                    : '…')
-        : _speedPhase == '已完成'
-            ? _downloadMbps.toStringAsFixed(1)
-            : _speedPhase;
-    final bigUnit =
-        (_testingSpeed && (_speedPhase == '下载测速中' || _speedPhase == '上传测速中')) ||
-                (!_testingSpeed && _speedPhase == '已完成')
-            ? 'Mbps'
-            : '';
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final standard = InterfaceTheme.isStandard(context);
+    final glass = !standard &&
+        (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
+    final border = colors.outlineVariant;
+    final rounding = BorderRadius.circular(standard ? 20 : 24);
+    final caption = theme.textTheme.bodySmall?.copyWith(
+      color: colors.onSurfaceVariant,
+      fontFeatures: const [ui.FontFeature.tabularFigures()],
+    );
+    final exits = [_domesticExit, _generalExit].nonNulls;
+    final actionLabel = _speed._testingSpeed ? '停止测速' : '开始测速';
+    final transferredBytes = _speed._rxBytes + _speed._txBytes;
+    final downloadOnly = _speed._directDownloadUri != null;
+
+    const noReading = '—';
+    String rates(double? down, double? up) {
+      if (down == null && up == null) return noReading;
+      final readings = [
+        if (down != null) '↓ ${down.toStringAsFixed(1)}',
+        if (up != null) '↑ ${up.toStringAsFixed(1)}',
+      ];
+      return '${readings.join('    ')} Mbps';
+    }
 
     return ListView(
       key: const ValueKey('nettest-list-speed'),
-      padding:
-          EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: EdgeInsets.fromLTRB(
+        horizontal,
+        topInset + 8,
+        horizontal,
+        MediaQuery.paddingOf(context).bottom + 18,
+      ),
       children: [
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: colors.primaryContainer.withValues(alpha: .55),
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: Text(
-            _provider == _SpeedProvider.apple
-                ? '测速经过当前流量：Apple 端点测延迟与下载（上传暂不提供）。'
-                : '测速经过当前流量：先测延迟，再测试下载与上传。',
-            style: TextStyle(
-              fontSize: 12.5,
-              height: 1.4,
-              color: colors.primary,
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '延迟 ${_latencyMs == null ? '—' : '${_latencyMs}ms'} · '
-                        '下载 ${_downloadMbps.toStringAsFixed(1)} · '
-                        '上传 ${_uploadMbps.toStringAsFixed(1)}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    PopupMenuButton<_SpeedProvider>(
-                      enabled: !_testingSpeed,
-                      initialValue: _provider,
-                      onSelected: (value) {
-                        setState(() {
-                          _provider = value;
-                          _speedNode = value.defaultNode;
-                        });
-                      },
-                      itemBuilder: (_) => [
-                        for (final p in _SpeedProvider.values)
-                          PopupMenuItem(
-                            value: p,
-                            child: Row(
-                              children: [
-                                Expanded(child: Text(p.label)),
-                                if (p == _provider)
-                                  Icon(Icons.check_rounded,
-                                      size: 18, color: colors.primary),
-                              ],
-                            ),
+                GlassSurface(
+                  radius: rounding.topLeft.x,
+                  proxy: true,
+                  blur: glass,
+                  showShadow: false,
+                  borderSide: glass ? null : BorderSide(color: border),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        UiText('测速端点', style: caption),
+                        const SizedBox(height: 6),
+                        Material(
+                          color: glass
+                              ? colors.surface.withValues(alpha: .38)
+                              : colors.surfaceContainerLow,
+                          shape: RoundedRectangleBorder(
+                            side: BorderSide(color: border),
+                            borderRadius: BorderRadius.circular(12),
                           ),
-                      ],
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: pulseGlassFill(context),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _provider.label,
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: colors.primary,
+                          clipBehavior: Clip.antiAlias,
+                          child: PopupMenuButton<_SpeedProvider>(
+                            enabled: _speed._ready && !_speed._testingSpeed,
+                            tooltip: context.tr('选择测速端点'),
+                            initialValue: _speed._provider,
+                            onSelected: _selectSpeedProvider,
+                            itemBuilder: (_) => [
+                              for (final provider in _SpeedProvider.values)
+                                PopupMenuItem(
+                                  value: provider,
+                                  child: UiText(provider.label),
+                                ),
+                            ],
+                            position: PopupMenuPosition.under,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 9,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.dns_outlined,
+                                      size: 20, color: colors.primary),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        UiText(
+                                          _speed._provider.label,
+                                          style: theme.textTheme.titleSmall,
+                                        ),
+                                        Text(
+                                          _speed._speedNode,
+                                          style: caption,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  if (downloadOnly)
+                                    Padding(
+                                      padding: const EdgeInsets.only(right: 6),
+                                      child: UiText('仅下载', style: caption),
+                                    ),
+                                  Icon(
+                                    Icons.expand_more_rounded,
+                                    color: _speed._testingSpeed
+                                        ? colors.outlineVariant
+                                        : colors.onSurfaceVariant,
+                                  ),
+                                ],
                               ),
                             ),
-                            Icon(Icons.arrow_drop_down_rounded,
-                                size: 18, color: colors.primary),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Row(
+                          children: [
+                            Expanded(child: UiText('线程数上限', style: caption)),
+                            Text('${_speed._threads}',
+                                style: theme.textTheme.labelLarge),
                           ],
                         ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 18),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      bigValue,
-                      style: TextStyle(
-                        fontSize: 38,
-                        height: 1.15,
-                        fontWeight: FontWeight.w600,
-                        color: _speedPhase == '待测'
-                            ? colors.onSurfaceVariant
-                            : colors.onSurface,
-                      ),
-                    ),
-                    if (bigUnit.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Text(
-                        bigUnit,
-                        style: TextStyle(
-                          fontSize: 15,
-                          color: colors.onSurfaceVariant,
+                        Slider(
+                          min: 1,
+                          max:
+                              NetworkSpeedTestController._maxThreads.toDouble(),
+                          divisions: NetworkSpeedTestController._maxThreads - 1,
+                          value: _speed._threads.toDouble(),
+                          label: '${_speed._threads}',
+                          semanticFormatterCallback: (value) =>
+                              '${value.round()} 个并发请求',
+                          onChanged: _speed._ready && !_speed._testingSpeed
+                              ? _speed._setThreads
+                              : null,
                         ),
-                      ),
-                    ],
-                  ],
+                        const SizedBox(height: 12),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: glass
+                                ? colors.surface.withValues(alpha: .36)
+                                : colors.surfaceContainerLow,
+                            border: Border.all(color: border),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Column(
+                            children: [
+                              _SpeedMetric(
+                                label: '总流量',
+                                value: transferredBytes == 0
+                                    ? noReading
+                                    : _formatBytes(transferredBytes),
+                                detail: transferredBytes == 0
+                                    ? null
+                                    : '↓ ${_formatBytes(_speed._rxBytes)}  '
+                                        '↑ ${_formatBytes(_speed._txBytes)}',
+                                icon: Icons.cloud_outlined,
+                              ),
+                              Divider(height: 1, color: border),
+                              _SpeedMetric(
+                                label: '平均速率',
+                                value: rates(
+                                  _speed._rxBytes == 0
+                                      ? null
+                                      : _speed._downloadMbps,
+                                  _speed._txBytes == 0
+                                      ? null
+                                      : _speed._uploadMbps,
+                                ),
+                                icon: Icons.speed_rounded,
+                              ),
+                              Divider(height: 1, color: border),
+                              _SpeedMetric(
+                                label: '峰值带宽',
+                                value: rates(
+                                  _speed._peakDownloadMbps,
+                                  _speed._peakUploadMbps,
+                                ),
+                                icon: Icons.bolt_outlined,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 18),
+                        Center(
+                          child: Tooltip(
+                            message: context.tr(actionLabel),
+                            child: FilledButton(
+                              onPressed: _speed._ready
+                                  ? () => _speed._toggleSpeedTest(
+                                      proxyRunning: _proxyActive)
+                                  : null,
+                              style: FilledButton.styleFrom(
+                                shape: const CircleBorder(),
+                                fixedSize: const Size.square(82),
+                                padding: EdgeInsets.zero,
+                                elevation: 3,
+                                shadowColor: colors.primary,
+                              ),
+                              child: Icon(
+                                _speed._testingSpeed
+                                    ? Icons.stop_rounded
+                                    : Icons.play_arrow_rounded,
+                                size: 38,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        UiText(
+                          _speed._testingSpeed || _speed._speedPhase != '待测'
+                              ? _speed._speedPhase
+                              : actionLabel,
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.labelLarge,
+                        ),
+                        if (_speed._speedError case final error?) ...[
+                          const SizedBox(height: 6),
+                          UiText(error,
+                              textAlign: TextAlign.center,
+                              style: caption?.copyWith(color: colors.error)),
+                        ],
+                      ],
+                    ),
+                  ),
                 ),
-                if (_speedError != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    _speedError!,
-                    style: TextStyle(fontSize: 12, color: colors.error),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
+                if (exits.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  GlassSurface(
+                    key: const ValueKey('speed-exits'),
+                    radius: 14,
+                    proxy: true,
+                    blur: glass,
+                    showShadow: false,
+                    borderSide: glass ? null : BorderSide(color: border),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 10),
+                      child: Column(
+                        children: [
+                          for (final exit in exits)
+                            _SpeedExitRow(
+                              exit: exit,
+                              showIp: _revealedExitIps.contains(exit),
+                              style: caption,
+                              onTap: () => setState(() {
+                                if (!_revealedExitIps.remove(exit)) {
+                                  _revealedExitIps.add(exit);
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '${_latencyMs ?? '—'}ms  '
-                        '${_downloadMbps.toStringAsFixed(1)} Mbps ↓  '
-                        '${_uploadMbps.toStringAsFixed(1)} Mbps ↑',
-                        style: Theme.of(context).textTheme.bodySmall,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    FilledButton.icon(
-                      onPressed: _toggleSpeedTest,
-                      icon: Icon(
-                        _testingSpeed
-                            ? Icons.stop_rounded
-                            : Icons.play_arrow_rounded,
-                        size: 18,
-                      ),
-                      label: Text(_testingSpeed ? '停止' : '开始'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                _InfoBlock(label: '测速节点', value: _speedNode),
-                const SizedBox(height: 14),
-                _InfoBlock(
-                  label: '出口地区',
-                  value: _ipInfo?.locationLabel ?? '待获取',
-                ),
-                const SizedBox(height: 14),
-                _InfoBlock(label: '出口 IP', value: _ipInfo?.ip ?? '待获取'),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            child: Column(
-              children: [
-                Row(
-                  children: [
-                    Text('抖动', style: Theme.of(context).textTheme.bodyMedium),
-                    const Spacer(),
-                    Text(
-                      _jitterMs == null ? '— ms' : '$_jitterMs ms',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Text('流量', style: Theme.of(context).textTheme.bodyMedium),
-                    const Spacer(),
-                    Text(
-                      '${_formatBytes(_rxBytes)} ↓ / ${_formatBytes(_txBytes)} ↑',
-                      style: Theme.of(context).textTheme.bodyMedium,
-                    ),
-                  ],
-                ),
               ],
             ),
           ),
@@ -1952,8 +1603,17 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     final colors = Theme.of(context).colorScheme;
     final bottom = MediaQuery.paddingOf(context).bottom + 18;
     final info = _ipInfo;
+    final riskScore = info?.riskScore;
+    final riskLevel = switch (riskScore) {
+      null => '未知',
+      <= 25 => '极低风险',
+      <= 50 => '低风险',
+      <= 75 => '中等风险',
+      _ => '高风险',
+    };
     return ListView(
       key: const ValueKey('nettest-list-ip'),
+      physics: const AlwaysScrollableScrollPhysics(),
       padding:
           EdgeInsets.fromLTRB(horizontal, topInset + 4, horizontal, bottom),
       children: [
@@ -1976,7 +1636,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                   const SizedBox(height: 12),
                   FilledButton(
                     onPressed: () => _refreshIpInfo(),
-                    child: const Text('重试'),
+                    child: const UiText('重试'),
                   ),
                 ],
               ),
@@ -1990,7 +1650,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                 Clipboard.setData(ClipboardData(text: info.ip));
                 showTopSnackBar(
                   context,
-                  const SnackBar(content: Text('已复制出口 IP')),
+                  const SnackBar(content: UiText('已复制出口 IP')),
                 );
               },
               child: Padding(
@@ -1998,7 +1658,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
+                    UiText(
                       '出口信息',
                       style: TextStyle(
                         fontSize: 15,
@@ -2009,7 +1669,10 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                     const SizedBox(height: 12),
                     _InfoBlock(label: '出口 IP（点击复制）', value: info.ip),
                     const SizedBox(height: 14),
-                    _InfoBlock(label: '地区', value: info.locationLabel),
+                    _InfoBlock(
+                        label: '地区',
+                        value: info.localizedLocation(
+                            english: context.usesEnglish)),
                     if (info.timezone != null && info.timezone!.isNotEmpty) ...[
                       const SizedBox(height: 14),
                       _InfoBlock(label: '时区', value: info.timezone!),
@@ -2026,7 +1689,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  UiText(
                     '质量与风险',
                     style: TextStyle(
                       fontSize: 15,
@@ -2037,14 +1700,14 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                   const SizedBox(height: 12),
                   _InfoBlock(
                     label: '风险评分（0–100，越低越纯净）',
-                    value: info.riskScore == null
-                        ? '未知'
-                        : '${info.riskScore} · ${info.riskScore! <= 25 ? '极低风险' : info.riskScore! <= 50 ? '低风险' : info.riskScore! <= 75 ? '中等风险' : '高风险'}',
-                    valueColor: info.riskScore == null
+                    value: riskScore == null
+                        ? riskLevel
+                        : '$riskScore · ${context.tr(riskLevel)}',
+                    valueColor: riskScore == null
                         ? colors.onSurfaceVariant
-                        : info.riskScore! <= 25
+                        : riskScore <= 25
                             ? proxyLowLatencyGreen
-                            : info.riskScore! <= 75
+                            : riskScore <= 75
                                 ? const Color(0xFFD9822B)
                                 : colors.error,
                   ),
@@ -2071,7 +1734,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
+                  UiText(
                     '网络归属',
                     style: TextStyle(
                       fontSize: 15,
@@ -2096,13 +1759,134 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
           const SizedBox(height: 10),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 4),
-            child: Text(
+            child: UiText(
               '数据来源：${info.sourceLabel}，仅供参考。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
         ],
       ],
+    );
+  }
+}
+
+class _SpeedExitRow extends StatelessWidget {
+  const _SpeedExitRow({
+    required this.exit,
+    required this.showIp,
+    required this.style,
+    required this.onTap,
+  });
+
+  final _SpeedExit exit;
+  final bool showIp;
+  final TextStyle? style;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final info = exit.info;
+    final location = context.tr(info.localizedLocation(
+      english: context.usesEnglish,
+      showFlag: false,
+    ));
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(
+          '${exit.latencyMs} ms',
+          style: style?.copyWith(color: Theme.of(context).colorScheme.primary),
+        ),
+        const SizedBox(width: 8),
+        if (info.flag.isNotEmpty) ...[
+          Text(
+            info.flag,
+            style: style?.copyWith(fontFamily: 'CountryFlags', fontSize: 16),
+          ),
+          const SizedBox(width: 6),
+        ],
+        Flexible(
+          child: Tooltip(
+            message: context.tr(showIp ? '显示地区' : '显示 IP'),
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(6),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+                child: Text(
+                  showIp ? info.ip : location,
+                  textAlign: TextAlign.center,
+                  style: style?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                    decoration: TextDecoration.underline,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SpeedMetric extends StatelessWidget {
+  const _SpeedMetric({
+    required this.label,
+    required this.value,
+    required this.icon,
+    this.detail,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+  final String? detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                UiText(label, style: theme.textTheme.labelMedium),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    color: colors.primary,
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (detail case final detail?)
+                  UiText(
+                    detail,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: colors.primaryContainer.withValues(alpha: .55),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(8),
+              child: Icon(icon, size: 20, color: colors.primary),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -2126,9 +1910,9 @@ class _NetworkTabBar extends StatelessWidget {
     if (standard) {
       return SegmentedButton<_NetworkTab>(
         segments: const [
-          ButtonSegment(value: _NetworkTab.connectivity, label: Text('连通性')),
-          ButtonSegment(value: _NetworkTab.speed, label: Text('网速')),
-          ButtonSegment(value: _NetworkTab.ip, label: Text('IP 质量')),
+          ButtonSegment(value: _NetworkTab.connectivity, label: UiText('连通性')),
+          ButtonSegment(value: _NetworkTab.speed, label: UiText('网速')),
+          ButtonSegment(value: _NetworkTab.ip, label: UiText('IP 质量')),
         ],
         selected: {current},
         expandedInsets: EdgeInsets.zero,
@@ -2192,7 +1976,7 @@ class _NetworkTabBar extends StatelessWidget {
                           child: ConstrainedBox(
                             constraints: const BoxConstraints(minHeight: 40),
                             child: Center(
-                              child: Text(
+                              child: UiText(
                                 _labels[i],
                                 style: TextStyle(
                                   fontSize: 13,
@@ -2237,12 +2021,13 @@ class _ConnectivityRow extends StatelessWidget {
     final status = result?.status ?? _CheckStatus.idle;
     Widget trailing;
     final countryText = _countryLabel(
+      context,
       result?.countryCode,
       regionLabel: result?.regionLabel,
     );
     switch (status) {
       case _CheckStatus.idle:
-        trailing = Text('待测',
+        trailing = UiText('待测',
             style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant));
       case _CheckStatus.testing:
         trailing = const SizedBox.square(
@@ -2266,7 +2051,7 @@ class _ConnectivityRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             if (countryText.isNotEmpty)
-              Text(
+              UiText(
                 countryText,
                 style: TextStyle(
                   fontSize: 12,
@@ -2274,7 +2059,7 @@ class _ConnectivityRow extends StatelessWidget {
                   color: colors.onSurfaceVariant,
                 ),
               ),
-            Text(
+            UiText(
               statusText,
               style: TextStyle(
                 fontSize: 12,
@@ -2296,7 +2081,7 @@ class _ConnectivityRow extends StatelessWidget {
             NetworkServiceIcon(id: item.id, size: 24),
             const SizedBox(width: 14),
             Expanded(
-              child: Text(
+              child: UiText(
                 item.name,
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       fontSize: 15,
@@ -2331,7 +2116,7 @@ class _InfoBlock extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
+        UiText(
           label,
           style: TextStyle(
             fontSize: 13,
@@ -2340,7 +2125,7 @@ class _InfoBlock extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 3),
-        Text(
+        UiText(
           value,
           style: TextStyle(
             fontSize: 13,
@@ -2362,6 +2147,13 @@ class _HistoryRow extends StatelessWidget {
     String two(int n) => n.toString().padLeft(2, '0');
     final label =
         '${two(time.month)}-${two(time.day)} ${two(time.hour)}:${two(time.minute)}';
+    final theme = Theme.of(context);
+    final small = theme.textTheme.bodySmall;
+    final exit = record.exit;
+    final location = exit?.localizedLocation(
+      english: context.usesEnglish,
+      showFlag: false,
+    );
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 10),
       child: Row(
@@ -2371,25 +2163,41 @@ class _HistoryRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${record.provider} · $label',
-                  style: Theme.of(context).textTheme.bodyMedium,
+                  '${context.tr(record.provider)} · $label',
+                  style: theme.textTheme.bodyMedium,
                 ),
                 const SizedBox(height: 2),
-                Text(
-                  record.location ?? record.node,
-                  style: Theme.of(context).textTheme.bodySmall,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                Row(
+                  children: [
+                    if (exit != null && exit.flag.isNotEmpty) ...[
+                      Text(
+                        exit.flag,
+                        style: small?.copyWith(
+                            fontFamily: 'CountryFlags', fontSize: 13),
+                      ),
+                      const SizedBox(width: 5),
+                    ],
+                    Flexible(
+                      child: Text(
+                        location ?? record.node,
+                        style: small,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
           const SizedBox(width: 8),
           Text(
-            '${record.downloadMbps.toStringAsFixed(1)}↓  ${record.uploadMbps.toStringAsFixed(1)}↑',
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
+            [
+              '↓ ${record.downloadMbps.toStringAsFixed(1)}',
+              if (record.txBytes > 0 || record.uploadMbps > 0)
+                '↑ ${record.uploadMbps.toStringAsFixed(1)}',
+            ].join('  '),
+            style: small?.copyWith(fontWeight: FontWeight.w600),
           ),
         ],
       ),

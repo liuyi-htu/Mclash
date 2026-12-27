@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:mclash/shared/interface_strings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:mclash/pages/config_page.dart';
@@ -13,6 +15,25 @@ Map<String, Object> profile(int i, {bool active = false}) => {
     };
 
 void main() {
+  testWidgets('English translates the profile management hint', (tester) async {
+    const channel = MethodChannel('mclash/native');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getConfigs') return [profile(1, active: true)];
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (_, child) => InterfaceLanguageScope(child: child!),
+      home: const ConfigPage(proxyRunning: false),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Local YAML · Tap to manage'), findsOneWidget);
+  });
+
   testWidgets('active configuration leads the stack and switching collapses it',
       (tester) async {
     var profiles = [profile(1), profile(2, active: true), profile(3)];

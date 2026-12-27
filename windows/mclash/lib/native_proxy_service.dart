@@ -22,6 +22,10 @@ class NativeProxyService implements ProxyPlatformService {
   @override
   Future<CoreConnectionSettings> getRunningCoreConnectionSettings() =>
       _delegate.getRunningCoreConnectionSettings();
+
+  @override
+  Future<({int? memoryBytes, double? cpuPercent})> getCoreResourceStats() =>
+      _delegate.getCoreResourceStats();
   @override
   Future<void> saveCoreConnectionSettings(CoreConnectionSettings settings) =>
       _delegate.saveCoreConnectionSettings(settings);
@@ -102,20 +106,6 @@ class NativeProxyService implements ProxyPlatformService {
           subscriptionNames: subscriptionNames,
           subscriptionResolveDomains: subscriptionResolveDomains);
   @override
-  Future<List<ConfigProfile>> updateSubscription({
-    required String id,
-    required String name,
-    required String url,
-    Map<String, String>? subscriptionNames,
-    Map<String, bool>? subscriptionResolveDomains,
-  }) =>
-      _delegate.updateSubscription(
-          id: id,
-          name: name,
-          url: url,
-          subscriptionNames: subscriptionNames,
-          subscriptionResolveDomains: subscriptionResolveDomains);
-  @override
   Future<List<ConfigProfile>> editSubscriptionAirport(String id,
           {String? oldUrl,
           String? name,
@@ -131,9 +121,6 @@ class NativeProxyService implements ProxyPlatformService {
   @override
   Future<List<ConfigProfile>> refreshSubscription(String id, {String? url}) =>
       _delegate.refreshSubscription(id, url: url);
-  @override
-  Future<SubscriptionUrlTestResult> testSubscriptionUrl(String id) =>
-      _delegate.testSubscriptionUrl(id);
   @override
   Future<bool> getDebugLoggingEnabled() => _delegate.getDebugLoggingEnabled();
   @override

@@ -8,6 +8,14 @@ import (
 	"testing"
 )
 
+func TestReadCoreResources(t *testing.T) {
+	status := statusResult{MihomoPID: os.Getpid()}
+	status.readCoreResources()
+	if status.MemoryBytes == 0 || status.CreatedAt == 0 {
+		t.Fatalf("expected working set and creation time for the current process, got %+v", status)
+	}
+}
+
 func TestWithLowMemoryEnvOverridesAndPreservesExisting(t *testing.T) {
 	base := []string{"FOO=bar", "GOGC=100", "GOMEMLIMIT=256MiB", "gogc=50", "GoMemLimit=512MiB", "PATH=C:\\Windows"}
 	got := withLowMemoryEnv(base)

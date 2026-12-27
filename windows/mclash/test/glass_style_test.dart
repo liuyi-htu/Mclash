@@ -14,7 +14,10 @@ void main() {
               body: Column(children: [
             for (var i = 0; i < 5; i++)
               const GlassSurface(
-                  proxy: true, selected: true, child: Text('node')),
+                  proxy: true,
+                  selected: true,
+                  glassFill: true,
+                  child: Text('node')),
             const GlassSurface(blur: true, child: Text('navigation')),
           ]))));
       await tester.pumpAndSettle();

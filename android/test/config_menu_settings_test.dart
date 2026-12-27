@@ -51,42 +51,45 @@ void main() {
     expect(await preferences().load(), isEmpty);
   });
 
-  testWidgets('only hidden entries appear until settings opens',
+  testWidgets('the active settings sheet saves only confirmed changes',
       (tester) async {
     final preferences = _MemoryPreferences();
-    await tester.pumpWidget(
-        MaterialApp(home: HiddenConfigMenuPage(preferences: preferences)));
-    await tester.pumpAndSettle();
-    expect(find.text('代理组图标'), findsOneWidget);
-    expect(find.text('规则管理'), findsNothing);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: Builder(builder: (context) {
+          return TextButton(
+            onPressed: () => showHiddenConfigMenuDialog(context, preferences),
+            child: const Text('设置'),
+          );
+        }),
+      ),
+    ));
 
     Future<void> openSettings() async {
-      await tester.tap(find.byTooltip('设置'));
+      await tester.tap(find.text('设置'));
       await tester.pumpAndSettle();
       expect(find.text('选择需要隐藏的配置菜单项'), findsOneWidget);
     }
 
-    final dialog = find.byType(AlertDialog);
-    Finder option(String name) => find.descendant(
-        of: dialog, matching: find.widgetWithText(CheckboxListTile, name));
+    Finder option(String name) => find.widgetWithText(CheckboxListTile, name);
     await openSettings();
     expect(tester.widget<CheckboxListTile>(option('代理组图标')).value, isTrue);
+    expect(tester.widget<CheckboxListTile>(option('链式节点')).value, isTrue);
     expect(tester.widget<CheckboxListTile>(option('规则管理')).value, isFalse);
     await tester.tap(option('代理组图标'));
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(find.text('代理组图标'), findsOneWidget);
+    expect(preferences.hidden, contains(ConfigMenuAction.groupIcons));
 
     await openSettings();
     await tester.tap(option('代理组图标'));
     await tester.tap(option('规则管理'));
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(find.text('代理组图标'), findsNothing);
-    expect(find.text('规则管理'), findsOneWidget);
     expect(preferences.hidden, contains(ConfigMenuAction.rules));
     expect(preferences.hidden, isNot(contains(ConfigMenuAction.groupIcons)));
   });
+
   testWidgets('the config card uses saved visibility and opens its icon page',
       (tester) async {
     const native = MethodChannel('mclash/native');
@@ -124,15 +127,18 @@ void main() {
     expect(find.text('规则管理'), findsOneWidget);
     expect(find.text('查看当前运行配置'), findsOneWidget);
     expect(find.text('代理组图标'), findsNothing);
+    expect(find.text('链式节点'), findsNothing);
     expect(find.text('DNS 管理'), findsNothing);
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
 
     await preferences.save({...preferences.hidden, ConfigMenuAction.rules}
-      ..remove(ConfigMenuAction.groupIcons));
+      ..remove(ConfigMenuAction.groupIcons)
+      ..remove(ConfigMenuAction.prependProxy));
     await openCard();
     expect(find.text('规则管理'), findsNothing);
     expect(find.text('代理组图标'), findsOneWidget);
+    expect(find.text('链式节点'), findsOneWidget);
     await tester.tap(find.text('代理组图标'));
     await tester.pumpAndSettle();
     expect(find.text('配置甲'), findsNothing);

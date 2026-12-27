@@ -90,7 +90,8 @@ void main() {
       await tester.pumpAndSettle();
       // Simulate removing the remaining subscriptions, then refresh the list.
       profiles = [_profile(0, 'local')];
-      await tester.drag(find.byType(ListView).first, const Offset(0, 300));
+      await tester.drag(
+          find.byType(CustomScrollView).first, const Offset(0, 300));
       await tester.pumpAndSettle();
       await checkMenu(true);
       await tester.tap(find.byTooltip('添加配置'));

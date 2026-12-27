@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show listEquals;
@@ -427,9 +428,9 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
         value: initial,
         decoration: decoration,
         items: const [
-          DropdownMenuItem(value: '', child: Text('默认')),
-          DropdownMenuItem(value: 'true', child: Text('开启')),
-          DropdownMenuItem(value: 'false', child: Text('关闭')),
+          DropdownMenuItem(value: '', child: UiText('默认')),
+          DropdownMenuItem(value: 'true', child: UiText('开启')),
+          DropdownMenuItem(value: 'false', child: UiText('关闭')),
         ],
         onChanged: enabled ? (value) => _draft[id] = value! : null,
       );
@@ -440,7 +441,7 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
             !['wireguard', 'masque'].contains(_type));
     return TextFormField(
       key: ValueKey(id),
-      initialValue: locked && widget.host.isEmpty ? '未设置' : initial,
+      initialValue: locked && widget.host.isEmpty ? context.tr('未设置') : initial,
       enabled: enabled,
       readOnly: locked,
       minLines: multiline ? 2 : 1,
@@ -494,7 +495,7 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
       child: DialogTypography(
         regularWeight: true,
         child: AlertDialog(
-          title: Text(widget.original == null ? '手动添加节点' : '编辑节点'),
+          title: UiText(widget.original == null ? '手动添加节点' : '编辑节点'),
           scrollable: true,
           content: SizedBox(
             width: 480,
@@ -563,7 +564,7 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
                       items: [
                         if (_type != 'trojan')
                           const DropdownMenuItem(
-                              value: 'none', child: Text('无')),
+                              value: 'none', child: UiText('无')),
                         const DropdownMenuItem(
                             value: 'tls', child: Text('TLS')),
                         const DropdownMenuItem(
@@ -580,14 +581,14 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
                 if (advanced.isNotEmpty) ...[
                   const Padding(
                     padding: EdgeInsets.only(top: 20),
-                    child: Text('Mihomo 专有及附加参数'),
+                    child: UiText('Mihomo 专有及附加参数'),
                   ),
                   ...advanced.map(input),
                 ],
                 ExpansionTile(
                   key: ValueKey('additional-$_type'),
                   tilePadding: EdgeInsets.zero,
-                  title: const Text('其他 Mihomo 参数'),
+                  title: const UiText('其他 Mihomo 参数'),
                   children: [
                     TextFormField(
                       initialValue: _additional,
@@ -602,7 +603,7 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
                   ],
                 ),
                 if (_error != null)
-                  Text(_error!,
+                  UiText(_error!,
                       style: TextStyle(
                           color: Theme.of(context).colorScheme.error)),
               ],
@@ -611,12 +612,12 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
           actions: [
             TextButton(
               onPressed: _saving ? null : () => Navigator.pop(context),
-              child: const Text('取消'),
+              child: const UiText('取消'),
             ),
             FilledButton(
               onPressed:
                   enabled ? () => _save(source, [...fields, ...extras]) : null,
-              child: Text(_saving ? '保存中…' : '保存'),
+              child: UiText(_saving ? '保存中…' : '保存'),
             ),
           ],
         ),

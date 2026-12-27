@@ -1,6 +1,5 @@
 import 'package:mclash/app_appearance.dart';
 import 'package:mclash/config_menu_settings.dart';
-import 'package:mclash/add_action_button.dart';
 import 'package:mclash/core_connection_settings.dart';
 import 'package:mclash/settings_sheet.dart';
 import 'package:mclash/pulse_dashboard.dart';
@@ -134,11 +133,22 @@ class _Service implements ProxyPlatformService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+Finder _destination(String label) => find.descendant(
+    of: find.byType(PulseBottomBar), matching: find.text(label));
+
 void main() {
   InkWell settingsEntry(WidgetTester tester, String label) =>
-      tester.widget<InkWell>(find
-          .ancestor(of: find.text(label), matching: find.byType(InkWell))
-          .first);
+      tester.widget<InkWell>(
+        find
+            .ancestor(of: find.text(label), matching: find.byType(InkWell))
+            .first,
+      );
+
+  Future<void> showDeveloperEntry(WidgetTester tester) async {
+    await tester.scrollUntilVisible(find.text('开发者选项'), 160,
+        scrollable: find.byType(Scrollable).first);
+    await tester.pump();
+  }
 
   testWidgets('connection settings are inside developer settings while running',
       (tester) async {
@@ -147,9 +157,10 @@ void main() {
         theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
         home: HomePage(service: service)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pumpAndSettle();
     expect(find.text('内核连接设置'), findsNothing);
+    await showDeveloperEntry(tester);
     await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     final developerSheet = find.byType(SettingsSheetContent);
@@ -183,7 +194,7 @@ void main() {
         home: HomePage(service: service)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     for (final status in ProxyStatus.values) {
@@ -221,6 +232,7 @@ void main() {
               null,
           editable);
       expect(find.text('调试日志'), findsNothing);
+      await showDeveloperEntry(tester);
       expect(settingsEntry(tester, '开发者选项').onTap, isNotNull);
       expect(settingsEntry(tester, '更新内核').onTap, isNotNull);
       expect(settingsEntry(tester, '关于 Mclash').onTap, isNotNull);
@@ -252,6 +264,9 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
+      await tester.scrollUntilVisible(find.text('代理模式'), -160,
+          scrollable: find.byType(Scrollable).first);
+      await tester.pump();
     }
     await tester.pumpWidget(const SizedBox());
     await tester.pump(const Duration(seconds: 5));
@@ -265,7 +280,7 @@ void main() {
         home: HomePage(service: service)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('IPv6'));
     await tester.pumpAndSettle();
@@ -285,7 +300,7 @@ void main() {
         home: HomePage(service: service)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     service.statusOverride = ProxyStatus.starting;
@@ -321,7 +336,7 @@ void main() {
         theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
         home: HomePage(service: service)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('更新内核'));
     await tester.pumpAndSettle();
@@ -377,17 +392,14 @@ void main() {
     service.statusGate = null;
     gate.complete(ProxyStatus.running);
     await tester.pumpAndSettle();
-    expect(find.text('服务运行中'), findsOneWidget);
+    expect(find.text('工作中'), findsOneWidget);
     service.failStatus = true;
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
     expect(find.text('检测失败'), findsOneWidget);
     expect(find.textContaining('状态检测失败：'), findsOneWidget);
-    final toggle = find.descendant(
-      of: find.byKey(const ValueKey('service-toggle')),
-      matching: find.byType(IconButton),
-    );
-    expect(tester.widget<IconButton>(toggle).onPressed, isNull);
+    final toggle = find.byKey(const ValueKey('service-toggle'));
+    expect(tester.widget<Semantics>(toggle).properties.enabled, isFalse);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     service.failStatus = false;
     service.statusOverride = ProxyStatus.recovering;
@@ -397,12 +409,12 @@ void main() {
     service.statusOverride = ProxyStatus.running;
     await tester.pump(const Duration(seconds: 3));
     await tester.pumpAndSettle();
-    expect(find.text('服务运行中'), findsOneWidget);
+    expect(find.text('工作中'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pumpAndSettle();
   });
 
-  testWidgets('opening hidden menu settings closes developer options',
+  testWidgets('developer options group all visibility controls under 隐藏',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
       theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
@@ -410,34 +422,52 @@ void main() {
         service: _Service(),
         configMenuPreferences:
             ConfigMenuPreferences(fileProvider: () async => null),
+        homeVisibilityPreferences:
+            HomeVisibilityPreferences(fileProvider: () async => null),
+        panelVisibilityPreferences:
+            PanelVisibilityPreferences(fileProvider: () async => null),
       ),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pumpAndSettle();
+    await showDeveloperEntry(tester);
     await tester.tap(find.text('开发者选项'));
     await tester.pumpAndSettle();
     expect(find.text('代理组图标'), findsNothing);
     expect(find.text('内核连接设置'), findsOneWidget);
-    await tester.tap(find.text('隐藏配置菜单项'));
+    expect(find.widgetWithText(ListTile, '隐藏'), findsOneWidget);
+    for (final oldTitle in ['隐藏配置菜单项', '隐藏首页项', '隐藏面板项']) {
+      expect(find.text(oldTitle), findsNothing);
+    }
+    await tester.tap(find.widgetWithText(ListTile, '隐藏'));
     await tester.pumpAndSettle();
-    expect(find.widgetWithText(AppBar, '隐藏配置菜单项'), findsOneWidget);
-    expect(find.text('代理组图标'), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
-    final settingsButton = find.byType(AddActionIcon);
-    expect(settingsButton, findsOneWidget);
-    expect(tester.getSize(settingsButton), const Size(48, 48));
+    final hiddenSheet = find.byType(SettingsSheetContent).last;
+    for (final entry in {
+      '首页': '选择需要隐藏的首页项',
+      '配置菜单项': '选择需要隐藏的配置菜单项',
+      '面板': '选择需要隐藏的面板项',
+    }.entries) {
+      await tester.tap(find.descendant(
+        of: hiddenSheet,
+        matching: find.widgetWithText(ListTile, entry.key),
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value), findsOneWidget);
+      expect(find.byType(CheckboxListTile), findsWidgets);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(find.text(entry.value), findsNothing);
+    }
 
     expect(await tester.binding.handlePopRoute(), isTrue);
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsNothing);
-    expect(find.text('隐藏配置菜单项'), findsNothing);
-    expect(find.text('设置'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, '隐藏'), findsOneWidget);
+    expect(find.text('内核连接设置'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('startup loads the hidden panel once per proxy run',
-      (tester) async {
+  testWidgets('the proxy panel loads once per proxy run', (tester) async {
     final service = _Service();
     await tester.pumpWidget(MaterialApp(
         theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
@@ -457,11 +487,11 @@ void main() {
     expect(service.panelLoads, 1);
 
     for (var i = 0; i < 2; i++) {
-      await tester.tap(find.text('代理'));
+      await tester.tap(_destination('代理'));
       await tester.pumpAndSettle();
       expect(find.byType(ProxyPanelPage), findsOneWidget);
       expect(service.panelLoads, 1);
-      await tester.tap(find.text('首页'));
+      await tester.tap(_destination('首页'));
       await tester.pumpAndSettle();
     }
 
@@ -471,8 +501,6 @@ void main() {
     service.running = true;
     await pollStatus();
     expect(service.panelLoads, 2);
-    await tester.tap(find.text('代理'));
-    await tester.pumpAndSettle();
     expect(service.panelLoads, 2);
     await tester.pumpWidget(const SizedBox());
   });
@@ -483,7 +511,7 @@ void main() {
         theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
         home: HomePage(service: service)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('代理'));
+    await tester.tap(_destination('代理'));
     await tester.pumpAndSettle();
     expect(
         tester.widget<ProxyPanelPage>(find.byType(ProxyPanelPage)).proxyRunning,
@@ -520,7 +548,7 @@ void main() {
         theme: buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
         home: HomePage(service: service)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('更新内核'));
     await tester.pumpAndSettle();
@@ -562,24 +590,39 @@ void main() {
           home: HomePage(service: _Service()),
         ));
         await tester.pumpAndSettle();
-        expect(find.byType(PulseBottomBar), findsNothing);
-        expect(find.byType(NavigationRail), findsOneWidget);
-        void expectHeaderHidden() {
-          expect(find.byKey(const ValueKey('pulse-page-title')), findsNothing);
+        final bottomBar = find.byType(PulseBottomBar);
+        expect(bottomBar, findsOneWidget);
+        expect(find.byType(NavigationRail), findsNothing);
+        expect(find.byKey(const ValueKey('desktop-title-bar')), findsNothing);
+        expect(find.byType(ProxyPanelPage), findsNothing);
+        for (final label in PulseBottomBar.labels) {
+          expect(_destination(label), findsOneWidget);
         }
+        expect(tester.getBottomLeft(bottomBar).dy, closeTo(height, 1));
+        expect(find.byType(PulseDashboard), findsOneWidget);
+        expect(find.text('Mclash'), findsOneWidget);
 
-        expectHeaderHidden();
         expect(find.byIcon(Icons.power_settings_new), findsOneWidget);
         expect(find.text('0 B/s'), findsNWidgets(2));
-        await tester.tap(find.text('配置'));
+        expect(find.byTooltip('添加配置'), findsNothing);
+        await tester.tap(_destination('配置'));
         await tester.pumpAndSettle();
-        expectHeaderHidden();
+        expect(find.byType(PulseDashboard), findsNothing);
+        expect(find.text('配置与订阅'), findsOneWidget);
+        final addConfig = find.byTooltip('添加配置');
+        await tester.ensureVisible(addConfig);
+        await tester.pumpAndSettle();
+        await tester.tap(addConfig);
+        await tester.pumpAndSettle();
+        expect(find.text('添加本地配置'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
         expect(find.text('配置中心'), findsNothing);
         expect(find.byTooltip('添加配置'), findsOneWidget);
         expect(tester.takeException(), isNull);
-        await tester.tap(find.text('设置'));
+        await tester.tap(_destination('设置'));
         await tester.pumpAndSettle();
-        expectHeaderHidden();
+        expect(find.text('Mclash'), findsNothing);
         expect(find.text('常规设置'), findsNothing);
         expect(find.text('代理模式'), findsOneWidget);
         expect(find.text('系统代理'), findsOneWidget);
@@ -628,19 +671,42 @@ void main() {
         await tester.tapAt(const Offset(5, 5));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        await tester.tap(find.text('首页'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('代理'));
+        await tester.tap(_destination('代理'));
         await tester.pumpAndSettle();
         expect(find.byType(ProxyPanelPage), findsOneWidget);
-        expect(find.byKey(const ValueKey('pulse-page-title')),
-            width > height ? findsOneWidget : findsNothing);
+        expect(find.text('代理面板'), findsOneWidget);
+        expect(find.text('配置与订阅'), findsNothing);
+        await tester.tap(_destination('首页'));
+        await tester.pumpAndSettle();
+        expect(find.byType(PulseDashboard), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
         await tester.pumpAndSettle();
       });
     }
   }
+  testWidgets('the network tool opens connectivity and speed tabs',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      theme: buildPulseTheme(Brightness.light),
+      home: HomePage(service: _Service()),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(_destination('设置'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('网络测试'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('开始测试'), findsOneWidget);
+    expect(find.text('IP 质量'), findsOneWidget);
+    await tester.tap(find.text('网速'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('测速历史'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无测速记录'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('about source link is readable and opens the repository',
       (tester) async {
     PackageInfo.setMockInitialValues(
@@ -666,7 +732,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(MaterialApp(home: HomePage(service: _Service())));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pumpAndSettle();
     final about = find.text('关于 Mclash');
     await tester.scrollUntilVisible(about, 120,
@@ -695,7 +761,7 @@ void main() {
       home: HomePage(service: service),
     ));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('设置'));
+    await tester.tap(_destination('设置'));
     await tester.pumpAndSettle();
 
     expect(find.text('系统代理'), findsOneWidget);
@@ -706,6 +772,7 @@ void main() {
     expect(service.networkMode, NetworkMode.tun);
     expect(find.text('TUN'), findsOneWidget);
 
+    await tester.pump(const Duration(seconds: 4));
     await tester.tap(find.text('代理模式'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('系统代理').last);
