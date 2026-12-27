@@ -8,6 +8,7 @@ class _Service implements ProxyPlatformService {
   _Service({this.empty = false});
   final bool empty;
   String? addedName;
+  bool added = false;
   bool updated = false;
   bool fail = false;
   static const profile = ConfigProfile(
@@ -20,12 +21,26 @@ class _Service implements ProxyPlatformService {
       url: 'https://example.org/sub');
 
   @override
-  Future<List<ConfigProfile>> getConfigs() async =>
-      empty && !updated ? [] : [profile];
+  Future<List<ConfigProfile>> getConfigs() async => empty
+      ? (added
+          ? [
+              ConfigProfile(
+                  id: 'new-airport',
+                  name: addedName ?? '机场',
+                  type: 'subscription',
+                  active: true,
+                  exists: true,
+                  updatedAt: 0,
+                  url: 'https://example.org/new')
+            ]
+          : [])
+      : [profile];
   @override
   Future<String> getConfigContent(String id) async => updated
       ? 'proxies: [{name: Changed, type: http, port: 81}, {name: Added, type: http}]'
-      : 'proxies: [{name: Changed, type: http, port: 80}, {name: Removed, type: http}]';
+      : empty
+          ? 'proxies: []'
+          : 'proxies: [{name: Changed, type: http, port: 80}, {name: Removed, type: http}]';
   @override
   Future<List<ConfigProfile>> addSubscription(
       {required String name,
@@ -34,17 +49,25 @@ class _Service implements ProxyPlatformService {
       Map<String, bool>? subscriptionResolveDomains}) async {
     expect(subscriptionResolveDomains, {'https://example.org/new': true});
     addedName = name;
-    updated = true;
+    added = true;
     return [
       ConfigProfile(
           id: 'new-airport',
           name: name,
           type: 'subscription',
-          active: false,
+          active: true,
           exists: true,
           updatedAt: 0,
           url: url)
     ];
+  }
+
+  @override
+  Future<List<ConfigProfile>> refreshSubscription(String id,
+      {String? url}) async {
+    if (fail) throw StateError('更新失败');
+    updated = true;
+    return getConfigs();
   }
 
   @override
@@ -55,8 +78,7 @@ class _Service implements ProxyPlatformService {
       List<String>? order,
       bool? resolveDomains}) async {
     if (fail) throw StateError('更新失败');
-    updated = true;
-    return [profile];
+    return getConfigs();
   }
 
   @override
@@ -88,6 +110,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(service.addedName, '机场');
     expect(find.text('机场已添加'), findsOneWidget);
+    expect(find.text('新增（2）'), findsNothing);
+    await tester.pump(const Duration(seconds: 7));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('更新机场'));
+    await tester.pumpAndSettle();
     expect(find.text('新增（2）'), findsOneWidget);
     expect(find.text('Changed'), findsOneWidget);
     expect(find.text('Added'), findsOneWidget);

@@ -44,7 +44,7 @@ void main() {
           jsonDecode(await File('${dir.path}\\settings.json').readAsString())[
               'activeProfile'] as String;
       for (var generation = 0; generation < 3; generation++) {
-        if (generation > 0) await service.refreshSubscription(id);
+        await service.refreshSubscription(id);
         final content = await service.getConfigContent(id);
         expect(content, isNot(contains(r'\/')));
         expect(loadYaml(content)['proxies'][0]['http-opts']['path'], ['/']);

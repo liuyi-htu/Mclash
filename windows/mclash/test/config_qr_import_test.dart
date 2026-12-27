@@ -144,11 +144,11 @@ void main() {
       operation: 'add'
     ),
     (
-      name: 'refreshes an existing airport',
+      name: 'does not refresh an existing airport',
       raw: _airport,
       hasConfig: true,
       existing: true,
-      operation: 'refresh'
+      operation: null
     ),
   ]) {
     for (final (label, fromClipboard) in [
@@ -218,11 +218,16 @@ void main() {
         await tester.pumpAndSettle();
         expect(clipboardReads, fromClipboard ? 1 : 0);
 
-        final (operation, id, value) = service.changes.single;
-        expect(operation, scenario.operation);
-        expect(id, scenario.hasConfig ? 'active' : null);
-        expect(value, scenario.raw == _node ? contains('Scanned') : _airport);
-        await tester.pump(const Duration(seconds: 5));
+        if (scenario.operation == null) {
+          expect(service.changes, isEmpty);
+          expect(find.textContaining('订阅链接重复'), findsOneWidget);
+        } else {
+          final (operation, id, value) = service.changes.single;
+          expect(operation, scenario.operation);
+          expect(id, scenario.hasConfig ? 'active' : null);
+          expect(value, scenario.raw == _node ? contains('Scanned') : _airport);
+        }
+        await tester.pump(const Duration(seconds: 7));
         await tester.pumpAndSettle();
       });
     }
