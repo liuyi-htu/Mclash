@@ -56,27 +56,32 @@ void main() {
       final cache = File('${profile.path}.subscriptions.json');
       List<dynamic> nodes() =>
           (loadYaml(profile.readAsStringSync())['proxies'] as List);
+      expect(nodes(), isEmpty);
+      await instance.refreshSubscription(id, url: first);
       expect(nodes()[0]['server'], '192.0.2.7');
       expect(nodes()[0]['sni'], 'localhost');
       expect(
           loadYaml(jsonDecode(await cache.readAsString())[first])['proxies'][0]
               ['server'],
-          'localhost');
+          '192.0.2.7');
       instance = service();
       expect(resolutions()[first], isTrue);
       await instance.refreshSubscription(id);
       expect(nodes()[0]['server'], '192.0.2.7');
       await instance.editSubscriptionAirport(id, name: '第二机场', url: second);
-      expect(nodes()[0]['server'], '192.0.2.7');
-      expect(nodes()[1]['server'], 'localhost');
       await instance.refreshSubscription(id, url: second);
       expect(nodes()[0]['server'], '192.0.2.7');
       expect(nodes()[1]['server'], 'localhost');
       await instance.editSubscriptionAirport(id,
           oldUrl: first, name: '第一机场', url: first, resolveDomains: false);
+      expect(resolutions()[first], isFalse);
+      await instance.refreshSubscription(id, url: first);
       expect(nodes()[0]['server'], 'localhost');
       expect(nodes()[0]['sni'], isNull);
-      expect(resolutions()[first], isFalse);
+      expect(
+          loadYaml(jsonDecode(await cache.readAsString())[first])['proxies'][0]
+              ['server'],
+          'localhost');
       await instance.editSubscriptionAirport(id,
           oldUrl: first, name: '第一机场', url: first, resolveDomains: true);
       final moved = '$first?new';
@@ -87,6 +92,7 @@ void main() {
       expect(settings.containsKey(first), isFalse);
       await instance.editSubscriptionAirport(id, oldUrl: moved);
       expect(resolutions().containsKey(moved), isFalse);
+      await instance.refreshSubscription(id, url: second);
       expect(nodes().single['server'], 'localhost');
     } finally {
       await server.close(force: true);
