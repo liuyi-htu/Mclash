@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
@@ -58,11 +59,11 @@ class AddActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-        message: tooltip,
+        message: context.tr(tooltip),
         child: Semantics(
           button: true,
           enabled: onPressed != null,
-          label: tooltip,
+          label: context.tr(tooltip),
           child: Material(
             color: Colors.transparent,
             shape: const CircleBorder(),

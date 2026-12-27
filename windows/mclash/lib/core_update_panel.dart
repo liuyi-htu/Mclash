@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'settings_sheet.dart';
 import 'dialog_typography.dart';
 import 'package:flutter/material.dart';
@@ -30,9 +31,10 @@ class CoreUpdatePanel extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: 5),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           SizedBox(
-              width: 76, child: Text(label, style: theme.textTheme.bodySmall)),
+              width: 76,
+              child: UiText(label, style: theme.textTheme.bodySmall)),
           Expanded(
-              child: Text(value ?? '尚未检测',
+              child: UiText(value ?? '尚未检测',
                   style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14))),
         ]));
     return Column(
@@ -60,12 +62,12 @@ class CoreUpdatePanel extends StatelessWidget {
             const SizedBox(height: 12),
             const LinearProgressIndicator(minHeight: 3),
             const SizedBox(height: 8),
-            Text(updating ? '正在下载并更新内核，请勿关闭应用…' : '正在检测版本…',
+            UiText(updating ? '正在下载并更新内核，请勿关闭应用…' : '正在检测版本…',
                 style: theme.textTheme.bodySmall),
           ],
           if (!proxyEnabled && !busy) ...[
             const SizedBox(height: 10),
-            Text('开启代理后可检测和更新内核。', style: theme.textTheme.bodySmall),
+            UiText('开启代理后可检测和更新内核。', style: theme.textTheme.bodySmall),
           ],
           const SizedBox(height: 14),
           LayoutBuilder(builder: (context, constraints) {
@@ -78,7 +80,7 @@ class CoreUpdatePanel extends StatelessWidget {
                         theme.textTheme.bodyMedium?.copyWith(fontSize: 14),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10))),
-                child: const Text('检测版本', maxLines: 1, softWrap: false));
+                child: const UiText('检测版本', maxLines: 1, softWrap: false));
             final update = FilledButton(
                 onPressed: busy || !proxyEnabled ? null : onUpdate,
                 style: FilledButton.styleFrom(
@@ -88,7 +90,7 @@ class CoreUpdatePanel extends StatelessWidget {
                         theme.textTheme.bodyMedium?.copyWith(fontSize: 14),
                     shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10))),
-                child: Text(updating ? '正在更新…' : '更新内核',
+                child: UiText(updating ? '正在更新…' : '更新内核',
                     maxLines: 1, softWrap: false));
             final requiredWidth =
                 (MediaQuery.textScalerOf(context).scale(14) * 12 + 72)
@@ -110,7 +112,7 @@ class CoreUpdatePanel extends StatelessWidget {
                 decoration: BoxDecoration(
                     color: colors.primaryContainer.withValues(alpha: 0.35),
                     borderRadius: BorderRadius.circular(10)),
-                child: SelectableText(message!,
+                child: SelectableText(context.tr(message!),
                     style: theme.textTheme.bodySmall
                         ?.copyWith(color: colors.onSurface))),
           ],
@@ -125,7 +127,7 @@ class CoreUpdateDialogContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) => DialogTypography(
           child: SettingsSheetContent(
-        title: Text('更新内核', style: pulseDialogTitleStyle(context)),
+        title: UiText('更新内核', style: pulseDialogTitleStyle(context)),
         content:
             SizedBox(width: 400, child: SingleChildScrollView(child: panel)),
       ));

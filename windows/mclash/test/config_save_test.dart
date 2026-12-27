@@ -1,3 +1,4 @@
+import 'package:mclash/subscription_host.dart';
 import 'package:mclash/core_connection_settings.dart';
 import 'package:mclash/config_management.dart';
 import 'package:mclash/config_rule.dart';
@@ -280,7 +281,7 @@ rules: ['MATCH,🌍 国外']
         serviceProcessRunner: (_, args) async =>
             ProcessResult(1, 0, '{"state":"stopped"}', ''));
     final content = await service.getRuntimeConfigContent();
-    expect(content, contains('当前启用：Airport'));
+    expect(content.split('\n').first, '# Mclash VMess HTTP/WS Host: ""');
     expect(loadYaml(content)['mixed-port'], 1234);
     expect(await File('${dir.path}\\config.yaml').readAsString(),
         contains('5678'));
@@ -323,11 +324,37 @@ rules: ['MATCH,🌍 国外']
     expect(loadYaml(saved), loadYaml(content));
     expect(await service.getRuntimeConfigContent(), isNot(contains(r'\/')));
   });
-  test('controller override preserves nested secret and YAML comments',
+  test('saved Host is the first line in editable and running configurations',
+      () async {
+    await File('${dir.path}\\settings.json')
+        .writeAsString('{"activeProfile":"test.yaml"}');
+    var running = false;
+    final service = WindowsProxyPlatformService(
+      dataDir: dir.path,
+      serviceProcessRunner: (_, args) async => ProcessResult(
+          1, 0, running ? '{"state":"running"}' : '{"state":"stopped"}', ''),
+    );
+    final content = editSubscriptionHost(
+        'proxies: [{name: A, type: vmess, network: ws}]\nrules: [MATCH,DIRECT]\n',
+        'front.example');
+    await service.saveConfigContent(
+        id: 'test.yaml', content: '# Note\n$content');
+    const expected = '# Mclash VMess HTTP/WS Host: "front.example"';
+    expect((await profile.readAsLines()).first, expected);
+    running = true;
+    final runtime = await service.getRuntimeConfigContent();
+    expect(
+        runtime.split('\n').where((line) => line.startsWith('#')), [expected]);
+    expect(loadYaml(runtime)['proxies'][0]['ws-opts']['headers']['Host'],
+        'front.example');
+  });
+
+  test('runtime removes YAML comments without changing string values',
       () async {
     final config = File('${dir.path}\\config.yaml');
     await config.writeAsString(
-        '# Keep me\ncustom:\n  secret: nested\nsecret: old\nexternal-ui-url: https://example.com/ui.zip\nexternal-ui-name: remote\n');
+        '# Remove me\ncustom:\n  secret: nested # remove inline comment\n'
+        '  description: |-\n    # string content\nsecret: old\nexternal-ui-url: https://example.com/ui.zip\nexternal-ui-name: remote\n');
     final service = WindowsProxyPlatformService(
         dataDir: dir.path,
         serviceProcessRunner: (_, args) async =>
@@ -342,7 +369,10 @@ rules: ['MATCH,🌍 国外']
     expect(yaml['external-ui'], '${dir.path}\\dashboard');
     expect(yaml.containsKey('external-ui-url'), isFalse);
     expect(yaml.containsKey('external-ui-name'), isFalse);
-    expect(content, contains('# Keep me'));
+    expect(yaml['custom']['description'], '# string content');
+    expect(content.split('\n').where((line) => line.startsWith('#')),
+        ['# Mclash VMess HTTP/WS Host: ""']);
+    expect(content, isNot(contains('remove inline comment')));
   });
 
   test('runtime keeps an explicitly configured HTTP or mixed port', () async {

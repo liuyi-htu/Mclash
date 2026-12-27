@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'app_appearance.dart';
 import 'glass_style.dart';
+import 'interface_strings.dart';
 import 'pulse_icons.dart';
 
 class PulseBottomBar extends StatefulWidget {
@@ -81,7 +82,7 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
             NavigationDestination(
               icon: Icon(PulseBottomBar.icons[i]),
               selectedIcon: Icon(PulseBottomBar.icons[i]),
-              label: PulseBottomBar.labels[i],
+              label: context.tr(PulseBottomBar.labels[i]),
             ),
         ],
       );
@@ -227,7 +228,7 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                                                 color: destinationColor(
                                                     i, selected == i)),
                                             const SizedBox(height: 2),
-                                            Text(PulseBottomBar.labels[i],
+                                            UiText(PulseBottomBar.labels[i],
                                                 maxLines: 1,
                                                 style: TextStyle(
                                                     fontSize: 11,

@@ -1,3 +1,7 @@
+import 'interface_strings.dart';
+import 'browser_loading_overlay.dart';
+import 'pulse_dashboard.dart';
+import 'settings_sheet.dart';
 import 'config_menu_settings.dart';
 import 'proxy_group_icons_page.dart';
 import 'config_qr_scanner.dart';
@@ -10,14 +14,15 @@ import 'proxy_edit_access.dart';
 import 'management_style.dart';
 import 'mclash_refresh_indicator.dart';
 import 'add_action_button.dart';
-import 'config_management.dart' show configActionOrder;
+import 'config_management.dart'
+    show configActionOrder, validateConfigGroupChains;
+import 'proxy_chain.dart';
+import 'proxy_chain_page.dart';
 import 'config_management_page.dart';
 import 'subscription_links.dart';
 import 'subscription_management_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show Clipboard, rootBundle;
-import 'proxy_chain.dart';
-import 'proxy_chain_page.dart';
 import 'node_link.dart';
 import 'manual_node_edit.dart';
 import 'add_node_page.dart';
@@ -132,12 +137,12 @@ class _ConfigPageState extends State<ConfigPage> {
 
   bool _ensureEditable() => !_locked;
 
+  bool get _proxyStopped => widget.proxyStatus != null
+      ? widget.proxyStatus!.value == ProxyStatus.stopped
+      : !widget.proxyRunning;
+
   bool _ensureStopped() {
-    if (widget.proxyStatus != null
-        ? widget.proxyStatus!.value == ProxyStatus.stopped
-        : !widget.proxyRunning) {
-      return true;
-    }
+    if (_proxyStopped) return true;
     _showError('请先停止代理再切换或删除配置');
     return false;
   }
@@ -184,21 +189,19 @@ class _ConfigPageState extends State<ConfigPage> {
       }
 
       final url = link.subscription!;
-      final existing =
-          current == null ? -1 : _airportLinks(current).indexOf(url);
-      final name = existing < 0
-          ? link.name!
-          : current!.subscriptionNameFor(url, existing);
+      if (current != null && _airportLinks(current).contains(url)) {
+        throw const FormatException('订阅链接重复');
+      }
+      final name = link.name!;
       await _applyAirportChange(
         () => current == null
             ? _service.addSubscription(
-                name: '机场', url: url, subscriptionNames: {url: name})
-            : existing >= 0
-                ? _service.refreshSubscription(current.id, url: url)
-                : _service.editSubscriptionAirport(current.id,
-                    name: name, url: url),
-        updatedProfileId: current?.id,
-        message: existing < 0 ? '机场已添加' : '“$name”已更新',
+                name: defaultSubscriptionProfileName,
+                url: url,
+                subscriptionNames: {url: name})
+            : _service.editSubscriptionAirport(current.id,
+                name: name, url: url),
+        message: '机场已添加',
       );
     } catch (error) {
       if (mounted) _showError(error);
@@ -265,24 +268,24 @@ class _ConfigPageState extends State<ConfigPage> {
           builder: (dialogContext) =>
               _watchAccess((dialogContext) => DialogTypography(
                       child: AlertDialog(
-                    title: const Text('删除配置'),
-                    content: Text('确定删除“${profile.name}”吗？'),
+                    title: const UiText('删除配置'),
+                    content: UiText(
+                        '确定删除“${dialogContext.configProfileLabel(profile)}”吗？'),
                     actions: [
                       DestructiveActionButton(
-                        onPressed: _locked
+                        onPressed: !_proxyStopped
                             ? null
                             : () => Navigator.of(dialogContext).pop(true),
-                        child: const Text('删除'),
+                        child: const UiText('删除'),
                       ),
                     ],
                   ))),
         ) ??
         false;
-    if (!confirmed) return;
+    if (!confirmed || !mounted || !_ensureStopped()) return;
 
     try {
       setState(() => _working = true);
-      if (!_ensureStopped()) return;
       final profiles = await _service.deleteConfig(profile.id);
       if (!mounted) return;
       setState(() => _profiles = profiles);
@@ -307,113 +310,120 @@ class _ConfigPageState extends State<ConfigPage> {
     }
 
     final colors = Theme.of(context).colorScheme;
+    final glass = !InterfaceTheme.isStandard(context) &&
+        (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
     await showModalBottomSheet<void>(
       context: context,
-      showDragHandle: true,
-      builder: (sheetContext) => DialogTypography(
-          child: _watchAccess((sheetContext) => SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+      showDragHandle: !glass,
+      backgroundColor: glass ? Colors.transparent : null,
+      elevation: glass ? 0 : null,
+      builder: (sheetContext) => glassModalSheetFrame(sheetContext,
+          child: DialogTypography(
+              child: _watchAccess((sheetContext) => SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Container(
-                            width: 48,
-                            height: 48,
-                            decoration: BoxDecoration(
-                              color: profile.active
-                                  ? colors.primaryContainer
-                                  : colors.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(15),
-                            ),
-                            child: Icon(
-                              profile.isSubscription
-                                  ? Icons.cloud_outlined
-                                  : Icons.description_outlined,
-                              color: profile.active
-                                  ? colors.onPrimaryContainer
-                                  : colors.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  profile.name,
-                                  style: InterfaceTheme.isStandard(sheetContext)
-                                      ? Theme.of(sheetContext)
-                                          .textTheme
-                                          .titleMedium
-                                      : Theme.of(sheetContext)
-                                          .textTheme
-                                          .titleMedium
-                                          ?.copyWith(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w600,
-                                          ),
+                          Row(
+                            children: [
+                              Container(
+                                width: 48,
+                                height: 48,
+                                decoration: BoxDecoration(
+                                  color: profile.active
+                                      ? colors.primaryContainer
+                                      : colors.surfaceContainerHighest,
+                                  borderRadius: BorderRadius.circular(15),
                                 ),
-                                const SizedBox(height: 4),
-                                Text(
+                                child: Icon(
                                   profile.isSubscription
-                                      ? '机场订阅'
-                                      : '本地 YAML 配置',
-                                  style:
-                                      TextStyle(color: colors.onSurfaceVariant),
+                                      ? Icons.cloud_outlined
+                                      : Icons.description_outlined,
+                                  color: profile.active
+                                      ? colors.onPrimaryContainer
+                                      : colors.onSurfaceVariant,
                                 ),
-                              ],
-                            ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      context.configProfileLabel(profile),
+                                      style: InterfaceTheme.isStandard(
+                                              sheetContext)
+                                          ? Theme.of(sheetContext)
+                                              .textTheme
+                                              .titleMedium
+                                          : Theme.of(sheetContext)
+                                              .textTheme
+                                              .titleMedium
+                                              ?.copyWith(
+                                                fontSize: 18,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    UiText(
+                                      profile.isSubscription
+                                          ? '机场订阅'
+                                          : '本地 YAML 配置',
+                                      style: TextStyle(
+                                          color: colors.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (profile.active)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 10,
+                                    vertical: 5,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: colors.primaryContainer,
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: UiText(
+                                    '当前使用',
+                                    style: TextStyle(
+                                      color: colors.onPrimaryContainer,
+                                      fontWeight: FontWeight.normal,
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                          if (profile.active)
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: colors.primaryContainer,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                '当前使用',
-                                style: TextStyle(
-                                  color: colors.onPrimaryContainer,
-                                  fontWeight: FontWeight.normal,
-                                  fontSize: 12,
-                                ),
-                              ),
+                          if (profile.isSubscription &&
+                              profile.url != null) ...[
+                            const SizedBox(height: 18),
+                            const UiText(
+                              '订阅链接',
+                              style: TextStyle(fontWeight: FontWeight.normal),
                             ),
+                            const SizedBox(height: 6),
+                            SelectableText(
+                              profile.url!,
+                              style: TextStyle(
+                                  color: colors.onSurfaceVariant, height: 1.4),
+                            ),
+                          ],
+                          const SizedBox(height: 18),
+                          UiText(
+                            _locked
+                                ? '代理运行中：当前页面仅供查看，停止代理后可切换或管理配置。'
+                                : '点击非当前配置可切换，长按可管理。',
+                            style: TextStyle(
+                                color: colors.onSurfaceVariant, height: 1.4),
+                          ),
                         ],
                       ),
-                      if (profile.isSubscription && profile.url != null) ...[
-                        const SizedBox(height: 18),
-                        const Text(
-                          '订阅链接',
-                          style: TextStyle(fontWeight: FontWeight.normal),
-                        ),
-                        const SizedBox(height: 6),
-                        SelectableText(
-                          profile.url!,
-                          style: TextStyle(
-                              color: colors.onSurfaceVariant, height: 1.4),
-                        ),
-                      ],
-                      const SizedBox(height: 18),
-                      Text(
-                        _locked
-                            ? '代理运行中：当前页面仅供查看，停止代理后可切换或管理配置。'
-                            : '点击非当前配置可切换，长按可管理。',
-                        style: TextStyle(
-                            color: colors.onSurfaceVariant, height: 1.4),
-                      ),
-                    ],
-                  ),
-                ),
-              ))),
+                    ),
+                  )))),
     );
   }
 
@@ -430,7 +440,7 @@ class _ConfigPageState extends State<ConfigPage> {
             builder: (dialogContext, setDialogState) =>
                 _watchAccess((dialogContext) => DialogTypography(
                         child: AlertDialog(
-                      title: const Text('配置名称'),
+                      title: const UiText('配置名称'),
                       content: TextField(
                         style: Theme.of(dialogContext).textTheme.bodyMedium,
                         enabled: !_locked,
@@ -438,7 +448,9 @@ class _ConfigPageState extends State<ConfigPage> {
                         autofocus: true,
                         decoration:
                             managementFieldDecoration(dialogContext, '名称')
-                                .copyWith(errorText: validationMessage),
+                                .copyWith(
+                                    errorText: dialogContext
+                                        .trOptional(validationMessage)),
                         textInputAction: TextInputAction.done,
                         onSubmitted: (_) {
                           if (_locked) return;
@@ -461,7 +473,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                   }
                                   Navigator.of(dialogContext).pop(true);
                                 },
-                          child: const Text('保存'),
+                          child: const UiText('保存'),
                         ),
                       ],
                     ))),
@@ -695,6 +707,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 content: content,
                 onSave: (next) async {
                   if (!_ensureEditable()) throw StateError('配置正在加载，请稍后再试');
+                  validateConfigGroupChains(next);
                   await _saveContent(id: profile.id, content: next);
                 },
               ))));
@@ -731,7 +744,6 @@ class _ConfigPageState extends State<ConfigPage> {
       final before = updatedProfileId == null
           ? null
           : await _service.getConfigContent(updatedProfileId);
-      final previousIds = _profiles.map((profile) => profile.id).toSet();
       final profiles = await operation();
       if (!mounted) return;
       setState(() => _profiles = profiles);
@@ -743,19 +755,8 @@ class _ConfigPageState extends State<ConfigPage> {
         await showSubscriptionChanges(context,
             message: message ?? '订阅更新成功',
             changes: SubscriptionChanges.compare(before, after));
-      } else if (message == '机场已添加' &&
-          profiles.any((profile) => !previousIds.contains(profile.id))) {
-        final added =
-            profiles.firstWhere((profile) => !previousIds.contains(profile.id));
-        final content = await _service.getConfigContent(added.id);
-        if (!mounted) return;
-        setState(() => _working = false);
-        _savedNotice();
-        await showSubscriptionChanges(context,
-            message: '机场已添加',
-            changes: SubscriptionChanges.compare('proxies: []\n', content));
       } else {
-        if (message != null) AppNotice.show(context, message);
+        AppNotice.show(context, message ?? '已保存');
       }
     } catch (error) {
       if (mounted) _showError(error);
@@ -767,25 +768,31 @@ class _ConfigPageState extends State<ConfigPage> {
   Future<void> _removeAirport(ConfigProfile profile, String link) async {
     if (!_ensureEditable()) return;
     final links = subscriptionLinks(profile.url ?? '');
-    final name = profile.subscriptionNameFor(link, links.indexOf(link));
+    final deletesProfile = links.length == 1;
+    if (deletesProfile && !_ensureStopped()) return;
+    final name =
+        context.subscriptionProviderLabel(profile, link, links.indexOf(link));
     final confirmed = await showDialog<bool>(
             context: context,
             builder: (dialogContext) =>
                 _watchAccess((dialogContext) => DialogTypography(
                         child: AlertDialog(
-                      title: const Text('删除机场'),
-                      content: Text(
-                          '确定删除“$name”吗？${links.length == 1 ? '\n这是最后一个机场，会同时删除该配置。' : ''}'),
+                      title: const UiText('删除机场'),
+                      content: UiText(
+                          '确定删除“$name”吗？${deletesProfile ? '\n这是最后一个机场，会同时删除该配置。' : ''}'),
                       actions: [
                         DestructiveActionButton(
-                            onPressed: () =>
-                                Navigator.of(dialogContext).pop(true),
-                            child: const Text('删除')),
+                            onPressed: _locked ||
+                                    (deletesProfile && !_proxyStopped)
+                                ? null
+                                : () => Navigator.of(dialogContext).pop(true),
+                            child: const UiText('删除')),
                       ],
                     )))) ??
         false;
     if (!confirmed || !mounted) return;
-    await _applyAirportChange(() => links.length == 1
+    if (deletesProfile && !_ensureStopped()) return;
+    await _applyAirportChange(() => deletesProfile
         ? _service.deleteConfig(profile.id)
         : _service.editSubscriptionAirport(profile.id, oldUrl: link));
   }
@@ -808,7 +815,7 @@ class _ConfigPageState extends State<ConfigPage> {
               builder: (dialogContext, setDialogState) =>
                   _watchAccess((dialogContext) => DialogTypography(
                           child: AlertDialog(
-                        title: Text(link == null ? '添加机场' : '编辑机场'),
+                        title: UiText(link == null ? '添加机场' : '编辑机场'),
                         insetPadding: const EdgeInsets.symmetric(
                             horizontal: 16, vertical: 24),
                         titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
@@ -825,9 +832,9 @@ class _ConfigPageState extends State<ConfigPage> {
                                     children: [
                                   SwitchListTile.adaptive(
                                     contentPadding: EdgeInsets.zero,
-                                    title: const Text('节点域名转 IP',
+                                    title: const UiText('节点域名转 IP',
                                         style: TextStyle(fontSize: 14)),
-                                    subtitle: const Text('更新时解析，失败保留域名',
+                                    subtitle: const UiText('更新时解析，失败保留域名',
                                         style: TextStyle(fontSize: 12)),
                                     value: resolveDomains,
                                     onChanged: _locked
@@ -862,7 +869,8 @@ class _ConfigPageState extends State<ConfigPage> {
                                               hintText: 'https://...',
                                               hintStyle:
                                                   const TextStyle(fontSize: 12),
-                                              errorText: error,
+                                              errorText: dialogContext
+                                                  .trOptional(error),
                                               errorStyle: const TextStyle(
                                                   fontSize: 12)),
                                       keyboardType: TextInputType.url,
@@ -908,7 +916,7 @@ class _ConfigPageState extends State<ConfigPage> {
                                             () => error = failure.message);
                                       }
                                     },
-                              child: Text(link == null ? '添加' : '保存并更新')),
+                              child: UiText(link == null ? '添加' : '保存')),
                         ],
                       ))),
             )));
@@ -923,7 +931,7 @@ class _ConfigPageState extends State<ConfigPage> {
       await _applyAirportChange(
           () => profile == null
               ? _service.addSubscription(
-                  name: '机场',
+                  name: defaultSubscriptionProfileName,
                   url: url,
                   subscriptionNames: {url: name},
                   subscriptionResolveDomains: {url: resolveDomains})
@@ -932,8 +940,7 @@ class _ConfigPageState extends State<ConfigPage> {
                   name: name,
                   url: url,
                   resolveDomains: resolveDomains),
-          updatedProfileId: profile?.id,
-          message: link == null ? '机场已添加' : '“$name”已更新');
+          message: link == null ? '机场已添加' : '已保存');
     }
   }
 
@@ -955,12 +962,16 @@ class _ConfigPageState extends State<ConfigPage> {
           },
           onUpdate: (current, link) async {
             final links = subscriptionLinks(current.url ?? '');
-            final name = current.subscriptionNameFor(link, links.indexOf(link));
+            final name = context.subscriptionProviderLabel(
+              current,
+              link,
+              links.indexOf(link),
+            );
             await _applyAirportChange(
-                () => _service.editSubscriptionAirport(current.id,
-                    oldUrl: link, name: name, url: link),
-                updatedProfileId: current.id,
-                message: '“$name”已更新');
+              () => _service.refreshSubscription(current.id, url: link),
+              updatedProfileId: current.id,
+              message: '“$name”已更新',
+            );
             return latestProfile();
           },
           onDelete: (current, link) async {
@@ -998,9 +1009,10 @@ class _ConfigPageState extends State<ConfigPage> {
       }
     }
     if (!mounted) return;
+    final actionsByName = ConfigMenuAction.values.asNameMap();
     final editingActions = [
       for (final name in orderedActions) ...[
-        ConfigMenuAction.values.byName(name),
+        if (actionsByName[name] case final action?) action,
         if (name == 'groups') ConfigMenuAction.groupIcons,
       ],
     ]
@@ -1027,35 +1039,41 @@ class _ConfigPageState extends State<ConfigPage> {
           },
           onTap: () => Navigator.of(sheetContext).pop(action.name),
         );
+    final glass = !InterfaceTheme.isStandard(context) &&
+        (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
     final action = await showModalBottomSheet<String>(
       context: context,
-      showDragHandle: true,
+      showDragHandle: !glass,
+      backgroundColor: glass ? Colors.transparent : null,
+      elevation: glass ? 0 : null,
       isScrollControlled: true,
-      builder: (sheetContext) => DialogTypography(
-          child: _watchAccess((sheetContext) => SafeArea(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                      maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.85),
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final action in editingActions)
-                          menuTile(sheetContext, action),
-                        if (editingActions.isNotEmpty &&
-                            maintenanceActions.isNotEmpty)
-                          const Divider(height: 1),
-                        for (final action in maintenanceActions)
-                          menuTile(sheetContext, action),
-                        if (editingActions.isEmpty &&
-                            maintenanceActions.isEmpty)
-                          const ListTile(title: Text('暂无显示的菜单项')),
-                        const SizedBox(height: 8),
-                      ],
+      builder: (sheetContext) => glassModalSheetFrame(sheetContext,
+          child: DialogTypography(
+              child: _watchAccess((sheetContext) => SafeArea(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                          maxHeight:
+                              MediaQuery.sizeOf(sheetContext).height * 0.85),
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final action in editingActions)
+                              menuTile(sheetContext, action),
+                            if (editingActions.isNotEmpty &&
+                                maintenanceActions.isNotEmpty)
+                              const Divider(height: 1),
+                            for (final action in maintenanceActions)
+                              menuTile(sheetContext, action),
+                            if (editingActions.isEmpty &&
+                                maintenanceActions.isEmpty)
+                              const ListTile(title: UiText('暂无显示的菜单项')),
+                            const SizedBox(height: 8),
+                          ],
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-              ))),
+                  )))),
     );
 
     if (!mounted) return;
@@ -1165,6 +1183,11 @@ class _ConfigPageState extends State<ConfigPage> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final standard = InterfaceTheme.isStandard(context);
+    final description = profile.isSubscription
+        ? context.tr('${_airportLinks(profile).length} 个机场')
+        : context.tr('本地 YAML');
+    final managementHint =
+        stacked || _profiles.length == 1 ? context.tr(' · 点按管理') : '';
     final activeColor = theme.brightness == Brightness.dark
         ? const Color(0xFFA6D7B8)
         : const Color(0xFF367151);
@@ -1204,7 +1227,7 @@ class _ConfigPageState extends State<ConfigPage> {
                           .clamp(48, double.infinity)),
                   child: Row(children: [
                     Expanded(
-                        child: Text(profile.name,
+                        child: Text(context.configProfileLabel(profile),
                             style: standard
                                 ? theme.textTheme.titleMedium
                                 : theme.textTheme.bodyMedium,
@@ -1221,11 +1244,11 @@ class _ConfigPageState extends State<ConfigPage> {
                         onPressed: _working || widget.proxyRunning
                             ? null
                             : () => setState(() => _profilesExpanded = true),
-                        child: Text('展开 (${_profiles.length})'),
+                        child: UiText('展开 (${_profiles.length})'),
                       ),
                     if (!stacked && _profiles.length > 1)
                       IconButton(
-                        tooltip: '管理配置',
+                        tooltip: context.tr('管理配置'),
                         icon: const Icon(Icons.more_horiz, size: 20),
                         onPressed:
                             _working ? null : () => _showActions(profile),
@@ -1239,10 +1262,7 @@ class _ConfigPageState extends State<ConfigPage> {
                           1.45),
                   child: Row(children: [
                     Expanded(
-                      child: Text(
-                          profile.isSubscription
-                              ? '${_airportLinks(profile).length} 个机场${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}'
-                              : '本地 YAML${stacked || _profiles.length == 1 ? ' · 点按管理' : ''}',
+                      child: Text('$description$managementHint',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: standard
@@ -1252,7 +1272,7 @@ class _ConfigPageState extends State<ConfigPage> {
                     ),
                     if (profile.active) ...[
                       const SizedBox(width: 8),
-                      Text('当前使用',
+                      UiText('当前使用',
                           style: standard
                               ? theme.textTheme.labelMedium
                                   ?.copyWith(color: activeColor)
@@ -1323,61 +1343,67 @@ class _ConfigPageState extends State<ConfigPage> {
 
   @override
   Widget build(BuildContext context) {
+    final cards = <Widget>[
+      if (_profiles.isEmpty)
+        Card(
+            child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
+          child: Column(children: [
+            UiText('尚未添加配置',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleMedium
+                    ?.copyWith(fontWeight: FontWeight.normal)),
+            const SizedBox(height: 6),
+            UiText('使用“＋”添加本地配置或机场配置',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall),
+          ]),
+        )),
+      if (_profiles.isNotEmpty) ...[
+        _configCards(),
+        const SizedBox(height: 10),
+      ],
+      for (final profile in _profiles)
+        if (profile.active &&
+            profile.isSubscription &&
+            _airportLinks(profile).isNotEmpty) ...[
+          const PulseSectionLabel('机场订阅', fontWeight: FontWeight.normal),
+          _subscriptionPanel(profile),
+        ],
+    ];
     return Scaffold(
-      body: Column(
-        children: [
-          if (_working && !_readingConfig)
-            const LinearProgressIndicator(minHeight: 3),
-          Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : MclashRefreshIndicator(
-                    onRefresh: _load,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
+      body: BrowserLoadingOverlay(
+        active: _working && !_readingConfig,
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : MclashRefreshIndicator(
+                edgeOffset: PulseScrollingPage.topInsetOf(context),
+                onRefresh: _load,
+                child: CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    SliverPadding(
                       padding: EdgeInsets.fromLTRB(
                           MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-                          0,
+                          PulseScrollingPage.topInsetOf(context),
                           MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
-                          88),
-                      children: [
-                        if (_profiles.isEmpty)
-                          Card(
-                              child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 14, vertical: 24),
-                            child: Column(children: [
-                              Text('尚未添加配置',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium
-                                      ?.copyWith(
-                                          fontWeight: FontWeight.normal)),
-                              const SizedBox(height: 6),
-                              Text('点击右下角“＋”添加本地配置或机场配置',
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.bodySmall),
-                            ]),
-                          )),
-                        if (_profiles.isNotEmpty) ...[
-                          _configCards(),
-                          const SizedBox(height: 10),
-                        ],
-                        for (final profile in _profiles)
-                          if (profile.active &&
-                              profile.isSubscription &&
-                              _airportLinks(profile).isNotEmpty) ...[
-                            const PulseSectionLabel('机场订阅',
-                                fontWeight: FontWeight.normal),
-                            _subscriptionPanel(profile),
-                          ],
-                      ],
+                          floatingActionBottomPadding(context, 88,
+                                  includeBottomBar: false) +
+                              MediaQuery.paddingOf(context).bottom),
+                      sliver: SliverList.list(children: cards),
                     ),
-                  ),
-          ),
-        ],
+                    const PulseCollapseSlack(),
+                  ],
+                ),
+              ),
       ),
-      floatingActionButton: PopupMenuButton<_AddConfigAction>(
+      floatingActionButtonLocation: floatingActionLocation(context),
+      floatingActionButton: _addButton(),
+    );
+  }
+
+  Widget _addButton() => PopupMenuButton<_AddConfigAction>(
         popUpAnimationStyle: AnimationStyle.noAnimation,
         elevation: 0,
         shadowColor: Colors.transparent,
@@ -1385,7 +1411,7 @@ class _ConfigPageState extends State<ConfigPage> {
             ? null
             : AddActionIcon.borderRadius,
         enabled: !_working && !_locked,
-        tooltip: '添加配置',
+        tooltip: context.tr('添加配置'),
         onSelected: _handleAdd,
         offset: const Offset(0, -224),
         itemBuilder: (context) {
@@ -1401,7 +1427,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.qr_code_scanner_rounded, size: 21),
                   const SizedBox(width: 11),
-                  Text('扫描二维码', style: style),
+                  UiText('扫描二维码', style: style),
                 ],
               ),
             ),
@@ -1413,7 +1439,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.content_paste_rounded, size: 21),
                   const SizedBox(width: 11),
-                  Text('从粘贴板导入', style: style),
+                  UiText('从粘贴板导入', style: style),
                 ],
               ),
             ),
@@ -1425,7 +1451,7 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.file_open_outlined, size: 21),
                   const SizedBox(width: 11),
-                  Text('添加本地配置', style: style),
+                  UiText('添加本地配置', style: style),
                 ],
               ),
             ),
@@ -1437,14 +1463,12 @@ class _ConfigPageState extends State<ConfigPage> {
                 children: [
                   const Icon(Icons.cloud_download_outlined, size: 21),
                   const SizedBox(width: 11),
-                  Text('添加机场配置', style: style),
+                  UiText('添加机场配置', style: style),
                 ],
               ),
             ),
           ];
         },
         child: AddActionIcon(enabled: !_working && !_locked),
-      ),
-    );
-  }
+      );
 }

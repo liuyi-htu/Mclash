@@ -503,58 +503,6 @@ String? proxyChainCommentPrefix(String line) {
   return null;
 }
 
-String runtimeProxyChainComments(String content, {String? profileContent}) {
-  final source =
-      (profileContent ?? content).replaceFirst(RegExp(r'^\uFEFF'), '');
-  final sets = readProxyChainSets(source);
-  final roles = readGlobalProxyChains(source);
-  final lines = content.replaceFirst(RegExp(r'^\uFEFF'), '').split('\n');
-  final visible = <String>[];
-  for (final line in lines) {
-    final prefix = proxyChainCommentPrefix(line);
-    if (prefix == null) continue;
-    if (prefix == numberedChainPrefix) {
-      final id = line.substring(prefix.length).split(':').first;
-      final direction = sets[id]?.containsKey('back') == true
-          ? backChainPrefix
-          : frontChainPrefix;
-      visible.add('$direction${line.substring(prefix.length).trimRight()}');
-    } else {
-      visible.add(
-          line.replaceFirst('# Mclash 前置链路 ', frontChainPrefix).trimRight());
-    }
-  }
-  if (visible.isEmpty) {
-    final saved = lines.where((line) => line.startsWith(_chainPrefix));
-    if (saved.isNotEmpty) {
-      final chains = Map<String, String>.from(
-          jsonDecode(saved.first.substring(_chainPrefix.length)) as Map);
-      final back = (roles['back'] ?? []).toSet();
-      final front = roles['front'] ?? [];
-      if (back.isEmpty) {
-        visible.add('${frontChainPrefix}1: ${jsonEncode(chains)}');
-      } else if (front.isEmpty) {
-        visible.add('${backChainPrefix}1: ${jsonEncode(chains)}');
-      } else {
-        visible.add('${frontChainPrefix}1: ${jsonEncode({
-          ...chains
-        }..removeWhere((name, _) => back.contains(name)))}');
-        visible.add('${backChainPrefix}2: ${jsonEncode({
-          ...chains
-        }..removeWhere((name, _) => !back.contains(name)))}');
-      }
-    }
-  }
-  final body = lines
-      .where((line) =>
-          !line.startsWith(_globalPrefix) &&
-          !line.startsWith(chainSetsPrefix) &&
-          !line.startsWith(_chainPrefix) &&
-          proxyChainCommentPrefix(line) == null)
-      .join('\n');
-  return '${visible.map((line) => '$line\n').join()}$body';
-}
-
 /// Update exact node references in existing chain metadata.
 String renameProxyChainNode(String content, String oldName, String name) {
   String rename(String value) => value == oldName ? name : value;

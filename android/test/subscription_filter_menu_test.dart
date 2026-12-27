@@ -5,7 +5,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/pages/config_page.dart';
 import 'package:mclash/shared/proxy_chain_dialog.dart';
-import 'package:mclash/shared/proxy_chain.dart';
 import 'package:yaml/yaml.dart';
 
 import 'config_menu_test_preferences.dart';
@@ -49,10 +48,6 @@ rules: ["MATCH,DIRECT"]
           {...profile, 'id': 'new-airport'}
         ];
       }
-      if (call.method == 'getConfigContent') {
-        expect(call.arguments['id'], 'new-airport');
-        return content;
-      }
       throw StateError('Unexpected call: ${call.method}');
     });
     tester.view.physicalSize = const Size(390, 600);
@@ -86,13 +81,11 @@ rules: ["MATCH,DIRECT"]
       'subscriptionResolveDomains': {'https://example.org/a': false},
     });
     expect(find.text('机场已添加'), findsOneWidget);
-    expect(find.text('新增（2）'), findsOneWidget);
-    expect(find.text('上海'), findsOneWidget);
-    expect(find.text('KR'), findsOneWidget);
-    expect(find.text('变动（0）'), findsOneWidget);
-    expect(find.text('删除（0）'), findsOneWidget);
+    expect(find.text('新增（2）'), findsNothing);
     expect(find.text('配置已保存，新配置将在下次启动时应用。'), findsNothing);
     await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
@@ -146,6 +139,7 @@ rules: ["MATCH,DIRECT"]
       }
       expect(find.text('规则集管理'), findsNothing);
       expect(find.text('正则设置'), findsNothing);
+      expect(find.text('链式节点'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
   });
@@ -259,7 +253,7 @@ rules: ["MATCH,DIRECT"]
             menuPreferences: ConfigMenuTestPreferences(show: {
               ConfigMenuAction.dns,
               ConfigMenuAction.host,
-              ConfigMenuAction.prependProxy
+              ConfigMenuAction.prependProxy,
             }))));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
@@ -271,6 +265,7 @@ rules: ["MATCH,DIRECT"]
             matching: find.text('1. 剩余流量：1.00 GB · 到期时间：不限时')),
         findsNothing);
     expect(find.text('https://example.org/sub'), findsNothing);
+    expect(find.text('链式节点'), findsOneWidget);
     for (final name in [
       '规则管理',
       'DNS 管理',
@@ -540,152 +535,6 @@ rules: ["MATCH,DIRECT"]
     expect(find.text('订阅管理'), findsNothing);
     expect(tester.takeException(), isNull);
   });
-  testWidgets(
-      'proxy chain selects saved nodes, saves the correct profile and cancels safely',
-      (tester) async {
-    String? saved;
-    var saves = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'getConfigs') return [profile];
-      if (call.method == 'getConfigContent') return saved ?? content;
-      if (call.method == 'saveConfigContent') {
-        expect(call.arguments['id'], 'airport');
-        saved = call.arguments['content'] as String;
-        saves++;
-        return [profile];
-      }
-      throw StateError('Unexpected call: ${call.method}');
-    });
-    await tester.pumpWidget(MaterialApp(
-        home: ConfigPage(
-            proxyRunning: false,
-            menuPreferences: ConfigMenuTestPreferences(
-                show: {ConfigMenuAction.prependProxy}))));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Airport').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('链式节点').last);
-    await tester.tap(find.text('链式节点').last);
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.byTooltip('新增链式节点'), findsOneWidget);
-    await tester.tap(find.byTooltip('新增链式节点'));
-    await tester.pumpAndSettle();
-    expect(
-        tester
-            .widget<FilledButton>(find.widgetWithText(FilledButton, '保存'))
-            .onPressed,
-        isNull);
-    await tester.tap(find.byTooltip('选择前置节点'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('KR').last);
-    await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('选择当前节点'), findsNothing);
-    expect(find.textContaining('本机 →'), findsNothing);
-    await tester.tap(find.byTooltip('选择作用节点'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('上海'));
-    await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(loadYaml(saved!)['proxies'][0]['dialer-proxy'], 'KR');
-    expect(saves, 1);
-    expect(find.text('链式节点 1'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text('订阅管理'), findsNothing);
-    await tester.ensureVisible(find.text('链式节点').last);
-    await tester.tap(find.text('链式节点').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('链式节点 1'));
-    await tester.pumpAndSettle();
-    expect(find.text('前置节点（1）'), findsOneWidget);
-    expect(find.text('KR'), findsOneWidget);
-    await tester.tap(find.byTooltip('选择前置节点'));
-    await tester.pumpAndSettle();
-    expect(
-        tester
-            .widget<CheckboxListTile>(
-                find.widgetWithText(CheckboxListTile, 'KR'))
-            .value,
-        isTrue);
-    await tester.tap(find.text('取消').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(find.text('链式节点 1'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(find.text('订阅管理'), findsNothing);
-    expect(saves, 1);
-    expect(find.text('添加后置代理'), findsNothing);
-    expect(saves, 1);
-    expect(find.text('订阅管理'), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('front chain chooser creates and edits independent numbered sets',
-      (tester) async {
-    final expanded = content.replaceFirst('type: ss}]',
-        'type: ss}, {name: wap, type: http}, {name: front2, type: http}]');
-    var saved = setProxyChainSet(expanded, '1', ['wap'],
-        prepend: true, targets: ['上海']);
-    var saves = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'getConfigs') return [profile];
-      if (call.method == 'getConfigContent') return saved;
-      if (call.method == 'saveConfigContent') {
-        saved = call.arguments['content'] as String;
-        saves++;
-        return [profile];
-      }
-      throw StateError('Unexpected call: ${call.method}');
-    });
-    await tester.pumpWidget(MaterialApp(
-        home: ConfigPage(
-            proxyRunning: false,
-            menuPreferences: ConfigMenuTestPreferences(
-                show: {ConfigMenuAction.prependProxy}))));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Airport').first);
-    await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('链式节点').last);
-    await tester.tap(find.text('链式节点').last);
-    await tester.pumpAndSettle();
-    expect(find.text('链式节点 1'), findsOneWidget);
-    await tester.tap(find.byTooltip('新增链式节点'));
-    await tester.pumpAndSettle();
-    expect(find.text('链式节点 2'), findsOneWidget);
-    await tester.tap(find.byTooltip('选择前置节点'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('front2'));
-    await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('选择作用节点'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('KR'));
-    await tester.tap(find.text('确定'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('保存'));
-    await tester.pumpAndSettle();
-    expect(saves, 1);
-    expect(readProxyChains(saved), {'上海': 'wap', 'KR': 'front2'});
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('链式节点 1'), findsOneWidget);
-    expect(find.text('链式节点 2'), findsOneWidget);
-    await tester.tap(find.text('链式节点 2'));
-    await tester.pumpAndSettle();
-    expect(find.text('front2'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(saves, 1);
-    expect(tester.takeException(), isNull);
-  });
-
   Future<void> openAirports(WidgetTester tester) async {
     await tester
         .pumpWidget(const MaterialApp(home: ConfigPage(proxyRunning: false)));
@@ -717,7 +566,7 @@ rules: ["MATCH,DIRECT"]
   };
 
   testWidgets(
-      'airport info opens two fields; editing name and URL updates only that airport',
+      'airport info opens two fields; saving the name and URL does not refresh',
       (tester) async {
     var current = Map<String, Object>.from(profile);
     var updates = 0;
@@ -755,15 +604,18 @@ rules: ["MATCH,DIRECT"]
     await tester.enterText(find.widgetWithText(TextField, '机场名称'), '新机场');
     await tester.enterText(
         find.widgetWithText(TextField, '订阅链接'), 'https://example.org/new');
-    await tester.tap(find.text('保存并更新'));
-    await confirmAirportUpdate(tester);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('确定'), findsNothing);
     expect(find.text('新机场'), findsOneWidget);
     expect(updates, 1);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-      'all airport names and usage are shown; update sends the clicked link only',
+      'all airport names and usage are shown; save stores the clicked airport settings',
       (tester) async {
     Map<Object?, Object?>? args;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -794,8 +646,9 @@ rules: ["MATCH,DIRECT"]
     await tester.tap(find.byType(SwitchListTile));
     await tester.pumpAndSettle();
     expect(args, isNull); // Switching alone must not update the subscription.
-    await tester.tap(find.text('保存并更新'));
-    await confirmAirportUpdate(tester);
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(find.text('确定'), findsNothing);
     expect(args, {
       'id': 'airport',
       'oldUrl': 'https://example.org/b',
@@ -804,6 +657,8 @@ rules: ["MATCH,DIRECT"]
       'resolveDomains': true,
     });
     expect(find.text('第二机场'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
@@ -822,7 +677,7 @@ rules: ["MATCH,DIRECT"]
                 .replaceFirst('name: KR, type: ss', 'name: New, type: ss')
             : content;
       }
-      if (call.method == 'editSubscriptionAirport') {
+      if (call.method == 'refreshSubscription') {
         if (fail) throw PlatformException(code: 'failed', message: '更新失败');
         await pendingRefresh.future;
         updated = true;
@@ -876,7 +731,7 @@ rules: ["MATCH,DIRECT"]
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'getConfigs') return [multiProfile];
       if (call.method == 'getConfigContent') return content;
-      if (call.method == 'editSubscriptionAirport') {
+      if (call.method == 'refreshSubscription') {
         args = Map<Object?, Object?>.from(call.arguments as Map);
         return [multiProfile];
       }
@@ -887,8 +742,6 @@ rules: ["MATCH,DIRECT"]
     await confirmAirportUpdate(tester);
     expect(args, {
       'id': 'airport',
-      'oldUrl': 'https://example.org/b',
-      'name': '第二机场',
       'url': 'https://example.org/b',
     });
     expect(find.byType(TextField), findsNothing);
@@ -928,6 +781,8 @@ rules: ["MATCH,DIRECT"]
     expect(find.text('第一机场'), findsOneWidget);
     expect(find.text('第二机场'), findsNothing);
     expect(find.text('1. 剩余流量：1.00 GB · 到期时间：不限时'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
@@ -961,6 +816,8 @@ rules: ["MATCH,DIRECT"]
     expect(savedOrder, ['https://example.org/b', 'https://example.org/a']);
     expect(find.text('第二机场'), findsOneWidget);
     expect(find.text('第一机场'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 

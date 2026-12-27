@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dialog_typography.dart';
 import 'proxy_edit_access.dart';
 import 'package:flutter/material.dart';
@@ -20,7 +21,7 @@ Future<List<String>?> _selectNodes(BuildContext context, String title,
               return DialogTypography(
                   child: AlertDialog(
                 shape: pulseDialogShape(context, radius: 20),
-                title: Text(title, style: pulseDialogTitleStyle(context)),
+                title: UiText(title, style: pulseDialogTitleStyle(context)),
                 scrollable: true,
                 content: SizedBox(
                   width: 480,
@@ -33,7 +34,7 @@ Future<List<String>?> _selectNodes(BuildContext context, String title,
                         onChanged: (value) =>
                             setState(() => query = value.trim()),
                         decoration: InputDecoration(
-                          hintText: '搜索节点',
+                          hintText: context.tr('搜索节点'),
                           prefixIcon: const Icon(Icons.search),
                           filled: true,
                           border: OutlineInputBorder(
@@ -48,13 +49,13 @@ Future<List<String>?> _selectNodes(BuildContext context, String title,
                           onPressed: !ProxyEditAccess.allowed(context)
                               ? null
                               : () => setState(() => selected.addAll(visible)),
-                          child: const Text('全选'),
+                          child: const UiText('全选'),
                         ),
                         TextButton(
                           onPressed: !ProxyEditAccess.allowed(context)
                               ? null
                               : () => Navigator.of(context).pop(<String>[]),
-                          child: Text(clearLabel),
+                          child: UiText(clearLabel),
                         ),
                       ]),
                       SizedBox(
@@ -62,7 +63,7 @@ Future<List<String>?> _selectNodes(BuildContext context, String title,
                                 0.35)
                             .clamp(100.0, 280.0),
                         child: visible.isEmpty
-                            ? const Center(child: Text('暂无匹配节点'))
+                            ? const Center(child: UiText('暂无匹配节点'))
                             : ListView.builder(
                                 itemCount: visible.length,
                                 itemBuilder: (context, index) =>
@@ -92,7 +93,7 @@ Future<List<String>?> _selectNodes(BuildContext context, String title,
                       onPressed: !ProxyEditAccess.allowed(context)
                           ? null
                           : () => Navigator.of(context).pop(selected.toList()),
-                      child: const Text('确定')),
+                      child: const UiText('确定')),
                 ],
               ));
             })),
@@ -147,12 +148,16 @@ class _NodeSection extends StatelessWidget {
             children: [
               Row(children: [
                 Expanded(
-                  child: Text('$title（$count）',
+                  child: Text(
+                      context.usesEnglish
+                          ? '${context.tr(title)} ($count)'
+                          : '$title（$count）',
                       style: Theme.of(context).textTheme.titleSmall),
                 ),
                 TextButton(
                   onPressed: onSelect,
-                  child: Tooltip(message: tooltip, child: const Text('选择')),
+                  child: Tooltip(
+                      message: context.tr(tooltip), child: const UiText('选择')),
                 ),
               ]),
               child,
@@ -193,7 +198,7 @@ Future<bool> showProxyChainDialog({
                     canPop: !saving,
                     child: DialogTypography(
                         child: AlertDialog(
-                      title: Text(prepend ? '链式节点' : '添加后置代理',
+                      title: UiText(prepend ? '链式节点' : '添加后置代理',
                           style: pulseDialogTitleStyle(context)),
                       shape: pulseDialogShape(context, radius: 20),
                       content: SizedBox(
@@ -272,8 +277,8 @@ Future<bool> showProxyChainDialog({
                                               mainAxisSize: MainAxisSize.min,
                                               children: [
                                                 IconButton(
-                                                  tooltip:
-                                                      '移除前置节点 ${other[index]}',
+                                                  tooltip: context.tr(
+                                                      '移除前置节点 ${other[index]}'),
                                                   color: Theme.of(context)
                                                       .colorScheme
                                                       .error,
@@ -348,7 +353,8 @@ Future<bool> showProxyChainDialog({
                                       minTileHeight: 48,
                                       title: _NodeName(current[index]),
                                       trailing: IconButton(
-                                        tooltip: '移除作用节点 ${current[index]}',
+                                        tooltip: context
+                                            .tr('移除作用节点 ${current[index]}'),
                                         color:
                                             Theme.of(context).colorScheme.error,
                                         onPressed: saving
@@ -365,7 +371,7 @@ Future<bool> showProxyChainDialog({
                               ),
                               if (error != null) ...[
                                 const SizedBox(height: 12),
-                                Text(error!,
+                                UiText(error!,
                                     style: TextStyle(
                                         color: Theme.of(context)
                                             .colorScheme
@@ -402,7 +408,7 @@ Future<bool> showProxyChainDialog({
                                     }
                                   }
                                 },
-                          child: Text(saving ? '保存中…' : '保存'),
+                          child: UiText(saving ? '保存中…' : '保存'),
                         ),
                       ],
                     )),

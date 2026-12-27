@@ -1,9 +1,11 @@
+import 'interface_strings.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_appearance.dart';
 import 'glass_style.dart';
 
 enum _RefreshPhase { idle, pulling, armed, refreshing, done }
@@ -95,7 +97,8 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
 
   bool _resolveGlass(BuildContext context) {
     if (InterfaceTheme.isStandard(context)) return false;
-    return widget.glass ?? false;
+    if (widget.glass != null) return widget.glass!;
+    return AppearanceScope.maybeOf(context)?.translucentBars ?? false;
   }
 
   double _dampedOffset(double raw) {
@@ -361,7 +364,7 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
                         size: 17,
                       ),
                       const SizedBox(width: 8),
-                      Text(
+                      UiText(
                         label,
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontSize: 13,
@@ -418,7 +421,7 @@ class _MclashRefreshIndicatorState extends State<MclashRefreshIndicator>
                     size: 17,
                   ),
                   const SizedBox(width: 8),
-                  Text(
+                  UiText(
                     label,
                     style: theme.textTheme.bodySmall?.copyWith(
                       fontSize: 12.5,

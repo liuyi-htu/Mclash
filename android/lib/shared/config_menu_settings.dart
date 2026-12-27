@@ -1,12 +1,11 @@
+import 'interface_strings.dart';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import 'app_appearance.dart' show appPreferenceFile;
-import 'add_action_button.dart';
 import 'dialog_typography.dart';
-import 'management_style.dart';
 import 'settings_sheet.dart';
 
 enum ConfigMenuAction {
@@ -243,7 +242,7 @@ Future<Set<ConfigMenuAction>?> showHiddenConfigMenuDialog(
     builder: (sheetContext) => DialogTypography(
       child: StatefulBuilder(
         builder: (sheetContext, update) => SettingsSheetContent(
-          title: Text(
+          title: UiText(
             '选择需要隐藏的配置菜单项',
             style: pulseDialogTitleStyle(sheetContext),
           ),
@@ -255,7 +254,7 @@ Future<Set<ConfigMenuAction>?> showHiddenConfigMenuDialog(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(
+                  title: UiText(
                     action.label,
                     style: Theme.of(sheetContext).textTheme.bodyMedium,
                   ),
@@ -273,11 +272,11 @@ Future<Set<ConfigMenuAction>?> showHiddenConfigMenuDialog(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(sheetContext),
-              child: const Text('取消'),
+              child: const UiText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(sheetContext, selected),
-              child: const Text('保存'),
+              child: const UiText('保存'),
             ),
           ],
         ),
@@ -301,7 +300,7 @@ Future<Set<HomeHiddenItem>?> showHiddenHomeItemsDialog(
     builder: (sheetContext) => DialogTypography(
       child: StatefulBuilder(
         builder: (sheetContext, update) => SettingsSheetContent(
-          title: Text(
+          title: UiText(
             '选择需要隐藏的首页项',
             style: pulseDialogTitleStyle(sheetContext),
           ),
@@ -313,7 +312,7 @@ Future<Set<HomeHiddenItem>?> showHiddenHomeItemsDialog(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(
+                  title: UiText(
                     item.label,
                     style: Theme.of(sheetContext).textTheme.bodyMedium,
                   ),
@@ -331,11 +330,11 @@ Future<Set<HomeHiddenItem>?> showHiddenHomeItemsDialog(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(sheetContext),
-              child: const Text('取消'),
+              child: const UiText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(sheetContext, selected),
-              child: const Text('保存'),
+              child: const UiText('保存'),
             ),
           ],
         ),
@@ -359,7 +358,7 @@ Future<Set<PanelHiddenItem>?> showHiddenPanelItemsDialog(
     builder: (sheetContext) => DialogTypography(
       child: StatefulBuilder(
         builder: (sheetContext, update) => SettingsSheetContent(
-          title: Text(
+          title: UiText(
             '选择需要隐藏的面板项',
             style: pulseDialogTitleStyle(sheetContext),
           ),
@@ -371,7 +370,7 @@ Future<Set<PanelHiddenItem>?> showHiddenPanelItemsDialog(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                   controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(
+                  title: UiText(
                     item.label,
                     style: Theme.of(sheetContext).textTheme.bodyMedium,
                   ),
@@ -389,11 +388,11 @@ Future<Set<PanelHiddenItem>?> showHiddenPanelItemsDialog(
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(sheetContext),
-              child: const Text('取消'),
+              child: const UiText('取消'),
             ),
             FilledButton(
               onPressed: () => Navigator.pop(sheetContext, selected),
-              child: const Text('保存'),
+              child: const UiText('保存'),
             ),
           ],
         ),
@@ -403,135 +402,4 @@ Future<Set<PanelHiddenItem>?> showHiddenPanelItemsDialog(
   if (next == null) return null;
   await preferences.save(next);
   return next;
-}
-
-class HiddenConfigMenuPage extends StatefulWidget {
-  const HiddenConfigMenuPage({super.key, required this.preferences});
-
-  final ConfigMenuPreferences preferences;
-
-  @override
-  State<HiddenConfigMenuPage> createState() => _HiddenConfigMenuPageState();
-}
-
-class _HiddenConfigMenuPageState extends State<HiddenConfigMenuPage> {
-  Set<ConfigMenuAction>? _hidden;
-  bool _saving = false;
-  String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.preferences.load().then((hidden) {
-      if (mounted) setState(() => _hidden = hidden);
-    });
-  }
-
-  Future<void> _edit() async {
-    final selected = Set<ConfigMenuAction>.of(_hidden!);
-    final next = await showDialog<Set<ConfigMenuAction>>(
-      context: context,
-      builder: (context) => DialogTypography(
-        child: StatefulBuilder(
-          builder: (context, update) => AlertDialog(
-            title: const Text('选择需要隐藏的配置菜单项'),
-            content: SizedBox(
-              width: 400,
-              child: ListView(
-                shrinkWrap: true,
-                children: [
-                  for (final action in ConfigMenuAction.values)
-                    CheckboxListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      title: Text(action.label),
-                      value: selected.contains(action),
-                      onChanged: (checked) => update(() {
-                        if (checked == true) {
-                          selected.add(action);
-                        } else {
-                          selected.remove(action);
-                        }
-                      }),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('取消')),
-              FilledButton(
-                  onPressed: () => Navigator.pop(context, selected),
-                  child: const Text('保存')),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (!mounted || next == null) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      await widget.preferences.save(next);
-      if (mounted) setState(() => _hidden = next);
-    } on Exception {
-      if (mounted) setState(() => _error = '无法保存配置菜单设置');
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final hidden = _hidden;
-    final editable = hidden != null && !_saving;
-    return Scaffold(
-      appBar: AppBar(title: const Text('隐藏配置菜单项')),
-      floatingActionButtonLocation: floatingActionLocation(context),
-      floatingActionButton: AddActionButton(
-        tooltip: '设置',
-        onPressed: editable ? _edit : null,
-        icon: Icons.settings_outlined,
-      ),
-      body: ManagementBody(
-        loading: _saving,
-        child: hidden == null
-            ? const Center(child: CircularProgressIndicator())
-            : Column(
-                children: [
-                  if (_error case final error?)
-                    Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: Text(error,
-                          style: TextStyle(
-                              color: Theme.of(context).colorScheme.error)),
-                    ),
-                  Expanded(
-                    child: hidden.isEmpty
-                        ? const Center(child: Text('暂无隐藏的菜单项'))
-                        : ListView(
-                            padding: EdgeInsets.fromLTRB(16, 8, 16,
-                                floatingActionBottomPadding(context, 96)),
-                            children: [
-                              for (final action in ConfigMenuAction.values)
-                                if (hidden.contains(action))
-                                  ManagementCard(
-                                    compact: true,
-                                    child: ListTile(
-                                      leading: Icon(action.icon),
-                                      title: Text(action.label),
-                                    ),
-                                  ),
-                            ],
-                          ),
-                  ),
-                ],
-              ),
-      ),
-    );
-  }
 }

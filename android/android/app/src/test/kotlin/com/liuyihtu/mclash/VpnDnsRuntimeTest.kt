@@ -62,8 +62,9 @@ class VpnDnsRuntimeTest {
         assertEquals(mapOf("geosite" to "https://mirror.example/geosite.dat"), customRuntime["geox-url"])
     }
 
-    @Test fun preservesDnsPoliciesRulesAndMetadata() {
+    @Test fun preservesDnsPoliciesAndRulesWithOneComment() {
         val original = """
+            # Mclash VMess HTTP/WS Host: "front.example"
             # Mclash 国内正则: 测试
             mode: global
             dns:
@@ -76,7 +77,7 @@ class VpnDnsRuntimeTest {
             rules: [MATCH,DIRECT]
         """.trimIndent()
         val output = VpnDnsRuntime.build(original, true)
-        assertTrue(output.startsWith("# Mclash 国内正则: 测试\n"))
+        assertEquals(listOf("# Mclash VMess HTTP/WS Host: \"front.example\""), output.lines().filter { it.startsWith("#") })
         val map = Yaml().load<Map<String, Any>>(output)
         val dns = map["dns"] as Map<*, *>
         assertEquals(true, dns["enable"])

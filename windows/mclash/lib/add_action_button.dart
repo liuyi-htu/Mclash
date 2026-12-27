@@ -1,7 +1,9 @@
+import 'interface_strings.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import 'glass_style.dart';
+import 'glass_bottom_bar.dart';
 
 class AddActionIcon extends StatelessWidget {
   const AddActionIcon(
@@ -57,11 +59,11 @@ class AddActionButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Tooltip(
-        message: tooltip,
+        message: context.tr(tooltip),
         child: Semantics(
           button: true,
           enabled: onPressed != null,
-          label: tooltip,
+          label: context.tr(tooltip),
           child: Material(
             color: Colors.transparent,
             shape: const CircleBorder(),
@@ -77,22 +79,79 @@ class AddActionButton extends StatelessWidget {
 
 FloatingActionButtonLocation managementAddButtonLocation(
         BuildContext context) =>
-    _ConfigAlignedAddButtonLocation(
-        NavigationBarTheme.of(context).height ?? 80);
+    floatingActionLocation(context);
 
-class _ConfigAlignedAddButtonLocation extends FloatingActionButtonLocation {
-  const _ConfigAlignedAddButtonLocation(this.navigationBarHeight);
-  final double navigationBarHeight;
+FloatingActionButtonLocation floatingActionLocation(BuildContext context) {
+  if (!_hasBottomNavigationBar(context)) {
+    return FloatingActionButtonLocation.endFloat;
+  }
+  final barHeight = PulseBottomBar.floatingHeightOf(context);
+  if (barHeight != null) {
+    final view = View.of(context);
+    return _BottomAlignedActionLocation(
+        PulseBottomBar.floatingBottomInset + 2 * barHeight,
+        systemBottomInset: view.viewPadding.bottom / view.devicePixelRatio);
+  }
+  final view = View.of(context);
+  final dockedHeight = InterfaceTheme.isStandard(context)
+      ? (NavigationBarTheme.of(context).height ?? 80)
+      : PulseBottomBar.dockedHeightOf(context);
+  return _BottomAlignedActionLocation(
+      dockedHeight + kFloatingActionButtonMargin,
+      systemBottomInset: view.viewPadding.bottom / view.devicePixelRatio);
+}
+
+bool _hasBottomNavigationBar(BuildContext context) {
+  var found = false;
+  context.visitAncestorElements((element) {
+    final widget = element.widget;
+    if (widget is Scaffold && widget.bottomNavigationBar != null) {
+      found = true;
+      return false;
+    }
+    return true;
+  });
+  return found;
+}
+
+double floatingActionBottomPadding(BuildContext context, double minimum,
+    {bool includeBottomBar = true}) {
+  final barHeight = PulseBottomBar.floatingHeightOf(context);
+  if (barHeight == null) return minimum;
+  final bottomBarSpace = includeBottomBar
+      ? barHeight +
+          PulseBottomBar.floatingBottomInset +
+          MediaQuery.viewPaddingOf(context).bottom
+      : 0.0;
+  return math.max(
+      minimum, bottomBarSpace + barHeight + 56 + kFloatingActionButtonMargin);
+}
+
+class _BottomAlignedActionLocation extends FloatingActionButtonLocation {
+  const _BottomAlignedActionLocation(this.bottomClearance,
+      {this.systemBottomInset = 0});
+  final double bottomClearance;
+  final double systemBottomInset;
+
+  // Scaffold animates when the location changes, even on a rebuild.
+  @override
+  bool operator ==(Object other) =>
+      other is _BottomAlignedActionLocation &&
+      bottomClearance == other.bottomClearance &&
+      systemBottomInset == other.systemBottomInset;
+
+  @override
+  int get hashCode => Object.hash(bottomClearance, systemBottomInset);
 
   @override
   Offset getOffset(ScaffoldPrelayoutGeometry geometry) {
     final offset = FloatingActionButtonLocation.endFloat.getOffset(geometry);
     if (geometry.minInsets.bottom > 0) return offset;
     final alignedTop = geometry.scaffoldSize.height -
-        geometry.minViewPadding.bottom -
-        navigationBarHeight -
-        kFloatingActionButtonMargin -
+        math.max(geometry.minViewPadding.bottom, systemBottomInset) -
+        bottomClearance -
         geometry.floatingActionButtonSize.height;
-    return Offset(offset.dx, math.min(offset.dy, math.max(0, alignedTop)));
+    return Offset(offset.dx,
+        math.min(offset.dy, math.max(geometry.contentTop, alignedTop)));
   }
 }

@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dialog_typography.dart';
 import 'proxy_edit_access.dart';
 import 'management_style.dart';
@@ -73,13 +74,13 @@ class _ProxyChainPageState extends State<ProxyChainPage> {
           context,
           (context) => DialogTypography(
                   child: AlertDialog(
-                title: Text('删除链式节点 $id？'),
+                title: UiText('删除链式节点 $id？'),
                 actions: [
                   DestructiveActionButton(
                       onPressed: !ProxyEditAccess.allowed(context)
                           ? null
                           : () => Navigator.of(context).pop(true),
-                      child: const Text('删除')),
+                      child: const UiText('删除')),
                 ],
               ))),
     );
@@ -101,63 +102,63 @@ class _ProxyChainPageState extends State<ProxyChainPage> {
     return PopScope(
       canPop: !_saving,
       child: Scaffold(
-        appBar: AppBar(title: const Text('链式节点')),
+        appBar: AppBar(title: const UiText('链式节点')),
         floatingActionButtonLocation: managementAddButtonLocation(context),
         floatingActionButton: AddActionButton(
           tooltip: '新增链式节点',
           onPressed: !editable || _saving ? null : () => _edit(),
         ),
         body: ManagementBody(
+            loading: _saving,
             child: Column(
-          children: [
-            if (_saving) const LinearProgressIndicator(),
-            if (_error != null)
-              Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              ),
-            Expanded(
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 168),
-                children: [
-                  for (final entry in existing)
-                    ManagementCard(
-                        compact: true,
-                        child: ListTile(
-                          minTileHeight: 64,
-                          title: Text('链式节点 ${entry.key}'),
-                          subtitle: ScrollConfiguration(
-                            behavior: ScrollConfiguration.of(context)
-                                .copyWith(scrollbars: false),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Text(
-                                  '前置节点：${entry.value['front']!.join(' → ')}    作用节点：${(entry.value['frontTargets'] ?? []).join('、')}',
-                                  maxLines: 1,
-                                  softWrap: false),
-                            ),
-                          ),
-                          trailing: ManagementDeleteButton(
-                            tooltip: '删除链式节点',
-                            onPressed: !editable || _saving
-                                ? null
-                                : () => _delete(entry.key),
-                          ),
-                          enabled: editable && !_saving,
-                          onTap: editable ? () => _edit(entry.key) : null,
-                        )),
-                  if (existing.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(24),
-                      child: Text('暂无链式节点，点击右下角加号添加。'),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        )),
+              children: [
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: UiText(_error!,
+                        style: TextStyle(
+                            color: Theme.of(context).colorScheme.error)),
+                  ),
+                Expanded(
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 168),
+                    children: [
+                      for (final entry in existing)
+                        ManagementCard(
+                            compact: true,
+                            child: ListTile(
+                              minTileHeight: 64,
+                              title: UiText('链式节点 ${entry.key}'),
+                              subtitle: ScrollConfiguration(
+                                behavior: ScrollConfiguration.of(context)
+                                    .copyWith(scrollbars: false),
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: UiText(
+                                      '前置节点：${entry.value['front']!.join(' → ')}    作用节点：${(entry.value['frontTargets'] ?? []).join('、')}',
+                                      maxLines: 1,
+                                      softWrap: false),
+                                ),
+                              ),
+                              trailing: ManagementDeleteButton(
+                                tooltip: '删除链式节点',
+                                onPressed: !editable || _saving
+                                    ? null
+                                    : () => _delete(entry.key),
+                              ),
+                              enabled: editable && !_saving,
+                              onTap: editable ? () => _edit(entry.key) : null,
+                            )),
+                      if (existing.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.all(24),
+                          child: UiText('暂无链式节点，点击右下角加号添加。'),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            )),
       ),
     );
   }

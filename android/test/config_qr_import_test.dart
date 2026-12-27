@@ -84,11 +84,11 @@ void main() {
       operation: 'addSubscription'
     ),
     (
-      name: 'refreshes an existing airport',
+      name: 'does not refresh an existing airport',
       raw: _airport,
       hasConfig: true,
       existing: true,
-      operation: 'refreshSubscription'
+      operation: null
     ),
   ]) {
     for (final (label, fromClipboard) in [
@@ -176,15 +176,20 @@ void main() {
         await tester.pumpAndSettle();
         expect(clipboardReads, fromClipboard ? 1 : 0);
 
-        expect(changes.single.method, scenario.operation);
-        final args = changes.single.arguments as Map;
-        expect(args['id'], scenario.hasConfig ? 'active' : null);
-        if (scenario.raw == _node) {
-          expect(args['content'], contains('Scanned'));
+        if (scenario.operation == null) {
+          expect(changes, isEmpty);
+          expect(find.textContaining('订阅链接重复'), findsOneWidget);
         } else {
-          expect(args['url'], _airport);
+          expect(changes.single.method, scenario.operation);
+          final args = changes.single.arguments as Map;
+          expect(args['id'], scenario.hasConfig ? 'active' : null);
+          if (scenario.raw == _node) {
+            expect(args['content'], contains('Scanned'));
+          } else {
+            expect(args['url'], _airport);
+          }
         }
-        await tester.pump(const Duration(seconds: 5));
+        await tester.pump(const Duration(seconds: 7));
         await tester.pumpAndSettle();
       });
     }

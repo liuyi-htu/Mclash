@@ -905,7 +905,11 @@ rules:
         ['JP']);
     await tester.tap(find.text('自选'));
     await tester.pumpAndSettle();
-    expect(find.text('off'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('group-builtin-policy')),
+            matching: find.text('off')),
+        findsOneWidget);
     expect(find.text('v4'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();

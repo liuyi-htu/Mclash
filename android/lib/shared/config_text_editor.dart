@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 
 /// A YAML editor with unwrapped lines and an optional fixed line gutter.
@@ -158,8 +159,8 @@ class _ConfigTextEditorState extends State<ConfigTextEditor> {
                         smartDashesType: SmartDashesType.disabled,
                         smartQuotesType: SmartQuotesType.disabled,
                         style: style,
-                        decoration: const InputDecoration(
-                          hintText: 'YAML 配置内容',
+                        decoration: InputDecoration(
+                          hintText: context.tr('YAML 配置内容'),
                           border: InputBorder.none,
                           enabledBorder: InputBorder.none,
                           focusedBorder: InputBorder.none,

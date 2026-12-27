@@ -1,3 +1,4 @@
+import '../shared/interface_strings.dart';
 import '../shared/proxy_group_icon.dart';
 import '../shared/proxy_group_icon_config.dart';
 import '../shared/glass_style.dart';
@@ -439,6 +440,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     return current;
   }
 
+  bool _showChainMarker(String node) {
+    final upstream = _proxyDetails[node]?['dialer-proxy'];
+    return upstream is String && upstream.isNotEmpty && !node.startsWith('🔗 ');
+  }
+
   _DelayResult? _delayForNode(String node) {
     return _delaysByNode[_effectiveNodeName(node)];
   }
@@ -673,7 +679,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       PageRouteBuilder<void>(
         opaque: false,
         barrierDismissible: true,
-        barrierLabel: '关闭代理组',
+        barrierLabel: context.tr('关闭代理组'),
         barrierColor: Colors.black54,
         transitionDuration: const Duration(milliseconds: 240),
         reverseTransitionDuration: const Duration(milliseconds: 180),
@@ -704,7 +710,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
             builder: (_, child) => !widget.proxyRunning
                 ? const DialogTypography(
                     child: AlertDialog(
-                        title: Text('代理已断开'), content: Text('请重新连接代理后操作')))
+                        title: UiText('代理已断开'), content: UiText('请重新连接代理后操作')))
                 : StatefulBuilder(
                     builder: (context, setModalState) {
                       final colors = Theme.of(context).colorScheme;
@@ -744,7 +750,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          group.name,
+                                          context.proxyGroupLabel(group.name),
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style:
@@ -772,7 +778,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                                     ),
                                   ),
                                   IconButton(
-                                    tooltip: '测速当前代理组',
+                                    tooltip: context.tr('测速当前代理组'),
                                     iconSize: 28,
                                     style: IconButton.styleFrom(
                                       fixedSize: const Size(48, 48),
@@ -836,6 +842,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                                       final selected = node == liveGroup.now;
                                       return _NodeButton(
                                         name: node,
+                                        showChainMarker: _showChainMarker(node),
                                         delay: _delayForNode(node),
                                         selected: selected,
                                         onTap: liveGroup.isManualSelectable
@@ -957,7 +964,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
           ? PreferredSize(
               preferredSize: const Size.fromHeight(30),
               child: Column(children: [
-                Text('测速进度 $_testedCount / $_testCount'),
+                UiText('测速进度 $_testedCount / $_testCount'),
                 const SizedBox(height: 6),
                 LinearProgressIndicator(
                   value: _testCount == 0 ? 0 : _testedCount / _testCount,
@@ -967,7 +974,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
           : null,
       actions: [
         IconButton(
-          tooltip: '全部测速',
+          tooltip: context.tr('全部测速'),
           iconSize: 28,
           style: IconButton.styleFrom(
             fixedSize: const Size(48, 48),
@@ -983,7 +990,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
         ),
         if (!_hiddenPanelItems.contains(PanelHiddenItem.webDashboard))
           IconButton(
-            tooltip: '打开本地 Web 面板',
+            tooltip: context.tr('打开本地 Web 面板'),
             iconSize: 28,
             style: IconButton.styleFrom(
               fixedSize: const Size(48, 48),
@@ -1022,6 +1029,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
                     group,
               ],
               delayForNode: _delayForNode,
+              showChainMarker: _showChainMarker,
               loading: _loading || widget.proxyMode == null,
               onRefresh: _loadProxies,
               onGroupTap: _showNodes,
@@ -1093,6 +1101,7 @@ class _ProxyTab extends StatelessWidget {
   const _ProxyTab({
     required this.groups,
     required this.delayForNode,
+    required this.showChainMarker,
     required this.loading,
     required this.onRefresh,
     required this.onGroupTap,
@@ -1100,6 +1109,7 @@ class _ProxyTab extends StatelessWidget {
 
   final List<_ProxyGroup> groups;
   final _DelayResult? Function(String) delayForNode;
+  final bool Function(String) showChainMarker;
   final bool loading;
   final Future<void> Function() onRefresh;
   final void Function(_ProxyGroup group, Offset origin) onGroupTap;
@@ -1160,6 +1170,7 @@ class _ProxyTab extends StatelessWidget {
                       group: group,
                       compactIcon: compactIcons,
                       delay: delayForNode(group.now),
+                      showChainMarker: showChainMarker(group.now),
                       onTap: (origin) => onGroupTap(group, origin),
                     );
                   },
@@ -1205,12 +1216,14 @@ class _ProxyGroupButton extends StatelessWidget {
     required this.group,
     required this.compactIcon,
     required this.delay,
+    required this.showChainMarker,
     required this.onTap,
   });
 
   final _ProxyGroup group;
   final bool compactIcon;
   final _DelayResult? delay;
+  final bool showChainMarker;
   final ValueChanged<Offset> onTap;
 
   @override
@@ -1270,7 +1283,7 @@ class _ProxyGroupButton extends StatelessWidget {
                                         ? 40
                                         : 0),
                                 child: Text(
-                                  group.name,
+                                  context.proxyGroupLabel(group.name),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: TextOverflow.ellipsis,
@@ -1300,8 +1313,10 @@ class _ProxyGroupButton extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
-                        child: Text(
-                          group.now.isEmpty ? '未选择' : group.now,
+                        child: UiText(
+                          group.now.isEmpty
+                              ? '未选择'
+                              : "${showChainMarker ? '🔗 ' : ''}${context.proxyGroupLabel(group.now)}",
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1356,7 +1371,7 @@ class _SelectedNodeDetails extends StatelessWidget {
         behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
         child: SingleChildScrollView(
           scrollDirection: Axis.horizontal,
-          child: Text(
+          child: UiText(
             label,
             maxLines: 1,
             softWrap: false,
@@ -1375,12 +1390,14 @@ class _NodeButton extends StatelessWidget {
   const _NodeButton({
     required this.name,
     required this.delay,
+    required this.showChainMarker,
     required this.selected,
     required this.onTap,
   });
 
   final String name;
   final _DelayResult? delay;
+  final bool showChainMarker;
   final bool selected;
   final VoidCallback? onTap;
 
@@ -1415,7 +1432,7 @@ class _NodeButton extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      name,
+                      "${showChainMarker ? '🔗 ' : ''}${context.proxyGroupLabel(name)}",
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.ellipsis,
@@ -1465,7 +1482,7 @@ class _DelayBadge extends StatelessWidget {
     if (text == null) return const SizedBox.shrink();
 
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsetsDirectional.fromSTEB(8, 3, 0, 3),
       child: Text(
         text,
         maxLines: 1,
@@ -1527,7 +1544,7 @@ class _StoppedHint extends StatelessWidget {
                   color: colors.primary,
                 ),
                 const SizedBox(height: 12),
-                Text(
+                UiText(
                   '请先启动代理',
                   style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w600,
@@ -1557,7 +1574,7 @@ class _EmptyGroups extends StatelessWidget {
           children: [
             Icon(Icons.account_tree_outlined, size: 42, color: colors.primary),
             const SizedBox(height: 12),
-            Text(
+            UiText(
               '没有可选择的代理组',
               textAlign: TextAlign.center,
               style: Theme.of(
@@ -1565,7 +1582,7 @@ class _EmptyGroups extends StatelessWidget {
               ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 6),
-            Text(
+            UiText(
               '当前配置可能没有 selector、url-test 或 fallback 等代理组。',
               textAlign: TextAlign.center,
               style: TextStyle(color: colors.onSurfaceVariant),

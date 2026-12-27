@@ -43,6 +43,7 @@ void main() {
     });
     final settings = File('${dir.path}\\settings.json');
     try {
+      await service.setNetworkMode(NetworkMode.proxy);
       await service.addSubscription(
           name: '旧配置', url: 'http://127.0.0.1:${server.port}/sub');
       final saved =

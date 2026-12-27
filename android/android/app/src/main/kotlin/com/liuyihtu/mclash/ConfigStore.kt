@@ -187,69 +187,24 @@ internal class ConfigStore(private val context: Context) {
             "只能添加一个机场配置，请在已有配置中添加机场"
         }
 
-        val download = downloadSubscription(rawUrl, resolveDomains = subscriptionResolveDomains.orEmpty())
-        val bytes = download.bytes
+        val links = SubscriptionConfig.links(rawUrl)
         val profile = ConfigProfile(
             id = UUID.randomUUID().toString(),
             name = name,
             type = TYPE_SUBSCRIPTION,
-            url = SubscriptionConfig.links(rawUrl).joinToString("\n"),
+            url = links.joinToString("\n"),
             updatedAt = System.currentTimeMillis(),
-            subscriptionUserInfo = download.userInfo,
-            subscriptionInfos = download.userInfos,
-            subscriptionWebsites = download.websites,
-            subscriptionResolveDomains = subscriptionResolveDomains.orEmpty().filterKeys { it in SubscriptionConfig.links(rawUrl) },
-            subscriptionNames = subscriptionNames.orEmpty().filterKeys { it in SubscriptionConfig.links(rawUrl) }.mapValues { it.value.trim() },
+            subscriptionResolveDomains = subscriptionResolveDomains.orEmpty().filterKeys { it in links },
+            subscriptionNames = subscriptionNames.orEmpty().filterKeys { it in links }.mapValues { it.value.trim() },
         )
         val profiles = readProfiles()
         profiles += profile
-        writeConfigAndProfiles(profile.id, bytes, profiles, download.sources)
+        writeConfigAndProfiles(profile.id, defaultConfigContent().toByteArray(Charsets.UTF_8), profiles, emptyMap())
         if (preferences.activeConfigId == null) select(profile.id)
         return profile
     }
 
-    fun updateSubscription(
-        id: String,
-        name: String,
-        rawUrl: String,
-        subscriptionNames: Map<String, String>? = null,
-        subscriptionResolveDomains: Map<String, Boolean>? = null,
-    ): ConfigProfile {
-        require(name.isNotBlank()) { "订阅名称不能为空" }
-        require(rawUrl.isNotBlank()) { "订阅链接不能为空" }
-
-        val profiles = readProfiles()
-        val index = profiles.indexOfFirst { it.id == id }
-        require(index >= 0) { "找不到订阅配置" }
-        require(profiles[index].type == TYPE_SUBSCRIPTION) { "本地配置不能修改为订阅" }
-
-        val resolveDomains = subscriptionResolveDomains ?: profiles[index].subscriptionResolveDomains
-        val download = downloadSubscription(
-            rawUrl, profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
-            resolveDomains = resolveDomains,
-            previousLinks = profiles[index].url?.takeIf(String::isNotBlank)?.let(SubscriptionConfig::links).orEmpty(),
-        )
-        val bytes = download.bytes
-        val updated = profiles[index].copy(
-            name = name,
-            url = SubscriptionConfig.links(rawUrl).joinToString("\n"),
-            updatedAt = System.currentTimeMillis(),
-            subscriptionUserInfo = download.userInfo,
-            subscriptionInfos = download.userInfos,
-            subscriptionWebsites = download.websites,
-            subscriptionResolveDomains = resolveDomains.filterKeys { it in SubscriptionConfig.links(rawUrl) },
-            subscriptionNames = (subscriptionNames ?: profiles[index].subscriptionNames).filterKeys { it in SubscriptionConfig.links(rawUrl) }.mapValues { it.value.trim() },
-        )
-        profiles[index] = updated
-        writeConfigAndProfiles(id, bytes, profiles, download.sources)
-
-        if (preferences.activeConfigId == id) {
-            preferences.configFileName = updated.name
-            QuickSettingsTileUpdater.request(context)
-        }
-        return updated
-    }
-
+    @Synchronized
     fun editSubscriptionAirport(id: String, oldUrl: String? = null, name: String? = null, url: String? = null, order: List<String>? = null, resolveDomains: Boolean? = null): ConfigProfile {
         val profiles = readProfiles()
         val index = profiles.indexOfFirst { it.id == id }
@@ -286,25 +241,26 @@ internal class ConfigStore(private val context: Context) {
             }
         }
         require(next.isNotEmpty()) { "删除最后一个机场时请删除配置" }
-        val cache = subscriptionCacheFile(id)
-        val cachedSources = if (cache.isFile) {
-            val json = JSONObject(cache.readText(Charsets.UTF_8))
-            json.keys().asSequence().associateWith { json.getString(it) }
-        } else emptyMap()
-        val download = downloadSubscription(
-            next.joinToString("\n"), if (convertingLocal) getContent(id)
-                else profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
-            newUrl, cachedSources, profile.subscriptionInfos, downloadAll = false, resolveDomains = resolutions, previousLinks = links,
-            cachedWebsites = profile.subscriptionWebsites, retainExistingNodes = convertingLocal,
+        val updated = profile.copy(
+            type = TYPE_SUBSCRIPTION,
+            url = next.joinToString("\n"),
+            updatedAt = System.currentTimeMillis(),
+            subscriptionNames = names,
+            subscriptionResolveDomains = resolutions,
+            subscriptionUserInfo = next.singleOrNull()?.let(profile.subscriptionInfos::get),
+            subscriptionInfos = profile.subscriptionInfos.filterKeys { it in next },
+            subscriptionWebsites = profile.subscriptionWebsites.filterKeys { it in next },
         )
-        val updated = profile.copy(type = TYPE_SUBSCRIPTION, url = next.joinToString("\n"), updatedAt = System.currentTimeMillis(),
-            subscriptionNames = names, subscriptionResolveDomains = resolutions, subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos,
-            subscriptionWebsites = download.websites)
         profiles[index] = updated
-        writeConfigAndProfiles(id, download.bytes, profiles, download.sources)
+        if (convertingLocal) {
+            writeConfigAndProfiles(id, getContent(id).toByteArray(Charsets.UTF_8), profiles, emptyMap())
+        } else {
+            writeProfiles(profiles)
+        }
         return updated
     }
 
+    @Synchronized
     fun refreshSubscription(id: String, url: String? = null): ConfigProfile {
         val profiles = readProfiles()
         val index = profiles.indexOfFirst { it.id == id }
@@ -312,7 +268,7 @@ internal class ConfigStore(private val context: Context) {
         val profile = profiles[index]
         require(profile.type == TYPE_SUBSCRIPTION) { "这不是订阅配置" }
         val cache = subscriptionCacheFile(id)
-        val cachedSources = if (url != null && cache.isFile) {
+        val cachedSources = if (cache.isFile) {
             val json = JSONObject(cache.readText(Charsets.UTF_8))
             json.keys().asSequence().associateWith { json.getString(it) }
         } else emptyMap()
@@ -320,13 +276,21 @@ internal class ConfigStore(private val context: Context) {
             profile.url ?: error("订阅链接不存在"),
             profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
             url, cachedSources, profile.subscriptionInfos, resolveDomains = profile.subscriptionResolveDomains,
-            previousLinks = SubscriptionConfig.links(profile.url ?: error("订阅链接不存在")),
+            previousLinks = cachedSources.keys.toList().ifEmpty {
+                SubscriptionConfig.links(profile.url ?: error("订阅链接不存在"))
+            },
             cachedWebsites = profile.subscriptionWebsites,
+            retainExistingNodes = cache.isFile && cachedSources.isEmpty(),
         )
         val updated = profile.copy(updatedAt = System.currentTimeMillis(), subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos,
             subscriptionWebsites = download.websites)
-        profiles[index] = updated
-        writeConfigAndProfiles(id, download.bytes, profiles, download.sources)
+        synchronized(storeLock) {
+            val latest = readProfiles()
+            val latestIndex = latest.indexOfFirst { it.id == id }
+            check(latestIndex >= 0 && latest[latestIndex] == profile) { "配置已变化，请重新更新订阅" }
+            latest[latestIndex] = updated
+            writeConfigAndProfiles(id, download.bytes, latest, download.sources)
+        }
         return updated
     }
 
@@ -367,54 +331,6 @@ internal class ConfigStore(private val context: Context) {
         writeConfigAndProfiles(profile.id, bytes, profiles)
         if (id == null) activeProfile()
         profile
-    }
-
-    fun testSubscriptionUrl(id: String): Map<String, Any?> {
-        val profile = readProfiles().firstOrNull { it.id == id } ?: error("找不到订阅配置")
-        require(profile.type == TYPE_SUBSCRIPTION) { "这不是订阅配置" }
-        val urls = SubscriptionConfig.links(profile.url ?: error("订阅链接不存在"))
-        if (urls.size > 1) {
-            val startedAt = System.nanoTime()
-            val result = runCatching { downloadSubscription(urls.joinToString("\n")) }
-            return mapOf(
-                "success" to result.isSuccess,
-                "responseTimeMs" to ((System.nanoTime() - startedAt) / 1_000_000).toInt(),
-                "contentLength" to result.getOrNull()?.bytes?.size,
-                "message" to (result.exceptionOrNull()?.message ?: "${urls.size} 个订阅链接有效，节点可合并"),
-            )
-        }
-        val parsed = URL(urls.single())
-        require(parsed.protocol == "http" || parsed.protocol == "https") { "订阅链接只支持 HTTP 或 HTTPS" }
-        val startedAt = System.nanoTime()
-        val connection = subscriptionRoute()?.open(parsed) ?: parsed.openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = true
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 30_000
-        connection.requestMethod = "GET"
-        connection.setRequestProperty("User-Agent", "clash.meta")
-        connection.setRequestProperty("Accept-Encoding", "gzip")
-        try {
-            val code = connection.responseCode
-            val elapsed = ((System.nanoTime() - startedAt) / 1_000_000).toInt()
-            val contentType = connection.contentType
-            if (code !in 200..299) return mapOf(
-                "success" to false, "responseTimeMs" to elapsed, "statusCode" to code,
-                "contentLength" to connection.contentLength, "contentType" to contentType,
-                "message" to "HTTP $code",
-            )
-            val raw = connection.inputStream
-            val input = if (connection.contentEncoding?.contains("gzip", true) == true) GZIPInputStream(raw) else raw
-            val bytes = input.use(::readStreamWithLimit)
-            val validation = runCatching { buildSubscriptionConfig(bytes) }
-            return mapOf(
-                "success" to validation.isSuccess, "responseTimeMs" to elapsed,
-                "statusCode" to code, "contentLength" to bytes.size,
-                "contentType" to contentType,
-                "message" to (validation.exceptionOrNull()?.message ?: "订阅内容有效"),
-            )
-        } finally {
-            connection.disconnect()
-        }
     }
 
     fun rename(id: String, rawName: String): ConfigProfile = synchronized(storeLock) {
@@ -481,40 +397,43 @@ internal class ConfigStore(private val context: Context) {
         val websites: Map<String, String> = emptyMap(),
     )
 
-    private fun downloadSubscription(rawUrl: String, previousConfig: String? = null, selectedUrl: String? = null, cachedSources: Map<String, String> = emptyMap(), cachedUserInfos: Map<String, String> = emptyMap(), downloadAll: Boolean = true, resolveDomains: Map<String, Boolean> = emptyMap(), previousLinks: List<String> = emptyList(), cachedWebsites: Map<String, String> = emptyMap(), retainExistingNodes: Boolean = false): SubscriptionDownload {
+    private fun downloadSubscription(rawUrl: String, previousConfig: String? = null, selectedUrl: String? = null, cachedSources: Map<String, String> = emptyMap(), cachedUserInfos: Map<String, String> = emptyMap(), resolveDomains: Map<String, Boolean> = emptyMap(), previousLinks: List<String> = emptyList(), cachedWebsites: Map<String, String> = emptyMap(), retainExistingNodes: Boolean = false): SubscriptionDownload {
         val urls = SubscriptionConfig.links(rawUrl)
         require(selectedUrl == null || selectedUrl in urls) { "订阅链接不存在" }
         val route by lazy(::subscriptionRoute)
         var totalBytes = 0L
-        val sources = urls.mapIndexed { index, url ->
-            val source = if ((!downloadAll && selectedUrl == null) || (selectedUrl != null && url != selectedUrl)) {
-                val cached = cachedSources[url] ?: error("缺少机场节点缓存，请先更新该机场")
+        val sources = linkedMapOf<String, SubscriptionDownload>()
+        for ((index, url) in urls.withIndex()) {
+            val downloading = selectedUrl == null || url == selectedUrl
+            val source = if (downloading) {
+                try {
+                    downloadSubscriptionSource(url, route)
+                } catch (error: Exception) {
+                    if (urls.size == 1) throw error
+                    error("第 ${index + 1} 个订阅下载失败：${error.message ?: "连接失败"}；原配置已保留")
+                }
+            } else {
+                // The other cards may not have been updated yet.
+                val cached = cachedSources[url] ?: continue
                 SubscriptionDownload(cached.toByteArray(Charsets.UTF_8), cachedUserInfos[url], website = cachedWebsites[url])
-            } else try {
-                downloadSubscriptionSource(url, route)
-            } catch (error: Exception) {
-                if (urls.size == 1) throw error
-                error("第 ${index + 1} 个订阅下载失败：${error.message ?: "连接失败"}；原配置已保留")
             }
             totalBytes += source.bytes.size
             require(totalBytes <= MAX_CONFIG_BYTES) { "订阅总内容超过 8 MB" }
-            // Cache original nodes before applying local Host or chain overrides.
-            source.copy(bytes = SubscriptionConfig.mergeSources(listOf(source.bytes.toString(Charsets.UTF_8)))
-                .toByteArray(Charsets.UTF_8))
-        }
-        val merged = SubscriptionConfig.mergeSources(sources.mapIndexed { index, source ->
-            val content = source.bytes.toString(Charsets.UTF_8)
-            val dnsRoute = if (resolveDomains[urls[index]] == true) {
+            val normalized = SubscriptionConfig.mergeSources(listOf(source.bytes.toString(Charsets.UTF_8)))
+            val dnsRoute = if (downloading && resolveDomains[url] == true) {
                 runCatching { route ?: SubscriptionNetwork.systemRoute }.getOrNull()
             } else null
-            if (dnsRoute == null) content else NodeDomainResolver.resolve(content, dnsRoute::lookup)
-        })
+            val effective = if (dnsRoute == null) normalized else NodeDomainResolver.resolve(normalized, dnsRoute::lookup)
+            sources[url] = source.copy(bytes = effective.toByteArray(Charsets.UTF_8))
+        }
+        val contents = sources.mapValues { (_, source) -> source.bytes.toString(Charsets.UTF_8) }
+        val merged = SubscriptionConfig.mergeSources(contents.values.toList())
         return SubscriptionDownload(
-            buildSubscriptionConfig(merged.toByteArray(Charsets.UTF_8), previousConfig, previousLinks, urls, retainExistingNodes),
-            sources.singleOrNull()?.userInfo,
-            urls.zip(sources.map { it.bytes.toString(Charsets.UTF_8) }).toMap(),
-            userInfos = urls.zip(sources).mapNotNull { (url, source) -> source.userInfo?.let { url to it } }.toMap(),
-            websites = urls.zip(sources).mapNotNull { (url, source) -> source.website?.let { url to it } }.toMap(),
+            buildSubscriptionConfig(merged.toByteArray(Charsets.UTF_8), previousConfig, previousLinks, contents.keys.toList(), retainExistingNodes),
+            urls.singleOrNull()?.let { sources[it]?.userInfo },
+            contents,
+            userInfos = sources.mapNotNull { (url, source) -> source.userInfo?.let { url to it } }.toMap(),
+            websites = sources.mapNotNull { (url, source) -> source.website?.let { url to it } }.toMap(),
         )
     }
 

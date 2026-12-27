@@ -95,7 +95,7 @@ class ProxyVpnService : VpnService() {
         StartupLog.reset(this)
         StartupLog.append(this, "收到启动请求；ABI=${Build.SUPPORTED_ABIS.joinToString()}")
         try {
-            startForeground(NOTIFICATION_ID, buildNotification("正在启动 mihomo"))
+            startForeground(NOTIFICATION_ID, buildNotification(interfaceResources().getString(R.string.starting_mihomo)))
         } catch (error: Throwable) {
             lastError = "无法启动前台 VPN 服务：${error.message}"
             StartupLog.append(this, lastError.orEmpty())
@@ -210,7 +210,7 @@ class ProxyVpnService : VpnService() {
                     val manager = getSystemService(NotificationManager::class.java)
                     manager.notify(
                         NOTIFICATION_ID,
-                        buildNotification("运行配置：$activeConfigName"),
+                        buildNotification(interfaceResources().getString(R.string.running_profile, activeConfigName)),
                     )
                 }
             } catch (error: Throwable) {
@@ -463,7 +463,7 @@ class ProxyVpnService : VpnService() {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                "代理服务",
+                interfaceResources().getString(R.string.proxy_service),
                 NotificationManager.IMPORTANCE_LOW,
             ),
         )

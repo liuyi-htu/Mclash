@@ -7,6 +7,7 @@ abstract interface class ProxyPlatformService {
   Future<void> saveCoreConnectionSettings(CoreConnectionSettings settings);
   Future<bool> isRunning();
   Future<ProxyStatus> getProxyStatus();
+  Future<({int? memoryBytes, double? cpuPercent})> getCoreResourceStats();
   Future<String> getDelayResults();
   Future<void> setDelayResults(String json);
   Future<List<String>> getProxyGroupOrder();
@@ -45,13 +46,6 @@ abstract interface class ProxyPlatformService {
     Map<String, String>? subscriptionNames,
     Map<String, bool>? subscriptionResolveDomains,
   });
-  Future<List<ConfigProfile>> updateSubscription({
-    required String id,
-    required String name,
-    required String url,
-    Map<String, String>? subscriptionNames,
-    Map<String, bool>? subscriptionResolveDomains,
-  });
   Future<List<ConfigProfile>> editSubscriptionAirport(String id,
       {String? oldUrl,
       String? name,
@@ -59,7 +53,6 @@ abstract interface class ProxyPlatformService {
       List<String>? order,
       bool? resolveDomains});
   Future<List<ConfigProfile>> refreshSubscription(String id, {String? url});
-  Future<SubscriptionUrlTestResult> testSubscriptionUrl(String id);
   Future<bool> getDebugLoggingEnabled();
   Future<void> setDebugLoggingEnabled(bool enabled);
   Future<String> getCoreMemoryProfile();

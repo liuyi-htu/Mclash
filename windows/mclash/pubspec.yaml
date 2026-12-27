@@ -34,3 +34,7 @@ flutter:
     - assets/default-config.yaml
     - assets/dashboard/
     - assets/dashboard/assets/
+  fonts:
+    - family: CountryFlags
+      fonts:
+        - asset: assets/dashboard/assets/NotoColorEmoji-flagsonly-CWWDk9km.ttf

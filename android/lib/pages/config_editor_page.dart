@@ -1,3 +1,4 @@
+import '../shared/interface_strings.dart';
 import '../shared/runtime_config_display.dart';
 import '../shared/page_visibility.dart';
 import '../shared/dialog_typography.dart';
@@ -223,14 +224,14 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
       context: context,
       builder: (context) => DialogTypography(
           child: AlertDialog(
-        title: Text('跳转到行（1–$_lineCount）'),
+        title: UiText('跳转到行（1–$_lineCount）'),
         shape: pulseDialogShape(context, radius: 20),
         content: TextField(
             controller: input,
             autofocus: true,
             keyboardType: TextInputType.number,
             decoration: InputDecoration(
-                labelText: '行号',
+                labelText: context.tr('行号'),
                 filled: true,
                 contentPadding: const EdgeInsets.all(16),
                 border: OutlineInputBorder(
@@ -239,10 +240,11 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                     borderSide: BorderSide.none))),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              onPressed: () => Navigator.pop(context),
+              child: const UiText('取消')),
           TextButton(
               onPressed: () => Navigator.pop(context, int.tryParse(input.text)),
-              child: const Text('跳转'))
+              child: const UiText('跳转'))
         ],
       )),
     );
@@ -301,7 +303,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
           onChanged: (_) => _findMatch(reset: true),
           onSubmitted: (_) => _findMatch(),
           decoration: InputDecoration(
-              hintText: '搜索配置',
+              hintText: context.tr('搜索配置'),
               filled: true,
               isDense: true,
               contentPadding: const EdgeInsets.all(12),
@@ -316,18 +318,18 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                 '${_searchIndex < 0 ? 0 : _searchIndex + 1}/${_matches.length}',
                 style: Theme.of(context).textTheme.bodySmall)),
         IconButton(
-            tooltip: '上一个匹配',
+            tooltip: context.tr('上一个匹配'),
             visualDensity: VisualDensity.compact,
             onPressed:
                 _matches.isEmpty ? null : () => _findMatch(previous: true),
             icon: const Icon(Icons.keyboard_arrow_up, size: 20)),
         IconButton(
-            tooltip: '下一个匹配',
+            tooltip: context.tr('下一个匹配'),
             visualDensity: VisualDensity.compact,
             onPressed: _matches.isEmpty ? null : () => _findMatch(),
             icon: const Icon(Icons.keyboard_arrow_down, size: 20)),
         IconButton(
-            tooltip: '关闭搜索',
+            tooltip: context.tr('关闭搜索'),
             visualDensity: VisualDensity.compact,
             onPressed: () => setState(() => _searchVisible = false),
             icon: const Icon(Icons.close, size: 20)),
@@ -353,7 +355,8 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
           id: widget.profile.id, content: _controller.text);
       if (!mounted) return;
       setState(() => _dirty = false);
-      showTopSnackBar(context, const SnackBar(content: Text('配置已保存，下次启动代理生效')));
+      showTopSnackBar(
+          context, const SnackBar(content: UiText('配置已保存，下次启动代理生效')));
     } catch (error) {
       if (!mounted) return;
       setState(() => _error = errorNoticeSummary(errorNoticeDetails(error)));
@@ -369,16 +372,16 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
           context: context,
           builder: (context) => DialogTypography(
               child: AlertDialog(
-            title: const Text('放弃修改？'),
-            content: const Text('配置内容尚未保存，确定放弃修改吗？'),
+            title: const UiText('放弃修改？'),
+            content: const UiText('配置内容尚未保存，确定放弃修改吗？'),
             actions: [
               TextButton(
                 onPressed: () => Navigator.pop(context, false),
-                child: const Text('继续编辑'),
+                child: const UiText('继续编辑'),
               ),
               FilledButton(
                 onPressed: () => Navigator.pop(context, true),
-                child: const Text('放弃修改'),
+                child: const UiText('放弃修改'),
               ),
             ],
           )),
@@ -400,7 +403,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
         appBar: AppBar(
           title: Row(children: [
             Expanded(
-                child: Text(
+                child: UiText(
                     _runtimeContent
                         ? '当前运行配置'
                         : _readOnly
@@ -409,15 +412,15 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis)),
             if (_runtimeContent)
-              const Padding(
+              Padding(
                   padding: EdgeInsets.only(left: 6),
                   child: Tooltip(
-                      message: '只读',
+                      message: context.tr('只读'),
                       child: Icon(Icons.lock_outline, size: 18))),
           ]),
           actions: [
             IconButton(
-              tooltip: _showLineNumbers ? '隐藏行号' : '显示行号',
+              tooltip: context.tr(_showLineNumbers ? '隐藏行号' : '显示行号'),
               icon: Icon(Icons.numbers,
                   color: _showLineNumbers
                       ? Theme.of(context).colorScheme.primary
@@ -428,10 +431,10 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
             ),
             IconButton(
                 onPressed: _loading ? null : _jumpToLine,
-                tooltip: '跳转到行',
+                tooltip: context.tr('跳转到行'),
                 icon: const Icon(Icons.format_list_numbered)),
             PopupMenuButton<String>(
-              tooltip: '更多操作',
+              tooltip: context.tr('更多操作'),
               enabled: !_loading,
               onSelected: (value) async {
                 if (value == 'search') {
@@ -441,12 +444,12 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                       ClipboardData(text: _controller.text));
                   if (!context.mounted) return;
                   showTopSnackBar(
-                      context, const SnackBar(content: Text('配置已复制')));
+                      context, const SnackBar(content: UiText('配置已复制')));
                 }
               },
               itemBuilder: (_) => const [
-                PopupMenuItem(value: 'search', child: Text('搜索配置')),
-                PopupMenuItem(value: 'copy', child: Text('复制全文')),
+                PopupMenuItem(value: 'search', child: UiText('搜索配置')),
+                PopupMenuItem(value: 'copy', child: UiText('复制全文')),
               ],
             ),
             if (!_readOnly)
@@ -460,7 +463,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.save_outlined),
-                  label: const Text('保存'),
+                  label: const UiText('保存'),
                 ),
               ),
           ],
@@ -482,7 +485,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                         const SizedBox(height: 8)
                       ],
                       if (_error != null) ...[
-                        Text(
+                        UiText(
                           _error!,
                           style: TextStyle(
                             color: Theme.of(context).colorScheme.error,
@@ -500,7 +503,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage>
                       ),
                       Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: Text(
+                          child: UiText(
                               '第 $_currentLine 行，第 $_currentColumn 列 · 共 $_lineCount 行',
                               style: Theme.of(context)
                                   .textTheme

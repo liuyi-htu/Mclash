@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestRuntimeNetworkSettingsPreservesRunningPreferences(t *testing.T) {
 	pending := map[string]any{
@@ -24,5 +27,22 @@ func TestRuntimeNetworkSettingsSupportsLegacyAndFalse(t *testing.T) {
 	current := runtimeNetworkSettings(map[string]any{"bypassLanEnabled": true, "runningBypassLanEnabled": false})
 	if current["bypassLanEnabled"] != false {
 		t.Fatal("explicit runtime false was lost")
+	}
+}
+
+func TestReadRuntimeNetworkSettingsUsesGeneratedTunMode(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := resolvePaths(dir, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.Settings, []byte(`{"runningNetworkMode":"proxy"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paths.Config, []byte("tun: {enable: true}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if mode := readRuntimeNetworkSettings(paths)["networkMode"]; mode != "tun" {
+		t.Fatalf("boot config enables TUN, resolved mode: %v", mode)
 	}
 }

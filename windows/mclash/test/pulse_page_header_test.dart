@@ -1,5 +1,4 @@
 import 'package:mclash/app_appearance.dart';
-import 'package:mclash/glass_style.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/pulse_dashboard.dart';
@@ -34,6 +33,7 @@ void main() {
                           appBar: pulseAppBar(context,
                               title: title,
                               badge: 'ROOT',
+                              hideTitle: true,
                               actions: withActions
                                   ? [
                                       IconButton(
@@ -113,33 +113,24 @@ void main() {
             onRefresh: () async {},
           ))));
       await tester.pump();
-      final button = find.descendant(
-          of: find.byKey(const ValueKey('service-toggle')),
-          matching: find.byType(IconButton));
+      final button = find.byKey(const ValueKey('service-toggle'));
       expect(
-          tester.widget<IconButton>(button).tooltip,
+          tester.widget<Semantics>(button).properties.label,
           state.$2
               ? '处理中'
               : state.$1
                   ? '停止服务'
                   : '启动服务');
-      expect(tester.widget<IconButton>(button).onPressed == null, state.$2);
+      expect(tester.widget<Semantics>(button).properties.enabled, !state.$2);
       expect(
           find.descendant(
               of: button, matching: find.byType(CircularProgressIndicator)),
           state.$2 ? findsOneWidget : findsNothing);
       final context = tester.element(button);
-      expect(
-          tester
-              .widget<Material>(find
-                  .descendant(
-                      of: find.byKey(const ValueKey('service-toggle')),
-                      matching: find.byType(Material))
-                  .first)
-              .color,
-          state.$1 && !state.$2
-              ? pulseGlassFill(context)
-              : Theme.of(context).colorScheme.surfaceContainerLow);
+      final card = tester
+          .widget<Container>(find.byKey(const ValueKey('service-status-card')));
+      expect((card.decoration as BoxDecoration).color,
+          Theme.of(context).colorScheme.surfaceContainerLow);
       if (!state.$2) await tester.tap(button);
     }
     expect(calls, 2);

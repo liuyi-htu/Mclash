@@ -1,3 +1,4 @@
+import '../shared/interface_strings.dart';
 import '../shared/config_menu_settings.dart';
 import '../shared/settings_sheet.dart';
 import '../shared/page_visibility.dart';
@@ -38,6 +39,7 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage>
     with WidgetsBindingObserver, RouteAware {
   final _service = NativeProxyService.instance;
+  NetworkSpeedTestController? _networkSpeedTest;
   final _configMenuPreferences = ConfigMenuPreferences();
   final _homeVisibilityPreferences = HomeVisibilityPreferences();
   final _panelVisibilityPreferences = PanelVisibilityPreferences();
@@ -129,6 +131,7 @@ class _HomePageState extends State<HomePage>
 
   @override
   void dispose() {
+    _networkSpeedTest?.dispose();
     _trafficTimer?.cancel();
     vpnRouteObserver.unsubscribe(this);
     _traffic.dispose();
@@ -376,7 +379,7 @@ class _HomePageState extends State<HomePage>
                   color: Theme.of(dialogContext).colorScheme.onPrimaryContainer,
                 ),
               ),
-              title: const Text('使用声明与合规承诺', textAlign: TextAlign.center),
+              title: const UiText('使用声明与合规承诺', textAlign: TextAlign.center),
               content: SizedBox(
                 width: double.maxFinite,
                 child: SingleChildScrollView(
@@ -384,7 +387,7 @@ class _HomePageState extends State<HomePage>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Text(
+                      const UiText(
                         '使用 Mclash 前，请认真阅读以下声明：',
                         style: TextStyle(fontWeight: FontWeight.w400),
                       ),
@@ -419,7 +422,7 @@ class _HomePageState extends State<HomePage>
                         value: confirmed,
                         contentPadding: EdgeInsets.zero,
                         controlAffinity: ListTileControlAffinity.leading,
-                        title: const Text(
+                        title: const UiText(
                           '我已阅读、理解并同意遵守以上声明',
                           style: TextStyle(fontWeight: FontWeight.w400),
                         ),
@@ -440,7 +443,7 @@ class _HomePageState extends State<HomePage>
                   onPressed: saving
                       ? null
                       : () => Navigator.of(dialogContext).pop(false),
-                  child: const Text('不同意并退出'),
+                  child: const UiText('不同意并退出'),
                 ),
                 FilledButton(
                   onPressed: !confirmed || saving
@@ -456,7 +459,7 @@ class _HomePageState extends State<HomePage>
                             setDialogState(() => saving = false);
                             showTopSnackBar(
                               dialogContext,
-                              SnackBar(content: Text('保存声明状态失败：$error')),
+                              SnackBar(content: UiText('保存声明状态失败：$error')),
                             );
                           }
                         },
@@ -465,7 +468,7 @@ class _HomePageState extends State<HomePage>
                           dimension: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('同意并继续'),
+                      : const UiText('同意并继续'),
                 ),
               ],
             )),
@@ -530,10 +533,14 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> _openNetworkTest() async {
+    final speedTest =
+        _networkSpeedTest ??= NetworkSpeedTestController(_service);
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) =>
-            NetworkTestPage(proxyRunning: _status != ProxyStatus.stopped),
+        builder: (_) => NetworkTestPage(
+          proxyRunning: _status != ProxyStatus.stopped,
+          speedTest: speedTest,
+        ),
       ),
     );
   }
@@ -637,7 +644,7 @@ class _HomePageState extends State<HomePage>
               }));
       if (saved == true && mounted) {
         showTopSnackBar(
-            context, const SnackBar(content: Text('设置已保存，下次启动代理生效')));
+            context, const SnackBar(content: UiText('设置已保存，下次启动代理生效')));
       }
     } catch (error) {
       if (mounted) _showError(error);
@@ -667,7 +674,7 @@ class _HomePageState extends State<HomePage>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
+                    UiText(
                       '开发者选项',
                       style: InterfaceTheme.isStandard(sheetContext)
                           ? Theme.of(sheetContext).textTheme.titleLarge
@@ -733,11 +740,11 @@ class _HomePageState extends State<HomePage>
                         }
                         showTopSnackBar(
                           context,
-                          const SnackBar(content: Text('开发者选项已关闭')),
+                          const SnackBar(content: UiText('开发者选项已关闭')),
                         );
                       },
                       icon: const Icon(Icons.close_rounded, size: 18),
-                      label: const Text('关闭开发者选项'),
+                      label: const UiText('关闭开发者选项'),
                     ),
                   ],
                 ),
@@ -792,7 +799,7 @@ class _HomePageState extends State<HomePage>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
+                    UiText(
                       '内核内存策略',
                       style: InterfaceTheme.isStandard(sheetContext)
                           ? Theme.of(sheetContext).textTheme.titleLarge
@@ -805,7 +812,7 @@ class _HomePageState extends State<HomePage>
                               ),
                     ),
                     const SizedBox(height: 6),
-                    Text(
+                    UiText(
                       '调整 Mihomo 内核 GC 与内存软上限，下次启动代理生效。',
                       style: Theme.of(sheetContext).textTheme.bodySmall,
                     ),
@@ -827,11 +834,11 @@ class _HomePageState extends State<HomePage>
                                   .colorScheme
                                   .onSurfaceVariant,
                         ),
-                        title: Text(
+                        title: UiText(
                           option.title,
                           style: Theme.of(sheetContext).textTheme.bodyMedium,
                         ),
-                        subtitle: Text(
+                        subtitle: UiText(
                           option.subtitle,
                           style: Theme.of(sheetContext).textTheme.bodySmall,
                         ),
@@ -857,7 +864,7 @@ class _HomePageState extends State<HomePage>
       _coreMemoryProfile.value = picked;
       showTopSnackBar(
         context,
-        const SnackBar(content: Text('内存策略已保存，下次启动代理生效')),
+        const SnackBar(content: UiText('内存策略已保存，下次启动代理生效')),
       );
     } catch (error) {
       if (mounted) _showError(error);
@@ -887,7 +894,7 @@ class _HomePageState extends State<HomePage>
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
+                    UiText(
                       '隐藏',
                       style: InterfaceTheme.isStandard(sheetContext)
                           ? Theme.of(sheetContext).textTheme.titleLarge
@@ -999,14 +1006,14 @@ class _HomePageState extends State<HomePage>
     return ListTile(
       leading: Icon(icon,
           size: 20, color: Theme.of(context).colorScheme.onSurfaceVariant),
-      title: Text(title,
+      title: UiText(title,
           style: Theme.of(context)
               .textTheme
               .bodyMedium
               ?.copyWith(fontSize: 14, fontWeight: FontWeight.w400)),
       subtitle: subtitle == null
           ? null
-          : Text(subtitle, style: Theme.of(context).textTheme.bodySmall),
+          : UiText(subtitle, style: Theme.of(context).textTheme.bodySmall),
       onTap: () async {
         if (dismissSheet) Navigator.of(context).pop();
         await onTap();
@@ -1097,7 +1104,7 @@ class _HomePageState extends State<HomePage>
       setState(() => _vpnTunnelSettings = settings);
       showTopSnackBar(
         context,
-        const SnackBar(content: Text('VPN 参数已保存，下次启动代理生效')),
+        const SnackBar(content: UiText('VPN 参数已保存，下次启动代理生效')),
       );
     } catch (error) {
       if (mounted) _showError(error);
@@ -1123,8 +1130,8 @@ class _HomePageState extends State<HomePage>
             builder: (dialogContext) => StatefulBuilder(
               builder: (dialogContext, setDialogState) => DialogTypography(
                   child: SettingsSheetContent(
-                title:
-                    Text('VPN 参数', style: pulseDialogTitleStyle(dialogContext)),
+                title: UiText('VPN 参数',
+                    style: pulseDialogTitleStyle(dialogContext)),
                 content: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -1180,7 +1187,7 @@ class _HomePageState extends State<HomePage>
                         validationMessage = null;
                       });
                     },
-                    child: const Text('恢复默认'),
+                    child: const UiText('恢复默认'),
                   ),
                   FilledButton(
                     style: FilledButton.styleFrom(
@@ -1210,7 +1217,7 @@ class _HomePageState extends State<HomePage>
                       }
                       Navigator.of(dialogContext).pop(true);
                     },
-                    child: const Text('保存'),
+                    child: const UiText('保存'),
                   ),
                 ],
               )),
@@ -1261,7 +1268,7 @@ class _HomePageState extends State<HomePage>
       context: context,
       builder: (dialogContext) => DialogTypography(
           child: SettingsSheetContent(
-        title: Text('关于', style: pulseDialogTitleStyle(dialogContext)),
+        title: UiText('关于', style: pulseDialogTitleStyle(dialogContext)),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1278,7 +1285,7 @@ class _HomePageState extends State<HomePage>
               ),
             ),
             const SizedBox(height: 8),
-            Text('版本：$version',
+            UiText('版本：$version',
                 style: Theme.of(dialogContext).textTheme.bodyMedium),
             const SizedBox(height: 12),
             const Row(
@@ -1287,7 +1294,7 @@ class _HomePageState extends State<HomePage>
                 Icon(Icons.code_rounded, size: 18),
                 SizedBox(width: 9),
                 Expanded(
-                  child: Text(
+                  child: UiText(
                     '本项目完全透明开源，构建脚本与完整源码均随发布包提供。',
                     style: TextStyle(fontSize: 14, height: 1.45),
                   ),
@@ -1295,7 +1302,7 @@ class _HomePageState extends State<HomePage>
               ],
             ),
             const SizedBox(height: 12),
-            const Text('开源地址',
+            const UiText('开源地址',
                 style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
             const SizedBox(height: 4),
             Semantics(
@@ -1328,7 +1335,7 @@ class _HomePageState extends State<HomePage>
       mode: LaunchMode.externalApplication,
     );
     if (!opened && mounted && dialogContext.mounted) {
-      showTopSnackBar(context, const SnackBar(content: Text('无法打开源码链接')));
+      showTopSnackBar(context, const SnackBar(content: UiText('无法打开源码链接')));
     }
   }
 
@@ -1348,7 +1355,7 @@ class _HomePageState extends State<HomePage>
     if (!mounted) return;
     setState(() => _developerModeEnabled = true);
     if (dialogContext.mounted) {
-      showTopSnackBar(context, const SnackBar(content: Text('开发者选项已启用')));
+      showTopSnackBar(context, const SnackBar(content: UiText('开发者选项已启用')));
     }
   }
 
@@ -1409,7 +1416,8 @@ class _HomePageState extends State<HomePage>
 
   void _settingsSavedNotice() {
     if (mounted && _status == ProxyStatus.running) {
-      showTopSnackBar(context, const SnackBar(content: Text('设置已保存，下次启动代理生效')));
+      showTopSnackBar(
+          context, const SnackBar(content: UiText('设置已保存，下次启动代理生效')));
     }
   }
 
@@ -1423,7 +1431,7 @@ class _HomePageState extends State<HomePage>
         builder: (_, status, child) => StatefulBuilder(
           builder: (dialogContext, setDialogState) => DialogTypography(
               child: SettingsSheetContent(
-            title: Text('调试日志', style: pulseDialogTitleStyle(dialogContext)),
+            title: UiText('调试日志', style: pulseDialogTitleStyle(dialogContext)),
             content: SizedBox(
               width: 400,
               child: Column(
@@ -1431,7 +1439,7 @@ class _HomePageState extends State<HomePage>
                 children: [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: Text('启用调试日志',
+                    title: UiText('启用调试日志',
                         style: Theme.of(dialogContext).textTheme.bodyMedium),
                     value: enabled,
                     onChanged: !_settingsEditable
@@ -1456,7 +1464,7 @@ class _HomePageState extends State<HomePage>
                         size: 20),
                     title: Text('Mclash.log',
                         style: Theme.of(dialogContext).textTheme.bodyMedium),
-                    subtitle: Text('服务启动、停止和控制日志',
+                    subtitle: UiText('服务启动、停止和控制日志',
                         style: Theme.of(dialogContext).textTheme.bodySmall),
                     onTap: () => Navigator.of(dialogContext).pop('Mclash.log'),
                   ),
@@ -1465,7 +1473,7 @@ class _HomePageState extends State<HomePage>
                     leading: const Icon(Icons.memory_rounded, size: 20),
                     title: Text('mihomo.log',
                         style: Theme.of(dialogContext).textTheme.bodyMedium),
-                    subtitle: Text('mihomo 内核运行日志',
+                    subtitle: UiText('mihomo 内核运行日志',
                         style: Theme.of(dialogContext).textTheme.bodySmall),
                     onTap: () => Navigator.of(dialogContext).pop('mihomo.log'),
                   ),
@@ -1478,7 +1486,7 @@ class _HomePageState extends State<HomePage>
                           const Icon(Icons.swap_vert_circle_outlined, size: 20),
                       title: Text('hev.log',
                           style: Theme.of(dialogContext).textTheme.bodyMedium),
-                      subtitle: Text('IPv4/IPv6 TUN 转发日志',
+                      subtitle: UiText('IPv4/IPv6 TUN 转发日志',
                           style: Theme.of(dialogContext).textTheme.bodySmall),
                       onTap: () => Navigator.of(dialogContext).pop('hev.log'),
                     )
@@ -1487,7 +1495,7 @@ class _HomePageState extends State<HomePage>
                       contentPadding: EdgeInsets.zero,
                       leading: const Icon(Icons.memory_rounded, size: 20),
                       title: const Text('supervisor.log'),
-                      subtitle: const Text('Root 代理守护进程日志'),
+                      subtitle: const UiText('Root 代理守护进程日志'),
                       onTap: () =>
                           Navigator.of(dialogContext).pop('supervisor.log'),
                     ),
@@ -1505,7 +1513,7 @@ class _HomePageState extends State<HomePage>
                     ? null
                     : () => Navigator.of(dialogContext).pop('clear'),
                 icon: const Icon(Icons.delete_outline, size: 20),
-                label: const Text('清除'),
+                label: const UiText('清除'),
               ),
             ],
           )),
@@ -1526,8 +1534,9 @@ class _HomePageState extends State<HomePage>
           context: context,
           builder: (dialogContext) => DialogTypography(
               child: SettingsSheetContent(
-            title: Text('清除调试日志', style: pulseDialogTitleStyle(dialogContext)),
-            content: const Text(
+            title:
+                UiText('清除调试日志', style: pulseDialogTitleStyle(dialogContext)),
+            content: const UiText(
               '将清空 App 启动日志、mihomo 日志和最近一次启动错误。'
               '此操作不会删除配置文件。',
               style: TextStyle(fontSize: 14, height: 1.45),
@@ -1540,7 +1549,7 @@ class _HomePageState extends State<HomePage>
                         .bodyMedium
                         ?.copyWith(fontSize: 14)),
                 onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const Text('取消'),
+                child: const UiText('取消'),
               ),
               FilledButton(
                 style: FilledButton.styleFrom(
@@ -1549,7 +1558,7 @@ class _HomePageState extends State<HomePage>
                         .bodyMedium
                         ?.copyWith(fontSize: 14)),
                 onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const Text('清除'),
+                child: const UiText('清除'),
               ),
             ],
           )),
@@ -1565,7 +1574,7 @@ class _HomePageState extends State<HomePage>
     try {
       await _service.clearDebugLogs();
       if (!mounted) return;
-      showTopSnackBar(context, const SnackBar(content: Text('调试日志已清除')));
+      showTopSnackBar(context, const SnackBar(content: UiText('调试日志已清除')));
     } catch (error) {
       if (!mounted) return;
       _showError(error);
@@ -1607,11 +1616,11 @@ class _HomePageState extends State<HomePage>
                 if (!dialogContext.mounted) return;
                 showTopSnackBar(
                   dialogContext,
-                  const SnackBar(content: Text('日志已复制')),
+                  const SnackBar(content: UiText('日志已复制')),
                 );
               },
               icon: const Icon(Icons.copy, size: 20),
-              label: const Text('复制'),
+              label: const UiText('复制'),
             ),
           ],
         )),
@@ -1855,7 +1864,7 @@ class _SettingsPage extends StatelessWidget {
         child: SwitchListTile.adaptive(
           contentPadding: switchPadding,
           minTileHeight: rowHeight,
-          title: Text(title,
+          title: UiText(title,
               style: settingLabelStyle,
               maxLines: 1,
               overflow: TextOverflow.ellipsis),
@@ -1921,7 +1930,7 @@ class _SettingsPage extends StatelessWidget {
                   ),
                 ],
               ]),
-              const PulseSectionLabel('外观'),
+              const PulseSectionLabel('界面'),
               PulseSettingsGroup(children: [
                 const AppearanceTile(),
               ]),
@@ -1981,7 +1990,7 @@ class _RecentsSwitchState extends State<_RecentsSwitch> {
         contentPadding:
             const EdgeInsets.symmetric(horizontal: PulseSettingsGroup.rowInset),
         minTileHeight: rowHeight,
-        title: Text('隐藏多任务卡片',
+        title: UiText('隐藏多任务卡片',
             style: settingLabelStyle,
             maxLines: 1,
             overflow: TextOverflow.ellipsis),
@@ -2039,7 +2048,7 @@ class _UsageNoticeItem extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
+                UiText(
                   title,
                   style: TextStyle(
                     fontWeight: FontWeight.w600,
@@ -2047,7 +2056,7 @@ class _UsageNoticeItem extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 3),
-                Text(
+                UiText(
                   body,
                   style: TextStyle(
                     height: 1.45,

@@ -1,3 +1,18 @@
 <resources>
     <string name="quick_settings_tile_label">Mclash</string>
+    <string name="proxy_service">Proxy service</string>
+    <string name="root_proxy_operations">Root proxy operations</string>
+    <string name="starting_mihomo">Starting Mihomo</string>
+    <string name="running_profile">Active profile: %1$s</string>
+    <string name="starting_root_proxy">Starting root proxy</string>
+    <string name="stopping_root_proxy">Stopping and cleaning up the root proxy</string>
+    <string name="select_profile_first">Add a profile first</string>
+    <string name="tile_profile_required">Add a profile in Mclash first</string>
+    <string name="tile_vpn_permission">Grant VPN permission first</string>
+    <string name="tile_unconfigured">%1$s, no profile</string>
+    <string name="tile_starting">%1$s, starting</string>
+    <string name="tile_stopping">%1$s, stopping</string>
+    <string name="tile_running">%1$s, running</string>
+    <string name="tile_stopped">%1$s, stopped</string>
+    <string name="tile_proxy_operation_failed">Could not change the proxy state. Open Mclash for details.</string>
 </resources>

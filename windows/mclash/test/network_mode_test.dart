@@ -22,7 +22,8 @@ void main() {
 
   tearDown(() => temporaryDirectory.delete(recursive: true));
 
-  test('defaults to proxy mode and switches both directions', () async {
+  test('generates TUN by default and preserves an explicit system proxy choice',
+      () async {
     final config = File('${temporaryDirectory.path}\\config.yaml');
     await config.writeAsString('''
 mixed-port: 7890
@@ -33,11 +34,11 @@ rules:
   - MATCH,DIRECT
 ''');
 
-    expect(await service.getNetworkMode(), NetworkMode.proxy);
+    expect(await service.getNetworkMode(), NetworkMode.tun);
     expect(await service.getIpv6Enabled(), isFalse);
     expect(await service.getBypassLanEnabled(), isTrue);
 
-    await service.setNetworkMode(NetworkMode.tun);
+    await service.setBypassLanEnabled(true);
     expect(await service.getNetworkMode(), NetworkMode.tun);
     var yaml = loadYaml(await config.readAsString()) as YamlMap;
     expect(yaml['tun']['enable'], isTrue);
@@ -66,6 +67,9 @@ rules:
     expect(yaml['tun']['route-exclude-address'], isEmpty);
     expect(yaml['ipv6'], isTrue);
     expect(yaml['dns']['ipv6'], isTrue);
+    final reopened =
+        WindowsProxyPlatformService(dataDir: temporaryDirectory.path);
+    expect(await reopened.getNetworkMode(), NetworkMode.proxy);
   });
 
   test(
@@ -138,10 +142,8 @@ rules:
     final runtimeContent = await File(
       '${temporaryDirectory.path}\\config.yaml',
     ).readAsString();
-    expect(runtimeContent, startsWith('# Mclash 代理组正则: {"测速":"^JP"}\n'));
-    expect(runtimeContent, isNot(contains('# Mclash 全局链路: ')));
-    expect(runtimeContent, isNot(contains('# Mclash 国内正则: ')));
-    expect(runtimeContent, contains('# Mclash 链式节点 1: {"JP":"wap"}'));
+    expect(runtimeContent.split('\n').where((line) => line.startsWith('#')),
+        ['# Mclash VMess HTTP/WS Host: ""']);
     final runtime = loadYaml(runtimeContent) as YamlMap;
     expect(runtime['dns']['nameserver-policy']['geosite:cn'], <String>[
       'https://doh.pub/dns-query',

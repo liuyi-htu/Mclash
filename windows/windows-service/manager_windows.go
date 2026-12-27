@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
@@ -15,10 +16,48 @@ import (
 )
 
 type statusResult struct {
-	Installed bool   `json:"installed"`
-	State     string `json:"state"`
-	MihomoPID int    `json:"mihomoPid"`
-	Message   string `json:"message"`
+	Installed   bool   `json:"installed"`
+	State       string `json:"state"`
+	MihomoPID   int    `json:"mihomoPid"`
+	Message     string `json:"message"`
+	MemoryBytes uint64 `json:"memoryBytes,omitempty"`
+	CPUTime     uint64 `json:"cpuTime100ns"`
+	CreatedAt   uint64 `json:"processCreatedAt,omitempty"`
+}
+
+func (result *statusResult) readCoreResources() {
+	// status-json runs as the desktop user, while Mihomo is owned by LocalSystem.
+	// The system snapshot exposes counters without opening that process.
+	const maxSnapshotSize = 32 << 20
+	for size := uint32(256 << 10); size <= maxSnapshotSize; {
+		buffer := make([]byte, size)
+		var used uint32
+		err := windows.NtQuerySystemInformation(windows.SystemProcessInformation,
+			unsafe.Pointer(&buffer[0]), size, &used)
+		if err == windows.STATUS_INFO_LENGTH_MISMATCH {
+			size = max(size*2, used)
+			continue
+		}
+		if err != nil || used > size {
+			return
+		}
+
+		entrySize := uint32(unsafe.Sizeof(windows.SYSTEM_PROCESS_INFORMATION{}))
+		for offset := uint32(0); used-offset >= entrySize; {
+			entry := (*windows.SYSTEM_PROCESS_INFORMATION)(unsafe.Pointer(&buffer[offset]))
+			if entry.UniqueProcessID == uintptr(result.MihomoPID) {
+				result.MemoryBytes = uint64(entry.WorkingSetSize)
+				result.CreatedAt = uint64(entry.CreateTime)
+				result.CPUTime = uint64(entry.KernelTime + entry.UserTime)
+				return
+			}
+			if entry.NextEntryOffset < entrySize || entry.NextEntryOffset > used-offset {
+				break
+			}
+			offset += entry.NextEntryOffset
+		}
+		return
+	}
 }
 
 func installService(paths appPaths) error {
@@ -266,6 +305,8 @@ func queryStatus(paths appPaths) statusResult {
 	result.Message = saved.Message
 	if result.State != "running" {
 		result.MihomoPID = 0
+	} else if result.MihomoPID > 0 {
+		result.readCoreResources()
 	}
 	return result
 }

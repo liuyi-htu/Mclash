@@ -332,61 +332,10 @@ class SubscriptionConfigTest {
         assertTrue(result.contains("# Mclash 链式节点 1: {\"上海\":\"wap\"}"))
         assertTrue(result.contains("# Mclash 链式节点 2: {\"KR\":\"front2\"}"))
         assertTrue(result.contains("# Mclash 后置链路 3: {\"back1\":\"US\"}"))
-        val runtime = SubscriptionConfig.runtimeMetadata(result)
-        assertFalse(runtime.contains("# Mclash 节点链路: "))
-        assertFalse(runtime.contains("# Mclash 链路设置: "))
-        assertTrue(runtime.contains("# Mclash 后置链路 3: "))
         val removed = SubscriptionConfig.build(template, source.replace("{name: KR, type: http}, ", ""), result)
         assertTrue(removed.contains("# Mclash 链式节点 2: {}"))
         val bad = previous.replace("\"frontTargets\":[\"KR\"]", "\"frontTargets\":[\"上海\"]")
         assertTrue(runCatching { SubscriptionConfig.build(template, source, bad) }.isFailure)
-    }
-
-    @Test fun runtimeMetadataFollowsMenuSectionsAndChainDirections() {
-        val metadata = """
-            # Mclash 代理组正则: {"测速":"^JP"}
-            # Mclash 链路设置: {"1":{"back":["A"]},"2":{"front":["B"]},"3":{"back":["C"]}}
-            # Mclash 节点链路 3: {"C":"JP"}
-            # Mclash 节点链路 1: {"A":"JP"}
-            # Mclash 链路代理组: {"Chain":["JP"]}
-            # Mclash HTTP/WS Host: "gw.alicdn.com"
-            # Mclash 节点链路 2: {"JP":"B"}
-            # Mclash 手动节点: ["A"]
-        """.trimIndent()
-        val nodes = listOf(metadata.lines()[7], metadata.lines()[5],
-            metadata.lines()[6].replace("节点链路", "链式节点"),
-            metadata.lines()[3].replace("节点链路", "后置链路"),
-            metadata.lines()[2].replace("节点链路", "后置链路"))
-        val groups = listOf(metadata.lines()[4], metadata.lines()[0])
-        for (groupsFirst in listOf(false, true)) {
-            val body = if (groupsFirst) "proxy-groups: []\nproxies: []\nrules: []\n" else "proxies: []\nproxy-groups: []\nrules: []\n"
-            val source = metadata + "\n" + body + "description: |\n  # Mclash HTTP/WS Host: literal text\n"
-            val result = SubscriptionConfig.runtimeMetadata("\uFEFF" + source.replace("\n", "\r\n"))
-            assertEquals(if (groupsFirst) groups + nodes else nodes + groups, result.lines().filter { it.startsWith("# Mclash ") })
-            assertEquals(Yaml().load<Any>(source), Yaml().load<Any>(result))
-            assertEquals(result, SubscriptionConfig.runtimeMetadata(result))
-        }
-    }
-
-    @Test fun runtimeMetadataConsolidatesFiltersAndKeepsEffectiveNodeChains() {
-        val source = """
-            # Mclash 全局链路: {"front":["wap"]}
-            # Mclash 节点链路: {"JP":"wap"}
-            # Mclash 国内正则: "北京"
-            # Mclash 国外正则: "JP"
-            # Mclash 代理组正则: {"🚀 国内":"old","🌍 国外":"old","测速":"^JP"}
-            proxies: [{name: wap, type: http}, {name: JP, type: http, dialer-proxy: wap}]
-            proxy-groups: [{name: 测速, type: select, proxies: [JP]}]
-        """.trimIndent()
-        val result = SubscriptionConfig.runtimeMetadata("\uFEFF" + source.replace("\n", "\r\n"))
-        assertTrue(result.contains("# Mclash 代理组正则: {\"🚀 国内\":\"北京\",\"🌍 国外\":\"JP\",\"测速\":\"^JP\"}\n"))
-        assertTrue(result.startsWith("# Mclash 链式节点 1: "))
-        assertFalse(result.contains("# Mclash 全局链路:"))
-        assertFalse(result.contains("# Mclash 国内正则:"))
-        assertFalse(result.contains("# Mclash 国外正则:"))
-        assertTrue(result.contains("# Mclash 链式节点 1: {\"JP\":\"wap\"}"))
-        assertEquals(Yaml().load<Any>(source), Yaml().load<Any>(result))
-        assertEquals(result, SubscriptionConfig.runtimeMetadata(result))
     }
 
     @Test fun refreshRetainsCustomRulesGroupsAndArbitraryFilters() {
@@ -575,7 +524,7 @@ class SubscriptionConfigTest {
         }
         assertEquals("/ws", ((nodes[1] as Map<*, *>)["ws-opts"] as Map<*, *>)["path"])
         for (i in 3..5) assertEquals(original[i], nodes[i])
-        assertTrue(text.contains("# Mclash HTTP/WS Host: \"new.example\""))
+        assertEquals("# Mclash VMess HTTP/WS Host: \"new.example\"", text.lineSequence().first())
     }
 
     @Test fun rejectsInvalidNodesAndFallsBackForMissingRegions() {
@@ -584,7 +533,7 @@ class SubscriptionConfigTest {
             "proxies: [{name: duplicate, type: ss}, {name: duplicate, type: ss}]")) {
             assertTrue(runCatching { SubscriptionConfig.build(template, source) }.isFailure)
         }
-        val filteredTemplate = template.replace("# Mclash 国外正则: \"\"", "# Mclash 国外正则: \"KR\"")
+        val filteredTemplate = "# Mclash 国外正则: \"KR\"\n$template"
         val result = Yaml().load<Map<String, Any>>(SubscriptionConfig.build(filteredTemplate,
             "proxies: [{name: 美国, type: ss}]"))
         val groups = result["proxy-groups"] as List<*>

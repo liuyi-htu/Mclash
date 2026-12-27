@@ -1,4 +1,5 @@
 import '../shared/yaml_paths.dart';
+import '../shared/subscription_host.dart' show normalizeSubscriptionHostComment;
 import 'package:flutter/services.dart';
 import '../core/core_connection_settings.dart';
 
@@ -155,32 +156,6 @@ class NativeProxyService {
         .toList(growable: false);
   }
 
-  Future<List<ConfigProfile>> updateSubscription({
-    required String id,
-    required String name,
-    required String url,
-    Map<String, String>? subscriptionNames,
-    Map<String, bool>? subscriptionResolveDomains,
-  }) async {
-    final result = await _channel.invokeListMethod<Object?>(
-          'updateSubscription',
-          <String, Object>{
-            'id': id,
-            'name': name,
-            'url': url,
-            if (subscriptionNames != null)
-              'subscriptionNames': subscriptionNames,
-            if (subscriptionResolveDomains != null)
-              'subscriptionResolveDomains': subscriptionResolveDomains
-          },
-        ) ??
-        const [];
-    return result
-        .whereType<Map<Object?, Object?>>()
-        .map(ConfigProfile.fromMap)
-        .toList(growable: false);
-  }
-
   Future<List<ConfigProfile>> editSubscriptionAirport(String id,
       {String? oldUrl,
       String? name,
@@ -247,7 +222,8 @@ class NativeProxyService {
           'saveConfigContent',
           <String, Object>{
             if (id != null) 'id': id,
-            'content': normalizeYamlPaths(content),
+            'content':
+                normalizeYamlPaths(normalizeSubscriptionHostComment(content)),
           },
         ) ??
         const [];
@@ -255,16 +231,6 @@ class NativeProxyService {
         .whereType<Map<Object?, Object?>>()
         .map(ConfigProfile.fromMap)
         .toList(growable: false);
-  }
-
-  Future<SubscriptionUrlTestResult> testSubscriptionUrl(String id) async {
-    final result = await _channel.invokeMapMethod<Object?, Object?>(
-      'testSubscriptionUrl',
-      <String, Object>{'id': id},
-    );
-    return SubscriptionUrlTestResult.fromMap(
-      result ?? const <Object?, Object?>{},
-    );
   }
 
   Future<ConfigInfo> selectConfig(String id) async {

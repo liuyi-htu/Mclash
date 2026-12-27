@@ -1,18 +1,20 @@
 import 'yaml_paths.dart';
 import 'core_connection_settings.dart';
 import 'node_domain_resolver.dart';
+import 'group_proxy_chain.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
 import 'subscription_config.dart';
 import 'bundled_dashboard.dart';
-import 'subscription_filter.dart';
-import 'config_management.dart'
+import 'subscription_host.dart'
     show
-        configGroupDefaultsVersionKey,
-        orderRuntimeMetadata,
-        runtimeConfigGroups;
+        normalizeSubscriptionHostComment,
+        readSubscriptionHost,
+        subscriptionHostComment;
+import 'config_management.dart'
+    show configGroupDefaultsVersionKey, runtimeConfigGroups;
 import 'config_rule.dart';
 import 'rule_provider_management.dart'
     show
@@ -20,7 +22,6 @@ import 'rule_provider_management.dart'
         referencedRuleProvidersInConfigMap,
         runtimeConfigProxyProviders,
         runtimeConfigRuleProviders;
-import 'proxy_chain.dart' show runtimeProxyChainComments;
 import 'subscription_links.dart';
 import 'subscription_network.dart';
 
@@ -288,6 +289,40 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   @override
   Future<bool> isRunning() async => (await _status())['state'] == 'running';
 
+  final _coreResourceClock = Stopwatch()..start();
+  ({int createdAt, int cpuTime, int elapsedMicros})? _coreResourceSample;
+
+  @override
+  Future<({int? memoryBytes, double? cpuPercent})>
+      getCoreResourceStats() async {
+    final snapshot = await _status();
+    final memory = snapshot['memoryBytes'] as int?;
+    final createdAt = snapshot['processCreatedAt'] as int?;
+    final cpuTime = snapshot['cpuTime100ns'] as int?;
+    final previous = _coreResourceSample;
+    final now = _coreResourceClock.elapsedMicroseconds;
+    double? cpuPercent;
+    if (createdAt != null && cpuTime != null) {
+      _coreResourceSample =
+          (createdAt: createdAt, cpuTime: cpuTime, elapsedMicros: now);
+      if (previous != null &&
+          previous.createdAt == createdAt &&
+          cpuTime >= previous.cpuTime &&
+          now > previous.elapsedMicros) {
+        final elapsedTicks = (now - previous.elapsedMicros) * 10;
+        cpuPercent = ((cpuTime - previous.cpuTime) *
+                100 /
+                elapsedTicks /
+                Platform.numberOfProcessors)
+            .clamp(0, 100)
+            .toDouble();
+      }
+    } else {
+      _coreResourceSample = null;
+    }
+    return (memoryBytes: memory, cpuPercent: cpuPercent);
+  }
+
   @override
   Future<ProxyStatus> getProxyStatus() async {
     final snapshot = await _status();
@@ -421,7 +456,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
     await _updateSettings({
       'runningProfileName':
           _stateMap(state, 'profileNames')[id]?.toString() ?? 'config.yaml',
-      'runningNetworkMode': state['networkMode'] ?? 'proxy',
+      'runningNetworkMode': _preferredNetworkMode(state).name,
       'runningBypassLanEnabled': state['bypassLanEnabled'] != false
     });
   }
@@ -483,10 +518,9 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
     final state = await _readSettings();
     final running = await isRunning();
     final mode = running && !_startingService
-        ? state['runningNetworkMode'] ?? state['networkMode']
-        : state['networkMode'];
-    final shouldEnable = running && mode != 'tun';
-    await _setSystemProxyEnabled(shouldEnable);
+        ? await _runningNetworkMode(state)
+        : _preferredNetworkMode(state);
+    await _setSystemProxyEnabled(running && mode == NetworkMode.proxy);
   }
 
   Future<void> _setSystemProxyEnabled(bool enabled) async {
@@ -565,11 +599,31 @@ public static class WinInetProxy {
     }
   }
 
+  NetworkMode _preferredNetworkMode(Map<String, dynamic> state) =>
+      state['networkMode'] == 'proxy' ? NetworkMode.proxy : NetworkMode.tun;
+
+  Future<NetworkMode> _runningNetworkMode(Map<String, dynamic> state) async {
+    try {
+      final config = loadYaml(await File(_configPath).readAsString());
+      if (config is Map && config['tun'] is Map) {
+        final enabled = config['tun']['enable'];
+        if (enabled is bool)
+          return enabled ? NetworkMode.tun : NetworkMode.proxy;
+      }
+    } on FileSystemException {
+      // The running snapshot remains available if the runtime file cannot be read.
+    } on YamlException {
+      // The running snapshot remains available if the file cannot be parsed.
+    }
+    return switch (state['runningNetworkMode'] ?? state['networkMode']) {
+      'tun' => NetworkMode.tun,
+      _ => NetworkMode.proxy,
+    };
+  }
+
   @override
   Future<NetworkMode> getNetworkMode() async =>
-      (await _readSettings())['networkMode'] == 'tun'
-          ? NetworkMode.tun
-          : NetworkMode.proxy;
+      _preferredNetworkMode(await _readSettings());
 
   @override
   Future<void> setNetworkMode(NetworkMode mode) async {
@@ -689,8 +743,7 @@ public static class WinInetProxy {
     final resolvedSource = source ?? File(_configPath);
     if (!await resolvedSource.exists()) return;
     final content = await resolvedSource.readAsString();
-    final mode =
-        state['networkMode'] == 'tun' ? NetworkMode.tun : NetworkMode.proxy;
+    final mode = _preferredNetworkMode(state);
     final preferences = _runtimePreferencesFromState(state);
     await _replaceConfig(
       File(_configPath),
@@ -740,9 +793,9 @@ public static class WinInetProxy {
       exists: exists,
       fileName: displayName ?? (exists ? 'config.yaml' : null),
       runtimeMode: (running
-              ? state['runningNetworkMode'] ?? state['networkMode']
-              : state['networkMode'])
-          ?.toString(),
+              ? await _runningNetworkMode(state)
+              : _preferredNetworkMode(state))
+          .name,
     );
   }
 
@@ -917,23 +970,13 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     bool bypassLanEnabled = true,
     CoreConnectionSettings? connection,
   }) {
-    final withoutGlobal = runtimeProxyChainComments(content);
-    final hasFilters = withoutGlobal.split('\n').any((line) =>
-        line.startsWith(groupFilterPrefix) ||
-        line.startsWith('# Mclash 国内正则: ') ||
-        line.startsWith('# Mclash 国外正则: '));
-    final normalized = hasFilters
-        ? writeSubscriptionFilters(
-            withoutGlobal, readSubscriptionFilters(withoutGlobal))
-        : withoutGlobal;
-    final secured = orderRuntimeMetadata(normalized, profileContent: content);
-    final document = loadYaml(secured);
+    final document = loadYaml(content);
     if (document is! YamlMap) {
       throw const FormatException('mihomo configuration must be a YAML map.');
     }
 
     try {
-      final editor = YamlEditor(secured);
+      final editor = YamlEditor(content);
       final rules = runtimeRules(document['rules']);
       if (rules != null) editor.update(['rules'], rules);
       final groups = runtimeConfigGroups(document['proxy-groups']);
@@ -1032,23 +1075,30 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           },
         );
       }
-      return normalizeYamlPaths('${editor.toString().trimRight()}\n');
+      return _runtimeYaml(applyGroupProxyChains(editor.toString()), content);
     } on AliasException {
-      return _runtimeConfigWithExpandedAliases(
+      final expanded = _runtimeConfigWithExpandedAliases(
         document,
         mode,
-        content: secured,
         ipv6Enabled: ipv6Enabled,
         bypassLanEnabled: bypassLanEnabled,
         connection: connection,
       );
+      return _runtimeYaml(applyGroupProxyChains(expanded), content);
     }
+  }
+
+  String _runtimeYaml(String content, String profile) {
+    final document = loadYaml(content) as YamlMap;
+    final editor = YamlEditor('{}')..update([], _plainYamlMap(document));
+    return normalizeYamlPaths(
+        '${subscriptionHostComment(readSubscriptionHost(profile))}\n'
+        '${editor.toString().trimRight()}\n');
   }
 
   String _runtimeConfigWithExpandedAliases(
     YamlMap document,
     NetworkMode mode, {
-    required String content,
     required bool ipv6Enabled,
     required bool bypassLanEnabled,
     CoreConnectionSettings? connection,
@@ -1136,12 +1186,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
     final editor = YamlEditor('{}');
     editor.update(const <Object>[], runtime);
-    final metadata = content
-        .split('\n')
-        .where((line) => line.startsWith('# Mclash '))
-        .map((line) => '${line.trimRight()}\n')
-        .join();
-    return normalizeYamlPaths('$metadata${editor.toString().trimRight()}\n');
+    return editor.toString();
   }
 
   Future<String> _runtimeConfigForCurrentMode(String content) async {
@@ -1149,7 +1194,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final preferences = _runtimePreferencesFromState(state);
     return _runtimeConfig(
       content,
-      state['networkMode'] == 'tun' ? NetworkMode.tun : NetworkMode.proxy,
+      _preferredNetworkMode(state),
       ipv6Enabled: preferences.ipv6Enabled,
       bypassLanEnabled: preferences.bypassLanEnabled,
       connection: preferences.connection,
@@ -1218,9 +1263,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           'runningProfileName': settings['runningProfileName'] ??
               _stateMap(settings, 'profileNames')[id]?.toString() ??
               'config.yaml',
-          'runningNetworkMode': settings['runningNetworkMode'] ??
-              settings['networkMode'] ??
-              'proxy',
+          'runningNetworkMode': (await _runningNetworkMode(settings)).name,
           'runningBypassLanEnabled': settings['runningBypassLanEnabled'] ??
               settings['bypassLanEnabled'] != false,
         });
@@ -1255,8 +1298,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       throw StateError('尚未选择配置，请先选择配置。');
     }
     final content = await File(_profilePath(id)).readAsString();
-    final name = _stateMap(state, 'profileNames')[id]?.toString() ?? id;
-    return '# 运行配置预览（当前启用：$name）\n${await _runtimeConfigForCurrentMode(content)}';
+    return _runtimeConfigForCurrentMode(content);
   }
 
   @override
@@ -1382,7 +1424,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
   Future<void> _replaceConfig(File target, String content) =>
       _serializeFileWrite(() async {
-        content = normalizeYamlPaths(content);
+        content = normalizeYamlPaths(normalizeSubscriptionHostComment(content));
         final temporary = _nextTempFile(target.path);
         try {
           await temporary.writeAsString(content, flush: true);
@@ -1432,17 +1474,18 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       final deletingRuntime = active == null ||
           deletingActive ||
           state['activeMihomoProfile'] == id;
-      if (deletingActive && !deletingDefault) {
-        throw StateError(
-          'Select another profile before deleting the active profile.',
-        );
-      }
+      final nextActive = deletingActive
+          ? (await getConfigs())
+              .where((profile) => profile.id != id)
+              .firstOrNull
+              ?.id
+          : active;
       final profile = File(_profilePath(id));
       final cache = _subscriptionCache(id);
       final runtime = File(_configPath);
       String? replacement;
-      if (deletingRuntime && !deletingActive && _profileMatchesCore(active)) {
-        final activeFile = File(_profilePath(active!));
+      if (deletingRuntime && _profileMatchesCore(nextActive)) {
+        final activeFile = File(_profilePath(nextActive!));
         if (await activeFile.exists()) {
           replacement = await _runtimeConfigForCurrentMode(
               await activeFile.readAsString());
@@ -1480,12 +1523,12 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         'profileSubscriptionWebsites':
             _stateMap(state, 'profileSubscriptionWebsites')..remove(id),
         if (deletingDefault) 'defaultProfileDeleted': true,
-        if (deletingActive) 'activeProfile': null,
+        if (deletingActive) 'activeProfile': nextActive,
         if (deletingRuntime)
-          'activeMihomoProfile': replacement == null ? null : active,
+          'activeMihomoProfile': replacement == null ? null : nextActive,
       };
       await _updateSettings(changes);
-      return getConfigs();
+      return await getConfigs();
     } finally {
       _deletingConfig = false;
       _configWrites--;
@@ -1663,7 +1706,6 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       Map<String, String> cachedUserInfos = const {},
       Map<String, String> cachedWebsites = const {},
       Map<String, bool> resolveDomains = const {},
-      bool downloadAll = true,
       bool retainExistingNodes = false}) async {
     final links = subscriptionLinks(url);
     if (selectedUrl != null && !links.contains(selectedUrl)) {
@@ -1672,16 +1714,15 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final sources = <String, String>{};
     final userInfos = <String, String>{};
     final websites = <String, String>{};
-    final downloads = <_SubscriptionDownload>[];
     Future<SubscriptionNetwork>? network;
     Future<SubscriptionNetwork> route() => network ??= _subscriptionNetwork();
     var totalBytes = 0;
     for (var i = 0; i < links.length; i++) {
       final link = links[i];
-      if ((!downloadAll && selectedUrl == null) ||
-          (selectedUrl != null && link != selectedUrl)) {
+      final downloading = selectedUrl == null || link == selectedUrl;
+      if (!downloading) {
         final cached = cachedSources[link];
-        if (cached == null) throw StateError('缺少机场节点缓存，请先更新该机场');
+        if (cached == null) continue;
         sources[link] = cached;
         if (cachedUserInfos[link] != null) {
           userInfos[link] = cachedUserInfos[link]!;
@@ -1693,7 +1734,6 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         try {
           final download =
               await _downloadSubscriptionSource(link, await route());
-          downloads.add(download);
           sources[link] = download.content;
           if (download.subscriptionUserInfo != null) {
             userInfos[link] = download.subscriptionUserInfo!;
@@ -1708,32 +1748,23 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       }
       totalBytes += utf8.encode(sources[link]!).length;
       if (totalBytes > 16 * 1024 * 1024) throw StateError('订阅总内容超过 16 MB 限制');
-      // Cache original nodes before applying local Host or chain overrides.
-      sources[link] = mergeSubscriptionSources([sources[link]!]);
-    }
-    final effectiveSources = <String>[];
-    for (final link in links) {
-      effectiveSources.add(resolveDomains[link] == true
-          ? await resolveNodeDomains(sources[link]!, lookup: (host) async {
+      final normalized = mergeSubscriptionSources([sources[link]!]);
+      sources[link] = downloading && resolveDomains[link] == true
+          ? await resolveNodeDomains(normalized, lookup: (host) async {
               return (await route())
                   .lookup(host, endpoint: subscriptionDohEndpoint);
             })
-          : sources[link]!);
+          : normalized;
     }
     return _SubscriptionDownload(
       content: buildSubscriptionConfig(
         await getDefaultConfigContent(),
-        mergeSubscriptionSources(effectiveSources),
+        mergeSubscriptionSources(sources.values.toList()),
         previousConfig: previousConfig,
         previousLinks: previousLinks,
-        links: links,
+        links: sources.keys.toList(),
         retainExistingNodes: retainExistingNodes,
       ),
-      responseTimeMs:
-          downloads.fold(0, (sum, download) => sum + download.responseTimeMs),
-      statusCode: downloads.isEmpty ? 200 : downloads.last.statusCode,
-      contentType: downloads.isEmpty ? null : downloads.last.contentType,
-      contentLength: totalBytes,
       subscriptionUserInfo: links.length == 1 ? userInfos[links.single] : null,
       sources: sources,
       subscriptionInfos: userInfos,
@@ -1756,7 +1787,6 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           'application/yaml, text/yaml, text/plain, */*',
         );
         request.headers.set(HttpHeaders.userAgentHeader, 'clash.meta');
-        final stopwatch = Stopwatch()..start();
         final response = await request.close().timeout(subscriptionIdleTimeout);
         final bytes = <int>[];
         await for (final chunk in response.timeout(subscriptionIdleTimeout)) {
@@ -1765,8 +1795,6 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             throw StateError('订阅内容超过 16 MB 限制。');
           }
         }
-        stopwatch.stop();
-        final contentType = response.headers.contentType?.mimeType;
         if (response.statusCode < 200 || response.statusCode >= 300) {
           throw HttpException('订阅服务器返回 HTTP ${response.statusCode}。', uri: uri);
         }
@@ -1785,10 +1813,6 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         }
         return _SubscriptionDownload(
           content: content,
-          responseTimeMs: stopwatch.elapsedMilliseconds,
-          statusCode: response.statusCode,
-          contentType: contentType,
-          contentLength: bytes.length,
           subscriptionUserInfo: response.headers.value('subscription-userinfo'),
           website:
               response.headers['profile-web-page-url']?.firstOrNull?.trim(),
@@ -1909,8 +1933,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     if (cleanName.isEmpty) throw ArgumentError('请输入订阅名称。');
     final cleanUrl = normalizeSubscriptionLinks(url);
     final resolutions = subscriptionResolveDomains ?? const <String, bool>{};
-    final download =
-        await _downloadSubscription(cleanUrl, resolveDomains: resolutions);
+    final content = await getDefaultConfigContent();
     final id = _newSubscriptionId();
     await _requireConfigEditable();
     final state = await _readSettings();
@@ -1922,78 +1945,14 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         Map<String, String>.from(
             _stateMap(state, 'profileSubscriptionNames')[id] as Map? ??
                 const {});
-    await _saveSubscription(
-        id,
-        download,
-        <String, dynamic>{
-          if (state['activeProfile'] == null) ...{
-            'activeProfile': id,
-            'activeMihomoProfile': id,
-            'coreType': 'mihomo',
-          },
-          'profileNames': names,
-          'profileTypes': types,
-          'profileUrls': urls,
-          'profileSubscriptionResolveDomains':
-              _stateMap(state, 'profileSubscriptionResolveDomains')
-                ..[id] = {
-                  for (final link in subscriptionLinks(cleanUrl))
-                    link: resolutions[link] ?? false
-                },
-          'profileSubscriptionNames':
-              _stateMap(state, 'profileSubscriptionNames')
-                ..[id] = {
-                  for (final link in subscriptionLinks(cleanUrl))
-                    if (airportNames.containsKey(link))
-                      link: airportNames[link]!.trim(),
-                },
-          'profileSubscriptionInfos':
-              _stateMap(state, 'profileSubscriptionInfos')
-                ..[id] = download.subscriptionInfos,
-          'profileSubscriptionWebsites':
-              _stateMap(state, 'profileSubscriptionWebsites')
-                ..[id] = download.subscriptionWebsites,
-          'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
-            ..[id] = download.subscriptionUserInfo,
-        },
-        creating: true);
-    return getConfigs();
-  }
-
-  @override
-  Future<List<ConfigProfile>> updateSubscription({
-    required String id,
-    required String name,
-    required String url,
-    Map<String, String>? subscriptionNames,
-    Map<String, bool>? subscriptionResolveDomains,
-  }) async {
-    await _requireConfigEditable();
-    final cleanName = name.trim();
-    if (cleanName.isEmpty) throw ArgumentError('请输入订阅名称。');
-    final state = await _readSettings();
-    if (_stateMap(state, 'profileTypes')[id] != 'subscription') {
-      throw StateError('所选配置不是机场订阅。');
-    }
-    final cleanUrl = normalizeSubscriptionLinks(url);
-    final resolutions = subscriptionResolveDomains ??
-        Map<String, bool>.from(
-            _stateMap(state, 'profileSubscriptionResolveDomains')[id] as Map? ??
-                const {});
-    final download = await _downloadSubscription(cleanUrl,
-        resolveDomains: resolutions,
-        previousLinks: subscriptionLinks(
-            _stateMap(state, 'profileUrls')[id]?.toString() ?? cleanUrl),
-        previousConfig: await _subscriptionContent(id));
-    await _requireConfigEditable();
-    final names = _stateMap(state, 'profileNames')..[id] = cleanName;
-    final urls = _stateMap(state, 'profileUrls')..[id] = cleanUrl;
-    final airportNames = subscriptionNames ??
-        Map<String, String>.from(
-            _stateMap(state, 'profileSubscriptionNames')[id] as Map? ??
-                const {});
-    await _saveSubscription(id, download, <String, dynamic>{
+    await _saveProfile(id, content, <String, dynamic>{
+      if (state['activeProfile'] == null) ...{
+        'activeProfile': id,
+        'activeMihomoProfile': id,
+        'coreType': 'mihomo',
+      },
       'profileNames': names,
+      'profileTypes': types,
       'profileUrls': urls,
       'profileSubscriptionResolveDomains':
           _stateMap(state, 'profileSubscriptionResolveDomains')
@@ -2007,14 +1966,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             if (airportNames.containsKey(link))
               link: airportNames[link]!.trim(),
         },
-      'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
-        ..[id] = download.subscriptionInfos,
-      'profileSubscriptionWebsites':
-          _stateMap(state, 'profileSubscriptionWebsites')
-            ..[id] = download.subscriptionWebsites,
-      'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
-        ..[id] = download.subscriptionUserInfo,
-    });
+    }, sources: const {});
     return getConfigs();
   }
 
@@ -2084,24 +2036,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       }
     }
     if (next.isEmpty) throw StateError('删除最后一个机场时请删除配置');
-    final download = await _downloadSubscription(
-      next.join('\n'),
-      previousLinks: links,
-      previousConfig: convertingLocal
-          ? await getConfigContent(id)
-          : await _subscriptionContent(id),
-      retainExistingNodes: convertingLocal,
-      selectedUrl: newUrl,
-      cachedSources: await _readSubscriptionCache(id),
-      cachedUserInfos: Map<String, String>.from(
-          _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ?? const {}),
-      cachedWebsites: Map<String, String>.from(
-          _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
-              const {}),
-      downloadAll: false,
-      resolveDomains: resolutions,
-    );
-    await _saveSubscription(id, download, {
+    final changes = <String, dynamic>{
       if (convertingLocal) 'profileTypes': types..[id] = 'subscription',
       'profileSubscriptionResolveDomains':
           _stateMap(state, 'profileSubscriptionResolveDomains')
@@ -2109,15 +2044,32 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       'profileUrls': _stateMap(state, 'profileUrls')..[id] = next.join('\n'),
       'profileSubscriptionNames': _stateMap(state, 'profileSubscriptionNames')
         ..[id] = names,
-      'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
-        ..[id] = download.subscriptionInfos,
-      'profileSubscriptionWebsites':
-          _stateMap(state, 'profileSubscriptionWebsites')
-            ..[id] = download.subscriptionWebsites,
-      'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
-        ..[id] = download.subscriptionUserInfo,
-    });
+      ..._subscriptionUsageForLinks(state, id, next),
+    };
+    if (convertingLocal) {
+      await _saveProfile(id, await getConfigContent(id), changes,
+          sources: const {}, requireRegistered: true);
+    } else {
+      await _requireConfigEditable();
+      await _updateSettings(changes);
+    }
     return getConfigs();
+  }
+
+  Map<String, dynamic> _subscriptionUsageForLinks(
+      Map<String, dynamic> state, String id, List<String> links) {
+    final infos = _stateMap(state, 'profileSubscriptionInfos');
+    final websites = _stateMap(state, 'profileSubscriptionWebsites');
+    Map<String, dynamic> retained(Map<String, dynamic> index) =>
+        Map<String, dynamic>.from(index[id] as Map? ?? const {})
+          ..removeWhere((link, _) => !links.contains(link));
+    final activeInfos = retained(infos);
+    return {
+      'profileSubscriptionInfos': infos..[id] = activeInfos,
+      'profileSubscriptionWebsites': websites..[id] = retained(websites),
+      'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
+        ..[id] = links.length == 1 ? activeInfos[links.single] : null,
+    };
   }
 
   @override
@@ -2130,15 +2082,19 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     }
     final storedUrl = _stateMap(state, 'profileUrls')[id]?.toString();
     if (storedUrl == null || storedUrl.isEmpty) throw StateError('订阅链接不存在。');
+    final cached = await _readSubscriptionCache(id);
     final download = await _downloadSubscription(storedUrl,
-        previousLinks: subscriptionLinks(storedUrl),
+        previousLinks: cached.isEmpty
+            ? subscriptionLinks(storedUrl)
+            : cached.keys.toList(),
+        retainExistingNodes:
+            cached.isEmpty && await _subscriptionCache(id).exists(),
         resolveDomains: Map<String, bool>.from(
             _stateMap(state, 'profileSubscriptionResolveDomains')[id] as Map? ??
                 const {}),
         previousConfig: await _subscriptionContent(id),
         selectedUrl: url,
-        cachedSources:
-            url == null ? const {} : await _readSubscriptionCache(id),
+        cachedSources: cached,
         cachedUserInfos: Map<String, String>.from(
             _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ??
                 const {}),
@@ -2146,49 +2102,26 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
                 const {}));
     await _requireConfigEditable();
+    final latest = await _readSettings();
+    if (_stateMap(latest, 'profileUrls')[id] != storedUrl) {
+      throw StateError('配置已变化，请重新更新订阅');
+    }
     await _saveSubscription(id, download, {
-      'profileSubscriptionInfos': _stateMap(state, 'profileSubscriptionInfos')
+      'profileSubscriptionInfos': _stateMap(latest, 'profileSubscriptionInfos')
         ..[id] = download.subscriptionInfos,
       'profileSubscriptionWebsites':
-          _stateMap(state, 'profileSubscriptionWebsites')
+          _stateMap(latest, 'profileSubscriptionWebsites')
             ..[id] = download.subscriptionWebsites,
-      'profileSubscriptionInfo': _stateMap(state, 'profileSubscriptionInfo')
+      'profileSubscriptionInfo': _stateMap(latest, 'profileSubscriptionInfo')
         ..[id] = download.subscriptionUserInfo
     });
     return getConfigs();
-  }
-
-  @override
-  Future<SubscriptionUrlTestResult> testSubscriptionUrl(String id) async {
-    final state = await _readSettings();
-    final url = _stateMap(state, 'profileUrls')[id]?.toString();
-    if (url == null || url.isEmpty) throw StateError('订阅链接不存在。');
-    try {
-      final result = await _downloadSubscription(url);
-      return SubscriptionUrlTestResult(
-        success: true,
-        responseTimeMs: result.responseTimeMs,
-        statusCode: result.statusCode,
-        contentLength: result.contentLength,
-        contentType: result.contentType,
-        message: '${subscriptionLinks(url).length} 个订阅链接有效，节点可合并。',
-      );
-    } catch (error) {
-      return SubscriptionUrlTestResult(
-        success: false,
-        message: error.toString().replaceFirst('Bad state: ', ''),
-      );
-    }
   }
 }
 
 class _SubscriptionDownload {
   const _SubscriptionDownload({
     required this.content,
-    required this.responseTimeMs,
-    required this.statusCode,
-    required this.contentLength,
-    required this.contentType,
     this.subscriptionUserInfo,
     this.sources = const {},
     this.subscriptionInfos = const {},
@@ -2197,10 +2130,6 @@ class _SubscriptionDownload {
   });
 
   final String content;
-  final int responseTimeMs;
-  final int statusCode;
-  final int contentLength;
-  final String? contentType;
   final String? subscriptionUserInfo;
   final Map<String, String> sources;
   final Map<String, String> subscriptionInfos;

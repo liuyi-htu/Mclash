@@ -20,7 +20,7 @@ func syncUserProxy(paths appPaths) error {
 		// Still restore any stale proxy backup left over from a prior crash/shutdown.
 		return restoreSystemProxy(paths.ProxyBackup)
 	}
-	settings := runtimeNetworkSettings(readSettings(paths))
+	settings := readRuntimeNetworkSettings(paths)
 	if settings["networkMode"] == "tun" {
 		return restoreSystemProxy(paths.ProxyBackup)
 	}

@@ -23,7 +23,10 @@ void main() {
   var vpnSettings = <String, Object>{};
   var bootAutoStart = false;
 
+  final dispatcher =
+      TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher;
   setUp(() {
+    dispatcher.localesTestValue = [const Locale('zh', 'CN')];
     running = false;
     developerModeEnabled = false;
     savedConnection = null;
@@ -83,6 +86,7 @@ void main() {
   });
 
   tearDown(() {
+    dispatcher.clearLocalesTestValue();
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });

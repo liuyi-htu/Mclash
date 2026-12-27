@@ -99,7 +99,7 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 			if stopping {
 				continue
 			}
-			settings := runtimeNetworkSettings(readSettings(h.paths))
+			settings := readRuntimeNetworkSettings(h.paths)
 			isTun := settings["networkMode"] == "tun"
 			if isTun || !h.probeControllerHealthy() {
 				h.logf("restarting mihomo after sleep/resume to recover network stack (tun=%t)", isTun)

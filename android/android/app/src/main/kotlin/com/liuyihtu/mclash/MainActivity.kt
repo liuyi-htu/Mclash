@@ -45,15 +45,17 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         appearanceChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mclash/appearance").apply {
             setMethodCallHandler { call, result ->
-                if (call.method != "getSystemAccentColor") {
-                    result.notImplemented()
-                } else {
-                    val accent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        getColor(android.R.color.system_accent1_500).toLong() and 0xFFFFFFFFL
-                    } else {
-                        null
+                when (call.method) {
+                    "getSystemAccentColor" -> {
+                        val accent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            getColor(android.R.color.system_accent1_500).toLong() and 0xFFFFFFFFL
+                        } else {
+                            null
+                        }
+                        result.success(accent)
                     }
-                    result.success(accent)
+                    "hasChineseInterfaceFont" -> result.success(hasChineseInterfaceFont())
+                    else -> result.notImplemented()
                 }
             }
         }
@@ -181,7 +183,6 @@ class MainActivity : FlutterActivity() {
                 "pickQrImage" -> pickQrImage(result)
                 "importConfigs" -> importConfigs(result)
                 "addSubscription" -> addSubscription(call, result)
-                "updateSubscription" -> updateSubscription(call, result)
                 "editSubscriptionAirport" -> editSubscriptionAirport(call, result)
                 "refreshSubscription" -> refreshSubscription(call, result)
                 "getRuntimeConfigContent" -> runAsync(result, "mclash-runtime-config") {
@@ -190,9 +191,7 @@ class MainActivity : FlutterActivity() {
                         check(runtime.isFile) { "运行配置尚未生成" }
                         runtime.readText(Charsets.UTF_8)
                     } else {
-                        val name = configStore.activeProfile()?.name ?: "未选择配置"
-                        "# 运行配置预览（当前启用：$name）\n" +
-                            UnifiedProxy.previewConfig(this, configStore.configFile)
+                        UnifiedProxy.previewConfig(this, configStore.configFile)
                     }
                 }
                 "getConfigContent" -> getConfigContent(call, result)
@@ -200,7 +199,6 @@ class MainActivity : FlutterActivity() {
                     configStore.defaultConfigContent()
                 }
                 "saveConfigContent" -> saveConfigContent(call, result)
-                "testSubscriptionUrl" -> testSubscriptionUrl(call, result)
                 "selectConfig" -> selectConfig(call, result)
                 "renameConfig" -> renameConfig(call, result)
                 "deleteConfig" -> deleteConfig(call, result)
@@ -427,17 +425,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun updateSubscription(call: MethodCall, result: MethodChannel.Result) {
-        requireConfigEditable()
-        val id = call.argument<String>("id") ?: error("配置 ID 不能为空")
-        val name = call.argument<String>("name") ?: error("订阅名称不能为空")
-        val url = call.argument<String>("url") ?: error("订阅链接不能为空")
-        runAsync(result, "mclash-update-subscription") {
-            configStore.updateSubscription(id, name, url, call.argument<Map<String, String>>("subscriptionNames"), call.argument<Map<String, Boolean>>("subscriptionResolveDomains"))
-            configStore.listMaps()
-        }
-    }
-
     private fun editSubscriptionAirport(call: MethodCall, result: MethodChannel.Result) {
         requireConfigEditable()
         val id = call.argument<String>("id") ?: error("配置 ID 不能为空")
@@ -471,11 +458,6 @@ class MainActivity : FlutterActivity() {
             configStore.saveContent(id, content)
             configStore.listMaps()
         }
-    }
-
-    private fun testSubscriptionUrl(call: MethodCall, result: MethodChannel.Result) {
-        val id = call.argument<String>("id") ?: error("配置 ID 不能为空")
-        runAsync(result, "mclash-test-subscription-url") { configStore.testSubscriptionUrl(id) }
     }
 
     private fun selectConfig(call: MethodCall, result: MethodChannel.Result) {
@@ -879,8 +861,12 @@ class MainActivity : FlutterActivity() {
 
     private fun startProxyFromTile() {
         runCatching { ProxyVpnService.start(this) }.onFailure { error ->
-            Toast.makeText(this, error.message, Toast.LENGTH_SHORT)
-                .apply { setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96) }
+            StartupLog.append(this, "Quick Settings: ${error.message}")
+            Toast.makeText(
+                this,
+                interfaceResources().getString(R.string.tile_proxy_operation_failed),
+                Toast.LENGTH_SHORT,
+            ).apply { setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96) }
                 .show()
         }
     }
@@ -896,7 +882,7 @@ class MainActivity : FlutterActivity() {
 
         val store = ConfigStore(this)
         if (!store.exists()) {
-            Toast.makeText(this, "请先添加配置", Toast.LENGTH_SHORT)
+            Toast.makeText(this, interfaceResources().getString(R.string.select_profile_first), Toast.LENGTH_SHORT)
                 .apply { setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96) }
                 .show()
             QuickSettingsTileUpdater.request(this)
@@ -909,7 +895,14 @@ class MainActivity : FlutterActivity() {
                     requireRootAccess()
                     ProxyTProxyService.start(this)
                 }.onFailure { error ->
-                    runOnUiThread { Toast.makeText(this, error.message, Toast.LENGTH_LONG).show() }
+                    StartupLog.append(this, "Quick Settings: ${error.message}")
+                    runOnUiThread {
+                        Toast.makeText(
+                            this,
+                            interfaceResources().getString(R.string.tile_proxy_operation_failed),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                    }
                 }
             }, "root-tile-start").start()
             return
@@ -1084,7 +1077,7 @@ class MainActivity : FlutterActivity() {
                 } else {
                     Toast.makeText(
                         this,
-                        "未获得 VPN 授权",
+                        interfaceResources().getString(R.string.tile_vpn_permission),
                         Toast.LENGTH_SHORT,
                     ).apply {
                         setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96)

@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 import 'package:yaml/yaml.dart';
 import 'dialog_typography.dart';
@@ -53,7 +54,7 @@ Future<void> showSubscriptionChanges(BuildContext context,
     context: context,
     builder: (dialogContext) => DialogTypography(
         child: AlertDialog(
-      title: Text(message),
+      title: UiText(message),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -66,11 +67,14 @@ Future<void> showSubscriptionChanges(BuildContext context,
               ('变动', changes.changed),
               ('删除', changes.deleted),
             ]) ...[
-              Text('${section.$1}（${section.$2.length}）',
+              Text(
+                  dialogContext.usesEnglish
+                      ? '${dialogContext.tr(section.$1)} (${section.$2.length})'
+                      : '${section.$1}（${section.$2.length}）',
                   style: Theme.of(dialogContext).textTheme.titleSmall),
               const SizedBox(height: 6),
               if (section.$2.isEmpty)
-                const Text('无')
+                const UiText('无')
               else
                 for (final name in section.$2)
                   Padding(
@@ -84,7 +88,7 @@ Future<void> showSubscriptionChanges(BuildContext context,
       actions: [
         FilledButton(
             onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('确定'))
+            child: const UiText('确定'))
       ],
     )),
   );

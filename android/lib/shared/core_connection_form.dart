@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'package:flutter/material.dart';
 import '../core/core_connection_settings.dart';
 
@@ -56,7 +57,8 @@ class _CoreConnectionFormState extends State<CoreConnectionForm> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                  Text('内核连接设置', style: Theme.of(context).textTheme.titleLarge),
+                  UiText('内核连接设置',
+                      style: Theme.of(context).textTheme.titleLarge),
                   const SizedBox(height: 16),
                   TextField(
                       controller: _controller,
@@ -92,13 +94,13 @@ class _CoreConnectionFormState extends State<CoreConnectionForm> {
                   if (_error != null)
                     Padding(
                         padding: const EdgeInsets.only(top: 12),
-                        child: Text(_error!,
+                        child: UiText(_error!,
                             style: TextStyle(
                                 color: Theme.of(context).colorScheme.error))),
                   const SizedBox(height: 16),
                   FilledButton(
                       onPressed: _saving ? null : _save,
-                      child: Text(_saving ? '正在保存…' : '保存')),
+                      child: UiText(_saving ? '正在保存…' : '保存')),
                 ]))),
       );
 }

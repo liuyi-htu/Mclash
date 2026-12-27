@@ -1,9 +1,12 @@
 #include "flutter_window.h"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
 #include <dwmapi.h>
+#include <dwrite.h>
 #include <winrt/Windows.UI.ViewManagement.h>
 
 #include "flutter/generated_plugin_registrant.h"
@@ -23,6 +26,47 @@ std::optional<int64_t> GetSystemAccentColor() {
     }
     return std::nullopt;
   }
+}
+
+std::optional<bool> HasChineseInterfaceFont() {
+  winrt::com_ptr<IDWriteFactory> factory;
+  if (FAILED(DWriteCreateFactory(
+          DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+          reinterpret_cast<IUnknown**>(factory.put())))) {
+    return std::nullopt;
+  }
+
+  winrt::com_ptr<IDWriteFontCollection> fonts;
+  if (FAILED(factory->GetSystemFontCollection(fonts.put(), TRUE))) {
+    return std::nullopt;
+  }
+
+  // Sample simplified Chinese characters from the interface. Different
+  // characters may be supplied by different system fallback font families.
+  constexpr std::array<UINT32, 10> characters = {
+      0x7B80, 0x4F53, 0x4E2D, 0x6587, 0x7F51,
+      0x7EDC, 0x8BBE, 0x7F6E, 0x89C4, 0x5219};
+  std::array<bool, characters.size()> present{};
+  std::size_t remaining = characters.size();
+  for (UINT32 index = 0; index < fonts->GetFontFamilyCount(); ++index) {
+    winrt::com_ptr<IDWriteFontFamily> family;
+    winrt::com_ptr<IDWriteFont> font;
+    if (FAILED(fonts->GetFontFamily(index, family.put())) ||
+        FAILED(family->GetFirstMatchingFont(
+            DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL,
+            DWRITE_FONT_STYLE_NORMAL, font.put()))) {
+      continue;
+    }
+    for (std::size_t i = 0; i < characters.size(); ++i) {
+      if (present[i]) continue;
+      BOOL found = FALSE;
+      if (SUCCEEDED(font->HasCharacter(characters[i], &found)) && found) {
+        present[i] = true;
+        if (--remaining == 0) return true;
+      }
+    }
+  }
+  return false;
 }
 }  // namespace
 
@@ -52,6 +96,15 @@ bool FlutterWindow::OnCreate() {
           flutter_controller_->engine()->messenger(), "mclash/appearance",
           &flutter::StandardMethodCodec::GetInstance());
   appearance_channel_->SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() == "hasChineseInterfaceFont") {
+      const auto available = HasChineseInterfaceFont();
+      if (available.has_value()) {
+        result->Success(flutter::EncodableValue(*available));
+      } else {
+        result->Success();
+      }
+      return;
+    }
     if (call.method_name() != "getSystemAccentColor") {
       result->NotImplemented();
       return;
@@ -98,6 +151,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
        message == WM_SETTINGCHANGE)) {
     appearance_channel_->InvokeMethod("systemAccentChanged", nullptr);
   }
+  if (message == WM_FONTCHANGE && flutter_controller_) {
+    flutter_controller_->engine()->ReloadSystemFonts();
+    if (appearance_channel_) {
+      appearance_channel_->InvokeMethod("systemFontsChanged", nullptr);
+    }
+  }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
     std::optional<LRESULT> result =
@@ -106,12 +165,6 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     if (result) {
       return *result;
     }
-  }
-
-  switch (message) {
-    case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
-      break;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

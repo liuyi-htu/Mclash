@@ -140,7 +140,10 @@ void main() {
   var trafficReads = 0;
   var statusReads = 0;
 
+  final dispatcher =
+      TestWidgetsFlutterBinding.ensureInitialized().platformDispatcher;
   setUp(() {
+    dispatcher.localesTestValue = [const Locale('zh', 'CN')];
     running = true;
     trafficReads = statusReads = 0;
     previous = HttpOverrides.current;
@@ -172,6 +175,7 @@ void main() {
   });
 
   tearDown(() {
+    dispatcher.clearLocalesTestValue();
     HttpOverrides.global = previous;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
@@ -335,7 +339,7 @@ void main() {
                 .crossAxisCount,
             2);
         final first = find.descendant(
-            of: find.byType(GridView), matching: find.text('Node A'));
+            of: find.byType(GridView), matching: find.text('🔗 Node A'));
         final second = find.descendant(
             of: find.byType(GridView), matching: find.text('Node B'));
         expect(tester.widget<Text>(first).style!.fontWeight, FontWeight.normal);

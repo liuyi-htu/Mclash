@@ -230,7 +230,9 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    await tester.tap(find.text('取消'));
+    tester.view.viewInsets = const FakeViewPadding();
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(4, 4));
     await tester.pumpAndSettle();
     expect(calls, 0);
     expect(find.byType(AlertDialog), findsNothing);

@@ -33,7 +33,12 @@ class MclashTileService : TileService() {
             if (ProxyVpnService.stopping || ProxyTProxyService.tileStopPending) return@Runnable
             if (UnifiedProxy.rootActive) {
                 runCatching { ProxyTProxyService.stop(this) }.onFailure { error ->
-                    Toast.makeText(this, error.message, Toast.LENGTH_SHORT).show()
+                    StartupLog.append(this, "Quick Settings: ${error.message}")
+                    Toast.makeText(
+                        this,
+                        interfaceResources().getString(R.string.tile_proxy_operation_failed),
+                        Toast.LENGTH_SHORT,
+                    ).show()
                 }
                 updateTileState()
                 return@Runnable
@@ -42,7 +47,7 @@ class MclashTileService : TileService() {
             if (!store.exists()) {
                 Toast.makeText(
                     this,
-                    "请先在 Mclash 中添加配置",
+                    interfaceResources().getString(R.string.tile_profile_required),
                     Toast.LENGTH_SHORT,
                 ).apply {
                     setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96)
@@ -65,7 +70,12 @@ class MclashTileService : TileService() {
             }
             if (VpnService.prepare(this) == null) {
                 runCatching { ProxyVpnService.start(this) }.onFailure { error ->
-                    Toast.makeText(this, error.message, Toast.LENGTH_SHORT)
+                    StartupLog.append(this, "Quick Settings: ${error.message}")
+                    Toast.makeText(
+                        this,
+                        interfaceResources().getString(R.string.tile_proxy_operation_failed),
+                        Toast.LENGTH_SHORT,
+                    )
                         .apply { setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96) }
                         .show()
                 }
@@ -74,7 +84,7 @@ class MclashTileService : TileService() {
             } else {
                 Toast.makeText(
                     this,
-                    "请完成一次 VPN 授权",
+                    interfaceResources().getString(R.string.tile_vpn_permission),
                     Toast.LENGTH_SHORT,
                 ).apply {
                     setGravity(Gravity.TOP or Gravity.CENTER_HORIZONTAL, 0, 96)
@@ -105,12 +115,13 @@ class MclashTileService : TileService() {
 
         tile.icon = Icon.createWithResource(this, R.drawable.ic_qs_clash)
         tile.label = label
+        val strings = interfaceResources()
         tile.contentDescription = when {
-            !hasConfig -> "$label，未配置"
-            stopping -> "$label，正在停止"
-            ProxyVpnService.starting || ProxyTProxyService.starting -> "$label，正在启动"
-            active -> "$label，已启动"
-            else -> "$label，已停止"
+            !hasConfig -> strings.getString(R.string.tile_unconfigured, label)
+            stopping -> strings.getString(R.string.tile_stopping, label)
+            ProxyVpnService.starting || ProxyTProxyService.starting -> strings.getString(R.string.tile_starting, label)
+            active -> strings.getString(R.string.tile_running, label)
+            else -> strings.getString(R.string.tile_stopped, label)
         }
         tile.state = when {
             !hasConfig || stopping -> Tile.STATE_UNAVAILABLE

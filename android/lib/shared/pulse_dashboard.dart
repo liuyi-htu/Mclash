@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -85,7 +86,7 @@ PreferredSizeWidget pulseAppBar(BuildContext context,
                           child: Row(children: [
                         if (showTitle)
                           Flexible(
-                              child: Text(title,
+                              child: Text(context.tr(title),
                                   key: const ValueKey('pulse-page-title'),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
@@ -418,7 +419,7 @@ class _MclashCollapsingHeader extends StatelessWidget {
                 child: Align(
                   alignment: titleAlignment,
                   child: Text(
-                    title,
+                    context.tr(title),
                     key: const ValueKey('pulse-page-title'),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -535,13 +536,13 @@ class PulseDashboard extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(statusLabel,
+                  UiText(statusLabel,
                       style: TextStyle(
                           fontSize: 19,
                           height: 1.45,
                           fontWeight: FontWeight.w600,
                           color: colors.primary)),
-                  Text(detail ?? 'Mihomo',
+                  UiText(detail ?? 'Mihomo',
                       style: Theme.of(context).textTheme.bodySmall,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis),
@@ -581,9 +582,9 @@ class PulseDashboard extends StatelessWidget {
         toggled: running,
         button: true,
         enabled: !busy,
-        label: actionLabel,
+        label: context.tr(actionLabel),
         child: Tooltip(
-          message: actionLabel,
+          message: context.tr(actionLabel),
           child: Container(
             key: const ValueKey('service-status-card'),
             decoration: BoxDecoration(
@@ -626,7 +627,7 @@ class PulseDashboard extends StatelessWidget {
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
+                                UiText(
                                   statusTitle,
                                   style: TextStyle(
                                     fontSize: 18.5,
@@ -639,7 +640,7 @@ class PulseDashboard extends StatelessWidget {
                                 ),
                                 if (version != null && version!.isNotEmpty) ...[
                                   const SizedBox(height: 2),
-                                  Text(
+                                  UiText(
                                     '版本：$version',
                                     style: TextStyle(
                                       fontSize: 12,
@@ -651,7 +652,7 @@ class PulseDashboard extends StatelessWidget {
                                   ),
                                 ],
                                 const SizedBox(height: 6),
-                                Text(
+                                UiText(
                                   detail ?? 'VPN',
                                   style: TextStyle(
                                     fontSize: 12,
@@ -707,7 +708,7 @@ class PulseDashboard extends StatelessWidget {
                   const SizedBox(height: 14),
                   Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: Text('运行模式',
+                      child: UiText('运行模式',
                           style: Theme.of(context).textTheme.bodySmall)),
                   const SizedBox(height: 8),
                   PulseModeControl(
@@ -805,9 +806,9 @@ class _PulseModeControlState extends State<PulseModeControl> {
     if (InterfaceTheme.isStandard(context)) {
       return SegmentedButton<String>(
         segments: const [
-          ButtonSegment(value: 'rule', label: Text('规则')),
-          ButtonSegment(value: 'global', label: Text('全局')),
-          ButtonSegment(value: 'direct', label: Text('直连')),
+          ButtonSegment(value: 'rule', label: UiText('规则')),
+          ButtonSegment(value: 'global', label: UiText('全局')),
+          ButtonSegment(value: 'direct', label: UiText('直连')),
         ],
         selected: widget.mode == null ? const <String>{} : {widget.mode!},
         emptySelectionAllowed: true,
@@ -876,7 +877,7 @@ class _PulseModeControlState extends State<PulseModeControl> {
                                 child: Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 4),
-                                  child: Text(
+                                  child: UiText(
                                     _labels[i],
                                     style: TextStyle(
                                       fontSize: 13,
@@ -980,7 +981,7 @@ class _CompactSpeedCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('网速', style: Theme.of(context).textTheme.bodySmall),
+            UiText('网速', style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 10),
             _CompactMetricRow(label: '上行', value: upload),
             const SizedBox(height: 8),
@@ -1014,7 +1015,7 @@ class _CoreResourceCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('资源占用', style: Theme.of(context).textTheme.bodySmall),
+            UiText('资源占用', style: Theme.of(context).textTheme.bodySmall),
             const SizedBox(height: 10),
             _CompactMetricRow(label: '内存', value: memory),
             const SizedBox(height: 8),
@@ -1057,7 +1058,7 @@ class _CompactMetricRow extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     return Row(
       children: [
-        Text(
+        UiText(
           label,
           style: TextStyle(
             fontSize: 13,
@@ -1114,7 +1115,7 @@ class _Speed extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final parts = value.trim().split(RegExp(r'\s+'));
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: Theme.of(context).textTheme.bodySmall),
+      UiText(label, style: Theme.of(context).textTheme.bodySmall),
       const SizedBox(height: 4),
       Text.rich(
           TextSpan(children: [
@@ -1138,7 +1139,7 @@ class _Speed extends StatelessWidget {
           overflow: TextOverflow.ellipsis),
       if (total != null) ...[
         const SizedBox(height: 4),
-        Text(total!,
+        UiText(total!,
             style: Theme.of(context).textTheme.bodySmall,
             maxLines: 1,
             overflow: TextOverflow.ellipsis),
@@ -1177,7 +1178,7 @@ class PulseNavigation extends StatelessWidget {
                 for (var i = 0; i < PulseBottomBar.labels.length; i++)
                   NavigationRailDestination(
                       icon: PulseIcon(PulseBottomBar.icons[i]),
-                      label: Text(PulseBottomBar.labels[i]))
+                      label: UiText(PulseBottomBar.labels[i]))
               ]),
         );
         final railGlass = !InterfaceTheme.isStandard(context) &&

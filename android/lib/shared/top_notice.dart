@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:async';
 import 'dart:ui' as ui;
 
@@ -51,7 +52,7 @@ void showTopSnackBar(BuildContext context, SnackBar snackBar) {
                       snackBar.action!.onPressed();
                       _removeNotice(entry);
                     },
-                    child: Text(snackBar.action!.label),
+                    child: UiText(snackBar.action!.label),
                   ),
                 ],
               ],
@@ -120,26 +121,27 @@ void showErrorNotice(BuildContext context, Object error) {
   showTopSnackBar(
     context,
     SnackBar(
-      content: Text(summary),
+      content: UiText(summary),
       duration: const Duration(seconds: 6),
       action: SnackBarAction(
-        label: '详情',
+        label: context.tr('详情'),
         onPressed: () {
           if (!context.mounted) return;
           showDialog<void>(
             context: context,
             builder: (dialogContext) => DialogTypography(
                 child: AlertDialog(
-              title: const Text('错误详情'),
-              content: SingleChildScrollView(child: SelectableText(details)),
+              title: const UiText('错误详情'),
+              content: SingleChildScrollView(
+                  child: SelectableText(dialogContext.tr(details))),
               actions: [
                 TextButton(
                     onPressed: () =>
                         Clipboard.setData(ClipboardData(text: details)),
-                    child: const Text('复制')),
+                    child: const UiText('复制')),
                 TextButton(
                   onPressed: () => Navigator.pop(dialogContext),
-                  child: const Text('确定'),
+                  child: const UiText('确定'),
                 ),
               ],
             )),

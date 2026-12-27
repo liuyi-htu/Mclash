@@ -1,3 +1,4 @@
+import '../shared/interface_strings.dart';
 import 'dart:typed_data';
 import '../shared/management_style.dart';
 import 'package:flutter/material.dart';
@@ -70,7 +71,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
       Navigator.of(context).pop(true);
       if (widget.proxyRunning) {
         showTopSnackBar(
-            context, const SnackBar(content: Text('分应用代理已保存，下次启动代理生效')));
+            context, const SnackBar(content: UiText('分应用代理已保存，下次启动代理生效')));
       }
     } catch (error) {
       if (!mounted) return;
@@ -87,7 +88,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
       final query = _query.toLowerCase();
       return app.label.toLowerCase().contains(query) ||
           app.packageName.toLowerCase().contains(query) ||
-          (app.isSystemApp && '系统应用'.contains(_query));
+          (app.isSystemApp && context.tr('系统应用').toLowerCase().contains(query));
     }).toList(growable: false);
     final filtered = <InstalledApp>[
       ...matching.where((app) => _selected.contains(app.packageName)),
@@ -96,7 +97,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('分应用代理', style: pulseDialogTitleStyle(context)),
+        title: UiText('分应用代理', style: pulseDialogTitleStyle(context)),
         actions: [
           Padding(
             padding: const EdgeInsets.only(right: 10),
@@ -114,7 +115,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.check_rounded, size: 19),
-              label: const Text('保存'),
+              label: const UiText('保存'),
             ),
           ),
         ],
@@ -164,12 +165,12 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
                             ButtonSegment<AppProxyMode>(
                               value: AppProxyMode.excludeSelected,
                               icon: Icon(Icons.block_outlined, size: 18),
-                              label: Text('选中的不代理'),
+                              label: UiText('选中的不代理'),
                             ),
                             ButtonSegment<AppProxyMode>(
                               value: AppProxyMode.onlySelected,
                               icon: Icon(Icons.check_circle_outline, size: 18),
-                              label: Text('仅代理选中的'),
+                              label: UiText('仅代理选中的'),
                             ),
                           ],
                           selected: {_mode},
@@ -200,7 +201,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
                     decoration:
                         managementFieldDecoration(context, '搜索应用').copyWith(
                       hintStyle: Theme.of(context).textTheme.bodySmall,
-                      hintText: '搜索应用名称、包名或“系统应用”',
+                      hintText: context.tr('搜索应用名称、包名或“系统应用”'),
                       prefixIcon: const Icon(Icons.search_rounded),
                       suffixIcon: _query.isEmpty
                           ? null
@@ -221,7 +222,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
                   padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
                   child: Row(
                     children: [
-                      Text(
+                      UiText(
                         '应用列表',
                         style: Theme.of(context)
                             .textTheme
@@ -230,7 +231,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
                                 fontSize: 14, fontWeight: FontWeight.w600),
                       ),
                       const Spacer(),
-                      Text(
+                      UiText(
                         '已选 ${_selected.length} 个',
                         style: TextStyle(
                           color: colors.onSurfaceVariant,
@@ -267,7 +268,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
                                 ?.copyWith(
                                     fontSize: 14, fontWeight: FontWeight.w400),
                           ),
-                          subtitle: Text(
+                          subtitle: UiText(
                             app.isSystemApp
                                 ? '系统应用 · ${app.packageName}'
                                 : app.packageName,

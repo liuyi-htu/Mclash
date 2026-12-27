@@ -143,9 +143,9 @@ void main() {
     final buttonRect = tester.getRect(find.byType(AddActionButton));
     final pageRect = tester.getRect(find.byType(Scaffold));
     expect(buttonRect.center.dx, greaterThan(700));
-    // Reserve navigation bar space independently of the button's size.
+    // A standalone management page has no bottom navigation bar.
     expect(pageRect.bottom - buttonRect.bottom,
-        closeTo(80 + kFloatingActionButtonMargin, 1));
+        closeTo(kFloatingActionButtonMargin, 1));
     await tester.tap(find.byTooltip('添加节点'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'bad');

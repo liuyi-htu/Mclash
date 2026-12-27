@@ -27,7 +27,7 @@ class ProxyTProxyService : Service() {
     override fun onCreate() {
         super.onCreate()
         getSystemService(NotificationManager::class.java).createNotificationChannel(
-            NotificationChannel("root-proxy", "Root 代理操作", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel("root-proxy", interfaceResources().getString(R.string.root_proxy_operations), NotificationManager.IMPORTANCE_LOW),
         )
         RootCoreProcess.initialize(this)
     }
@@ -42,7 +42,9 @@ class ProxyTProxyService : Service() {
         }
         val action = if (intent!!.action == ACTION_TOGGLE && tileActive(this)) ACTION_STOP else intent.action
         val stop = action == ACTION_STOP
-        startForeground(2, notification(if (stop) "正在停止并清理 Root 代理" else "正在启动 Root 代理"))
+        startForeground(2, notification(interfaceResources().getString(
+            if (stop) R.string.stopping_root_proxy else R.string.starting_root_proxy,
+        )))
         pending.incrementAndGet()
         try {
             if (stop) {

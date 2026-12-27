@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:mclash/interface_strings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/config_page.dart';
 import 'package:mclash/models.dart';
@@ -31,6 +33,18 @@ Map<String, Object> profile(int i, {bool active = false}) => {
     };
 
 void main() {
+  testWidgets('English translates the profile management hint', (tester) async {
+    final service = _Service(() => [profile(1, active: true)], (_) {});
+    await tester.pumpWidget(MaterialApp(
+      locale: const Locale('en'),
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      builder: (_, child) => InterfaceLanguageScope(child: child!),
+      home: ConfigPage(proxyRunning: false, service: service),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Local YAML · Tap to manage'), findsOneWidget);
+  });
+
   testWidgets('existing lone subscription without a selection shows airports',
       (tester) async {
     var profiles = [
@@ -188,7 +202,7 @@ void main() {
     expect(find.byKey(const ValueKey('toggle-config-stack')), findsNothing);
     expect(find.byKey(const ValueKey('config-profile-stack')), findsNothing);
     profiles = [profile(1), profile(2)];
-    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('config-profile-stack')), findsOneWidget);
     expect(find.text('配置1'), findsOneWidget);

@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
@@ -77,7 +78,7 @@ class _SettingsSheetFrameState extends State<_SettingsSheetFrame> {
                   }
                 : null,
             child: Semantics(
-              label: '下拉关闭',
+              label: context.tr('下拉关闭'),
               button: widget.dismissible,
               onTap: widget.dismissible
                   ? () => Navigator.of(context).maybePop()

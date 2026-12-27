@@ -1,3 +1,4 @@
+import 'interface_strings.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -169,7 +170,7 @@ class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
   Widget build(BuildContext context) {
     final available = _groups.values.any((icon) => icon.source == null);
     return Scaffold(
-      appBar: AppBar(title: const Text('代理组图标')),
+      appBar: AppBar(title: const UiText('代理组图标')),
       floatingActionButtonLocation: managementAddButtonLocation(context),
       floatingActionButton: _profile == null
           ? null
@@ -177,27 +178,27 @@ class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
               tooltip: '新增图标',
               onPressed: _busy || !available ? null : () => _edit()),
       body: ManagementBody(
+        loading: _busy,
         child: Column(
           children: [
-            if (_busy) const LinearProgressIndicator(),
             if (_error case final error?)
               Padding(
                 padding: const EdgeInsets.all(12),
-                child: Text(error,
+                child: UiText(error,
                     style:
                         TextStyle(color: Theme.of(context).colorScheme.error)),
               ),
             if (_profile == null && !_busy && _error == null)
               Expanded(
                   child: Center(
-                      child: Text(widget.profileId == null
+                      child: UiText(widget.profileId == null
                           ? '请先选用一份配置'
                           : '配置已删除或文件不存在')))
             else if (_profile != null &&
                 !_groups.values.any((icon) => icon.source != null))
               Expanded(
                   child: Center(
-                      child: Text(_groups.isEmpty ? '当前配置没有代理组' : '暂无代理组图标')))
+                      child: UiText(_groups.isEmpty ? '当前配置没有代理组' : '暂无代理组图标')))
             else
               Expanded(
                 child: ListView(
@@ -214,8 +215,8 @@ class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
                               child: ProxyGroupIcon(source: icon, size: 32),
                             ),
                             title: Tooltip(
-                              message: group.key,
-                              child: Text(group.key,
+                              message: context.proxyGroupLabel(group.key),
+                              child: Text(context.proxyGroupLabel(group.key),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: _mutedStyle(
@@ -229,7 +230,8 @@ class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
                             enabled: !_busy,
                             onTap: _busy ? null : () => _edit(group.key),
                             trailing: Tooltip(
-                              message: '${group.key} 图标开关',
+                              message: context.tr(
+                                  '${context.proxyGroupLabel(group.key)} 图标开关'),
                               child: Switch(
                                 value: group.value.enabled,
                                 onChanged: _busy
@@ -343,7 +345,7 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
             : null;
     return DialogTypography(
       child: AlertDialog(
-        title: Text(widget.originalGroup == null ? '新增图标' : '编辑图标',
+        title: UiText(widget.originalGroup == null ? '新增图标' : '编辑图标',
             style: pulseDialogTitleStyle(context)),
         shape: pulseDialogShape(context, radius: 20),
         content: SizedBox(
@@ -361,7 +363,8 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                     for (final group in widget.groups)
                       DropdownMenuItem(
                         value: group,
-                        child: Text(group, overflow: TextOverflow.ellipsis),
+                        child: Text(context.proxyGroupLabel(group),
+                            overflow: TextOverflow.ellipsis),
                       ),
                   ],
                   onChanged: _picking
@@ -371,8 +374,8 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                 const SizedBox(height: 12),
                 SegmentedButton<bool>(
                   segments: const [
-                    ButtonSegment(value: false, label: Text('图片链接')),
-                    ButtonSegment(value: true, label: Text('本地上传')),
+                    ButtonSegment(value: false, label: UiText('图片链接')),
+                    ButtonSegment(value: true, label: UiText('本地上传')),
                   ],
                   selected: {_upload},
                   onSelectionChanged: _picking
@@ -384,9 +387,9 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                 SegmentedButton<GroupIconPosition>(
                   segments: const [
                     ButtonSegment(
-                        value: GroupIconPosition.left, label: Text('左边显示')),
+                        value: GroupIconPosition.left, label: UiText('左边显示')),
                     ButtonSegment(
-                        value: GroupIconPosition.right, label: Text('右边显示')),
+                        value: GroupIconPosition.right, label: UiText('右边显示')),
                   ],
                   selected: {_position},
                   onSelectionChanged: _picking
@@ -398,7 +401,7 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                 if (_upload)
                   OutlinedButton(
                       onPressed: _picking ? null : _pick,
-                      child: Text(
+                      child: UiText(
                           _embedded == null
                               ? '选择图片'
                               : groupIconLabel(_embedded!),
@@ -429,7 +432,8 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(context), child: const Text('取消')),
+              onPressed: () => Navigator.pop(context),
+              child: const UiText('取消')),
           if (widget.originalGroup case final group?)
             TextButton(
                 style: TextButton.styleFrom(
@@ -444,9 +448,9 @@ class _GroupIconEditorState extends State<_GroupIconEditor> {
                             enabled: true,
                           )
                         )),
-                child: const Text('删除')),
+                child: const UiText('删除')),
           FilledButton(
-              onPressed: _picking ? null : _save, child: const Text('保存')),
+              onPressed: _picking ? null : _save, child: const UiText('保存')),
         ],
       ),
     );

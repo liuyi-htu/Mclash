@@ -1,8 +1,10 @@
+import 'interface_strings.dart';
 import 'dialog_typography.dart';
 import 'glass_style.dart';
 import 'settings_sheet.dart';
 import 'dart:io';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
@@ -18,8 +20,10 @@ ThemeData buildPulseTheme(
   Color? seedColor,
   bool systemColor = false,
   InterfaceStyle style = InterfaceStyle.material,
+  bool translucentBars = false,
 }) {
   final dark = brightness == Brightness.dark;
+  final fontFamily = Platform.isWindows ? 'Segoe UI' : 'sans-serif';
   final generated = systemColor && seedColor != null
       ? ColorScheme.fromSeed(
           seedColor: seedColor,
@@ -63,7 +67,7 @@ ThemeData buildPulseTheme(
         InterfaceTheme(mclash: style == InterfaceStyle.mclash),
       ],
       colorScheme: colors,
-      fontFamily: Platform.isWindows ? 'Segoe UI' : 'Roboto',
+      fontFamily: fontFamily,
       fontFamilyFallback:
           Platform.isWindows ? const ['Microsoft YaHei UI'] : null);
   if (style == InterfaceStyle.material) {
@@ -90,38 +94,85 @@ ThemeData buildPulseTheme(
           color: colors.onSurface),
     ),
     appBarTheme: AppBarTheme(
-        backgroundColor: colors.surface,
+        backgroundColor: translucentBars
+            ? colors.surface.withValues(alpha: dark ? .72 : .68)
+            : colors.surface,
         foregroundColor: colors.onSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         titleTextStyle: TextStyle(
-            fontFamily: Platform.isWindows ? 'Segoe UI' : 'Roboto',
+            fontFamily: fontFamily,
             color: colors.onSurface,
             fontSize: 23,
             height: 1.45,
             fontWeight: FontWeight.w600,
             letterSpacing: -.5)),
+    canvasColor: translucentBars
+        ? colors.surfaceContainerLow.withValues(alpha: dark ? .82 : .80)
+        : colors.surfaceContainerLow,
     cardTheme: CardThemeData(
-        color: colors.surfaceContainerLow,
+        color: translucentBars
+            ? const Color(0xFFBEBEBE).withValues(alpha: dark ? .16 : .12)
+            : colors.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
-        elevation: 3,
-        shadowColor: const Color(0xFF828282).withValues(alpha: .2),
+        elevation: 0,
+        shadowColor: Colors.transparent,
         margin: EdgeInsets.zero,
         shape: RoundedRectangleBorder(
-            side: BorderSide(color: colors.outlineVariant),
+            side: BorderSide(
+                color: colors.outlineVariant.withValues(
+                    alpha: translucentBars ? (dark ? .7 : .85) : 1)),
             borderRadius: BorderRadius.circular(_materialCardRadius))),
+    popupMenuTheme: PopupMenuThemeData(
+        color: translucentBars
+            ? colors.surfaceContainerLow.withValues(alpha: dark ? .78 : .76)
+            : colors.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        elevation: translucentBars ? 0 : null,
+        shape: RoundedRectangleBorder(
+            side: BorderSide(
+                color: colors.outlineVariant.withValues(
+                    alpha: translucentBars ? (dark ? .75 : .85) : 1)),
+            borderRadius: BorderRadius.circular(14))),
+    dialogTheme: DialogThemeData(
+        backgroundColor: translucentBars
+            ? colors.surfaceContainerLow.withValues(alpha: dark ? .74 : .72)
+            : colors.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+            side: BorderSide(
+                color: colors.outlineVariant.withValues(
+                    alpha: translucentBars ? (dark ? .75 : .85) : 1)),
+            borderRadius: BorderRadius.circular(_materialCardRadius))),
+    bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: translucentBars
+            ? colors.surfaceContainerLow.withValues(alpha: dark ? .76 : .74)
+            : colors.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+            side: BorderSide(
+                color: colors.outlineVariant.withValues(
+                    alpha: translucentBars ? (dark ? .75 : .85) : 1)),
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(24)))),
     dividerTheme:
         DividerThemeData(color: colors.outlineVariant, thickness: 1, space: 1),
     iconTheme: IconThemeData(size: 20, color: colors.onSurfaceVariant),
     inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: colors.surfaceContainerLow,
+        fillColor: translucentBars
+            ? colors.surfaceContainerLow.withValues(alpha: dark ? .30 : .42)
+            : colors.surfaceContainerLow,
         border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(14),
             borderSide: BorderSide.none)),
     navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: colors.surfaceContainerLow,
+        backgroundColor: translucentBars
+            ? colors.surfaceContainerLow.withValues(alpha: dark ? .44 : .28)
+            : colors.surfaceContainerLow,
         indicatorColor:
             const Color(0xFFBEBEBE).withValues(alpha: dark ? .16 : .12),
         indicatorShape: RoundedRectangleBorder(
@@ -133,16 +184,6 @@ ThemeData buildPulseTheme(
         unselectedLabelTextStyle:
             TextStyle(color: colors.onSurfaceVariant, fontSize: 11)),
   );
-}
-
-Color pulsePanelCardColor(BuildContext context,
-    {bool selected = false, double unselectedTint = .65}) {
-  final colors = Theme.of(context).colorScheme;
-  if (selected) return pulseGlassFill(context);
-  return Theme.of(context).brightness == Brightness.dark
-      ? colors.surfaceContainerLow
-      : Color.lerp(
-          colors.surfaceContainerLow, colors.primaryContainer, unselectedTint)!;
 }
 
 RoundedRectangleBorder pulsePanelCardShape(BuildContext context,
@@ -170,26 +211,39 @@ Future<File?> appPreferenceFile(String filename) async {
   return directory == null ? null : File('$directory/$filename');
 }
 
+enum InterfaceLanguage {
+  system(null),
+  simplifiedChinese(Locale('zh', 'CN')),
+  english(Locale('en'));
+
+  const InterfaceLanguage(this.locale);
+  final Locale? locale;
+}
+
 class AppearanceController extends ChangeNotifier {
   AppearanceController({Future<File?> Function()? fileProvider})
       : _fileProvider =
             fileProvider ?? (() => appPreferenceFile('appearance.json'));
   final Future<File?> Function() _fileProvider;
-  static const defaultColor = Color(0xFF315F95);
+  static const defaultColor = Color(0xFF208840);
   static const fontSizeBaseline = 1.1;
   Color color = defaultColor;
   static const defaultColorMode = ThemeColorMode.system;
   ThemeColorMode colorMode = defaultColorMode;
   static const defaultStyle = InterfaceStyle.mclash;
+  static const defaultTranslucentBars = true;
   InterfaceStyle style = defaultStyle;
   Color? _systemColor;
   int _systemColorRequest = 0;
+  bool _hasChineseSystemFont = true;
+  int _systemFontRequest = 0;
 
   ThemeData themeFor(Brightness brightness) => buildPulseTheme(
         brightness,
         seedColor: colorMode == ThemeColorMode.system ? _systemColor : color,
         systemColor: colorMode == ThemeColorMode.system,
         style: style,
+        translucentBars: translucentBars,
       );
 
   static const systemColorChannel = OptionalMethodChannel('mclash/appearance');
@@ -212,7 +266,36 @@ class AppearanceController extends ChangeNotifier {
     }
   }
 
+  Locale? get interfaceLocale =>
+      language == InterfaceLanguage.system && !_hasChineseSystemFont
+          ? const Locale('en')
+          : language.locale;
+
+  Future<void> refreshSystemFontSupport() async {
+    final request = ++_systemFontRequest;
+    bool? supported;
+    try {
+      supported = await systemColorChannel
+          .invokeMethod<bool>('hasChineseInterfaceFont');
+    } on PlatformException {
+      return;
+    }
+    if (_disposed ||
+        request != _systemFontRequest ||
+        supported == null ||
+        supported == _hasChineseSystemFont) {
+      return;
+    }
+    _hasChineseSystemFont = supported;
+    if (language == InterfaceLanguage.system) notifyListeners();
+  }
+
   ThemeMode themeMode = ThemeMode.system;
+  InterfaceLanguage language = InterfaceLanguage.system;
+  bool floatingBottomBar = true;
+  bool savingFloatingBottomBar = false;
+  bool translucentBars = defaultTranslucentBars;
+  bool savingTranslucentBars = false;
   bool _disposed = false;
   @override
   void dispose() {
@@ -229,6 +312,16 @@ class AppearanceController extends ChangeNotifier {
       final data = jsonDecode(await file.readAsString()) as Map;
       final savedColor = data['color'];
       final savedMode = data['themeMode'];
+      language = InterfaceLanguage.values.firstWhere(
+        (entry) => entry.name == data['language'],
+        orElse: () => InterfaceLanguage.system,
+      );
+      floatingBottomBar = data['floatingBottomBar'] is bool
+          ? data['floatingBottomBar'] as bool
+          : true;
+      translucentBars = data['translucentBars'] is bool
+          ? data['translucentBars'] as bool
+          : defaultTranslucentBars;
       themeMode = ThemeMode.values.firstWhere(
         (mode) => mode.name == savedMode,
         orElse: () => ThemeMode.system,
@@ -251,12 +344,15 @@ class AppearanceController extends ChangeNotifier {
     }
   }
 
-  void preview({
-    Color? color,
-    ThemeColorMode? colorMode,
-    InterfaceStyle? style,
-    ThemeMode? themeMode,
-  }) {
+  void preview(
+      {Color? color,
+      ThemeColorMode? colorMode,
+      InterfaceStyle? style,
+      ThemeMode? themeMode,
+      bool? floatingBottomBar,
+      bool? translucentBars}) {
+    if (floatingBottomBar != null) this.floatingBottomBar = floatingBottomBar;
+    if (translucentBars != null) this.translucentBars = translucentBars;
     if (themeMode != null) this.themeMode = themeMode;
     if (color != null) this.color = color;
     this.colorMode =
@@ -265,12 +361,63 @@ class AppearanceController extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> setLanguage(InterfaceLanguage value) async {
+    if (value == language) return;
+    final previous = language;
+    language = value;
+    notifyListeners();
+    try {
+      await save();
+    } catch (_) {
+      if (language == value && !_disposed) {
+        language = previous;
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> setTranslucentBars(bool value) async {
+    if (savingTranslucentBars || value == translucentBars) return;
+    final previous = translucentBars;
+    savingTranslucentBars = true;
+    preview(translucentBars: value);
+    try {
+      await save();
+    } catch (_) {
+      translucentBars = previous;
+      rethrow;
+    } finally {
+      savingTranslucentBars = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
+  Future<void> setFloatingBottomBar(bool value) async {
+    if (savingFloatingBottomBar || value == floatingBottomBar) return;
+    final previous = floatingBottomBar;
+    savingFloatingBottomBar = true;
+    preview(floatingBottomBar: value);
+    try {
+      await save();
+    } catch (_) {
+      floatingBottomBar = previous;
+      rethrow;
+    } finally {
+      savingFloatingBottomBar = false;
+      if (!_disposed) notifyListeners();
+    }
+  }
+
   Future<void> save() {
     final data = jsonEncode({
       'color': color.toARGB32(),
       'colorMode': colorMode.name,
       'style': style.name,
-      'themeMode': themeMode.name
+      'themeMode': themeMode.name,
+      'language': language.name,
+      'floatingBottomBar': floatingBottomBar,
+      'translucentBars': translucentBars
     });
     final next = _writes.then((_) async {
       final file = await _fileProvider();
@@ -313,7 +460,7 @@ class AppearanceTextScaler extends TextScaler {
 
 const _interfaceStyles = {
   InterfaceStyle.mclash: 'Mclash',
-  InterfaceStyle.material: 'Material 3',
+  InterfaceStyle.material: 'Material',
 };
 
 const _displayModes = {
@@ -329,13 +476,13 @@ Future<void> _saveAppearance(
   } catch (_) {
     if (context.mounted) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('主题设置保存失败，请重试')));
+          .showSnackBar(const SnackBar(content: UiText('主题设置保存失败，请重试')));
     }
   }
 }
 
-class _AppearanceMenu<T> extends StatefulWidget {
-  const _AppearanceMenu({
+class SettingsDropdown<T> extends StatefulWidget {
+  const SettingsDropdown({
     super.key,
     required this.label,
     required this.value,
@@ -346,19 +493,20 @@ class _AppearanceMenu<T> extends StatefulWidget {
   final String label;
   final T value;
   final Map<T, String> options;
-  final ValueChanged<T> onSelected;
+  final ValueChanged<T>? onSelected;
 
   @override
-  State<_AppearanceMenu<T>> createState() => _AppearanceMenuState<T>();
+  State<SettingsDropdown<T>> createState() => _SettingsDropdownState<T>();
 }
 
-class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
+class _SettingsDropdownState<T> extends State<SettingsDropdown<T>> {
   bool _expanded = false;
 
   Future<void> _showOptions(double inset) async {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final standard = InterfaceTheme.isStandard(context);
+    final selectedColor = colors.primary;
     final anchor = context.findRenderObject()! as RenderBox;
     final overlay =
         Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
@@ -370,16 +518,30 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
     final position = anchor.localToGlobal(edge, ancestor: overlay);
     setState(() => _expanded = true);
     try {
+      final glass = !standard &&
+          (AppearanceScope.maybeOf(context)?.translucentBars ?? false);
+      final dark = theme.brightness == Brightness.dark;
       final selected = await showMenu<T>(
         context: context,
         position: RelativeRect.fromSize(position & Size.zero, overlay.size),
         constraints: standard
             ? null
             : const BoxConstraints(minWidth: 164, maxWidth: 240),
+        elevation: glass ? 0 : null,
         shape: standard
             ? null
-            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        color: standard ? null : colors.surfaceContainerLow,
+            : RoundedRectangleBorder(
+                side: glass
+                    ? BorderSide(
+                        color: colors.outlineVariant
+                            .withValues(alpha: dark ? .75 : .85))
+                    : BorderSide.none,
+                borderRadius: BorderRadius.circular(18)),
+        color: standard
+            ? null
+            : (glass
+                ? colors.surfaceContainerLow.withValues(alpha: dark ? .78 : .76)
+                : colors.surfaceContainerLow),
         surfaceTintColor: standard ? null : Colors.transparent,
         items: [
           for (final entry in widget.options.entries)
@@ -390,28 +552,28 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
                 selected: entry.key == widget.value,
                 child: Row(children: [
                   Expanded(
-                    child: Text(
+                    child: UiText(
                       entry.value,
                       style: (standard
                               ? theme.textTheme.labelLarge
                               : theme.textTheme.bodyMedium)
                           ?.copyWith(
                         color: entry.key == widget.value
-                            ? colors.primary
+                            ? selectedColor
                             : colors.onSurface,
                       ),
                     ),
                   ),
                   if (entry.key == widget.value)
                     Icon(Icons.check_rounded,
-                        size: standard ? 24 : 19, color: colors.primary),
+                        size: standard ? 24 : 19, color: selectedColor),
                 ]),
               ),
             ),
         ],
       );
       if (mounted && selected != null && selected != widget.value) {
-        widget.onSelected(selected);
+        widget.onSelected?.call(selected);
       }
     } finally {
       if (mounted) setState(() => _expanded = false);
@@ -422,34 +584,46 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final grouped =
+        context.dependOnInheritedWidgetOfExactType<_PulseSettingsScope>() !=
+            null;
+    final inset = grouped ? PulseSettingsGroup.rowInset : 0.0;
     final secondary = theme.textTheme.bodySmall?.copyWith(
       color: colors.onSurfaceVariant,
     );
-    final canOpen = !_expanded;
+    final canOpen = !_expanded && widget.onSelected != null;
     if (InterfaceTheme.isStandard(context)) {
       return ListTile(
-        title: Text(widget.label),
+        title: UiText(widget.label),
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(widget.options[widget.value]!,
+          UiText(widget.options[widget.value]!,
               style: theme.textTheme.bodyMedium
                   ?.copyWith(color: colors.onSurfaceVariant)),
           const SizedBox(width: 4),
           const Icon(Icons.arrow_drop_down),
         ]),
         onTap: canOpen ? () => _showOptions(0) : null,
+        enabled: widget.onSelected != null,
       );
     }
     return Ink(
       child: InkWell(
         borderRadius: BorderRadius.circular(12),
-        onTap: canOpen ? () => _showOptions(0) : null,
+        onTap: canOpen ? () => _showOptions(inset) : null,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
+          constraints: grouped
+              ? BoxConstraints.tightFor(
+                  height: PulseSettingsGroup.rowHeightOf(context))
+              : const BoxConstraints(minHeight: 48),
           child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
+            padding: EdgeInsets.symmetric(
+                horizontal: inset, vertical: grouped ? 0 : 10),
             child: Row(children: [
               Expanded(
-                child: Text(widget.label, style: theme.textTheme.bodyMedium),
+                child: UiText(widget.label,
+                    style: theme.textTheme.bodyMedium,
+                    maxLines: grouped ? 1 : null,
+                    overflow: grouped ? TextOverflow.ellipsis : null),
               ),
               const SizedBox(width: 8),
               Flexible(
@@ -457,10 +631,12 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     Flexible(
-                      child: Text(
+                      child: UiText(
                         widget.options[widget.value]!,
                         style: secondary,
                         textAlign: TextAlign.end,
+                        maxLines: grouped ? 1 : null,
+                        overflow: grouped ? TextOverflow.ellipsis : null,
                       ),
                     ),
                     const SizedBox(width: 4),
@@ -478,14 +654,37 @@ class _AppearanceMenuState<T> extends State<_AppearanceMenu<T>> {
 }
 
 class AppearanceTile extends StatelessWidget {
-  const AppearanceTile({super.key});
+  const AppearanceTile({super.key, this.extraThemeSetting});
+
+  final Widget? extraThemeSetting;
 
   @override
   Widget build(BuildContext context) {
     final controller = AppearanceScope.maybeOf(context);
     if (controller == null) return const SizedBox.shrink();
     final rows = [
-      _AppearanceMenu<InterfaceStyle>(
+      SettingsDropdown<InterfaceLanguage>(
+        key: const ValueKey('interface-language-menu'),
+        label: '语言',
+        value: controller.language,
+        options: const {
+          InterfaceLanguage.system: '跟随系统',
+          InterfaceLanguage.simplifiedChinese: '简体中文',
+          InterfaceLanguage.english: '英文',
+        },
+        onSelected: (value) async {
+          try {
+            await controller.setLanguage(value);
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: UiText('语言设置保存失败，请重试')),
+              );
+            }
+          }
+        },
+      ),
+      SettingsDropdown<InterfaceStyle>(
         key: const ValueKey('appearance-style-menu'),
         label: '界面风格',
         value: controller.style,
@@ -503,7 +702,7 @@ class AppearanceTile extends StatelessWidget {
           builder: (_) => DialogTypography(
             child: AppearanceScope(
               controller: controller,
-              child: const _ThemeSettingsSheet(),
+              child: _ThemeSettingsSheet(extraSetting: extraThemeSetting),
             ),
           ),
         ),
@@ -519,11 +718,13 @@ class AppearanceTile extends StatelessWidget {
 }
 
 class _ThemeSettingsSheet extends StatelessWidget {
-  const _ThemeSettingsSheet();
+  const _ThemeSettingsSheet({this.extraSetting});
+  final Widget? extraSetting;
+
   static const colors = [
-    AppearanceController.defaultColor,
+    Color(0xFF315F95),
     Color(0xFF7356A6),
-    Color(0xFF26745A),
+    AppearanceController.defaultColor,
     Color(0xFFA75B29),
     Color(0xFFAD476B),
     Color(0xFF357C85),
@@ -536,12 +737,12 @@ class _ThemeSettingsSheet extends StatelessWidget {
     Future<void> save() => _saveAppearance(context, controller);
 
     return SettingsSheetContent(
-      title: const Text('主题设置'),
+      title: const UiText('主题设置'),
       content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _AppearanceMenu<ThemeMode>(
+            SettingsDropdown<ThemeMode>(
               key: const ValueKey('appearance-display-mode-menu'),
               label: '显示模式',
               value: controller.themeMode,
@@ -551,8 +752,49 @@ class _ThemeSettingsSheet extends StatelessWidget {
                 save();
               },
             ),
+            if (controller.style != InterfaceStyle.material) ...[
+              SwitchListTile.adaptive(
+                key: const ValueKey('floating-bottom-bar'),
+                contentPadding: EdgeInsets.zero,
+                title: const UiText('悬浮底栏'),
+                value: controller.floatingBottomBar,
+                onChanged: controller.savingFloatingBottomBar
+                    ? null
+                    : (value) async {
+                        try {
+                          await controller.setFloatingBottomBar(value);
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: UiText('主题设置保存失败，请重试')));
+                          }
+                        }
+                      },
+              ),
+              SwitchListTile.adaptive(
+                key: const ValueKey('translucent-bars'),
+                contentPadding: EdgeInsets.zero,
+                title: const UiText('玻璃效果'),
+                value: controller.translucentBars,
+                onChanged: controller.savingTranslucentBars
+                    ? null
+                    : (value) async {
+                        try {
+                          await controller.setTranslucentBars(value);
+                        } catch (_) {
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                    content: UiText('主题设置保存失败，请重试')));
+                          }
+                        }
+                      },
+              ),
+            ],
             const SizedBox(height: 12),
-            const Text('主题颜色'),
+            const UiText('主题颜色'),
+            const SizedBox(height: 6),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final entry in const {
                 ThemeColorMode.system: '跟随系统',
@@ -560,7 +802,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
               }.entries)
                 ChoiceChip(
                   key: ValueKey('theme-color-mode-${entry.key.name}'),
-                  label: Text(entry.value),
+                  label: UiText(entry.value),
                   showCheckmark: false,
                   selected: controller.colorMode == entry.key,
                   onSelected: (_) {
@@ -577,7 +819,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
               Wrap(spacing: 12, runSpacing: 12, children: [
                 for (var i = 0; i < colors.length; i++)
                   Semantics(
-                      label: '主题颜色 ${i + 1}',
+                      label: context.tr('主题颜色 ${i + 1}'),
                       button: true,
                       selected: controller.color == colors[i],
                       child: InkWell(
@@ -608,154 +850,13 @@ class _ThemeSettingsSheet extends StatelessWidget {
                   min: 0,
                   max: 360,
                   value: hue,
-                  label: '色相 ${hue.round()}',
+                  label: context.tr('色相 ${hue.round()}'),
                   onChanged: (value) => controller.preview(
                       color: HSVColor.fromAHSV(1, value, .65, .6).toColor()),
                   onChangeEnd: (_) => save()),
             ],
+            if (extraSetting != null) extraSetting!,
           ]),
-    );
-  }
-}
-
-class SettingsDropdown<T> extends StatefulWidget {
-  const SettingsDropdown({
-    super.key,
-    required this.label,
-    required this.value,
-    required this.options,
-    required this.onSelected,
-  });
-
-  final String label;
-  final T value;
-  final Map<T, String> options;
-  final ValueChanged<T>? onSelected;
-
-  @override
-  State<SettingsDropdown<T>> createState() => _SettingsDropdownState<T>();
-}
-
-class _SettingsDropdownState<T> extends State<SettingsDropdown<T>> {
-  bool _expanded = false;
-
-  Future<void> _showOptions() async {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final standard = InterfaceTheme.isStandard(context);
-    final anchor = context.findRenderObject()! as RenderBox;
-    final overlay =
-        Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-    final right = Directionality.of(context) == TextDirection.ltr;
-    final edge = Offset(right ? anchor.size.width : 0, anchor.size.height);
-    final position = anchor.localToGlobal(edge, ancestor: overlay);
-    setState(() => _expanded = true);
-    try {
-      final selected = await showMenu<T>(
-        context: context,
-        position: RelativeRect.fromSize(position & Size.zero, overlay.size),
-        constraints: standard
-            ? null
-            : const BoxConstraints(minWidth: 164, maxWidth: 240),
-        shape: standard
-            ? null
-            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        color: standard ? null : colors.surfaceContainerLow,
-        surfaceTintColor: standard ? null : Colors.transparent,
-        items: [
-          for (final entry in widget.options.entries)
-            PopupMenuItem<T>(
-              key: ValueKey(entry.key),
-              value: entry.key,
-              child: Semantics(
-                selected: entry.key == widget.value,
-                child: Row(children: [
-                  Expanded(
-                    child: Text(
-                      entry.value,
-                      style: (standard
-                              ? theme.textTheme.labelLarge
-                              : theme.textTheme.bodyMedium)
-                          ?.copyWith(
-                        color: entry.key == widget.value
-                            ? colors.primary
-                            : colors.onSurface,
-                      ),
-                    ),
-                  ),
-                  if (entry.key == widget.value)
-                    Icon(Icons.check_rounded,
-                        size: standard ? 24 : 19, color: colors.primary),
-                ]),
-              ),
-            ),
-        ],
-      );
-      if (mounted && selected != null && selected != widget.value) {
-        widget.onSelected?.call(selected);
-      }
-    } finally {
-      if (mounted) setState(() => _expanded = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final colors = theme.colorScheme;
-    final enabled = widget.onSelected != null;
-    final canOpen = !_expanded && enabled;
-    if (InterfaceTheme.isStandard(context)) {
-      return ListTile(
-        title: Text(widget.label),
-        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-          Text(widget.options[widget.value]!,
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: colors.onSurfaceVariant)),
-          const SizedBox(width: 4),
-          const Icon(Icons.arrow_drop_down),
-        ]),
-        onTap: canOpen ? _showOptions : null,
-        enabled: enabled,
-      );
-    }
-    return InkWell(
-      borderRadius: BorderRadius.circular(12),
-      onTap: canOpen ? _showOptions : null,
-      child: Opacity(
-        opacity: enabled ? 1 : .4,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 10),
-            child: Row(children: [
-              Expanded(
-                child: Text(widget.label, style: theme.textTheme.bodyMedium),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        widget.options[widget.value]!,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                        textAlign: TextAlign.end,
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Icon(Icons.unfold_more_rounded,
-                        size: 17, color: colors.onSurfaceVariant),
-                  ],
-                ),
-              ),
-            ]),
-          ),
-        ),
-      ),
     );
   }
 }
@@ -782,12 +883,12 @@ class SettingsCard extends StatelessWidget {
     if (InterfaceTheme.isStandard(context)) {
       final tile = ListTile(
         leading: Icon(icon),
-        title: Text(title,
+        title: UiText(title,
             maxLines: grouped ? 1 : null,
             overflow: grouped ? TextOverflow.ellipsis : null),
         subtitle: subtitle == null
             ? null
-            : Text(subtitle!,
+            : UiText(subtitle!,
                 maxLines: grouped ? 1 : null,
                 overflow: grouped ? TextOverflow.ellipsis : null),
         onTap: onTap,
@@ -802,18 +903,24 @@ class SettingsCard extends StatelessWidget {
         opacity: onTap != null || readOnly ? 1 : .4,
         child: Padding(
           padding: EdgeInsets.symmetric(
-            horizontal: grouped ? 0 : _settingsInset,
-            vertical: grouped ? 11 : 12,
+            horizontal: PulseSettingsGroup.rowInset,
+            vertical: grouped ? 0 : 12,
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 22),
             child: Row(children: [
-              Expanded(child: Text(title)),
+              Expanded(
+                child: UiText(title,
+                    maxLines: grouped ? 1 : null,
+                    overflow: grouped ? TextOverflow.ellipsis : null),
+              ),
               if (subtitle != null) ...[
                 const SizedBox(width: 10),
                 Flexible(
-                    child: Text(subtitle!,
+                    child: UiText(subtitle!,
                         textAlign: TextAlign.end,
+                        maxLines: grouped ? 1 : null,
+                        overflow: grouped ? TextOverflow.ellipsis : null,
                         style: TextStyle(
                             fontSize: 12,
                             height: 1.45,
@@ -824,7 +931,9 @@ class SettingsCard extends StatelessWidget {
         ),
       ),
     );
-    return grouped ? row : Card(child: row);
+    return grouped
+        ? SizedBox(height: PulseSettingsGroup.rowHeightOf(context), child: row)
+        : Card(child: row);
   }
 }
 
@@ -835,7 +944,7 @@ class PulseSectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
       padding: const EdgeInsets.fromLTRB(3, 14, 3, 7),
-      child: Text(label,
+      child: UiText(label,
           style: Theme.of(context)
               .textTheme
               .bodySmall
@@ -844,28 +953,34 @@ class PulseSectionLabel extends StatelessWidget {
 
 class PulseSettingsGroup extends StatelessWidget {
   const PulseSettingsGroup({super.key, required this.children});
+
+  static const rowInset = 14.0;
+  static const rowHeight = 56.0;
+
+  static double rowHeightOf(BuildContext context) {
+    final body = Theme.of(context).textTheme.bodyMedium;
+    final scaledSize =
+        MediaQuery.textScalerOf(context).scale(body?.fontSize ?? 14);
+    return math.max(rowHeight, scaledSize * (body?.height ?? 1.45) + 20);
+  }
+
   final List<Widget> children;
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Card(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-              horizontal: _settingsInset, vertical: 12),
-          child: _PulseSettingsScope(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
-            ),
+        clipBehavior: Clip.antiAlias,
+        child: _PulseSettingsScope(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: children,
           ),
         ),
       ),
     );
   }
 }
-
-const _settingsInset = 14.0;
 
 class _PulseSettingsScope extends InheritedWidget {
   const _PulseSettingsScope({required super.child});

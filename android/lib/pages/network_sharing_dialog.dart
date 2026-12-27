@@ -1,3 +1,4 @@
+import '../shared/interface_strings.dart';
 import '../shared/settings_sheet.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -92,7 +93,7 @@ class _NetworkSharingDialogState extends State<NetworkSharingDialog> {
       canPop: !_busy,
       child: DialogTypography(
         child: SettingsSheetContent(
-          title: const Text('网络共享'),
+          title: const UiText('网络共享'),
           content: SizedBox(
             width: 360,
             child: Column(
@@ -101,7 +102,7 @@ class _NetworkSharingDialogState extends State<NetworkSharingDialog> {
               children: [
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: const Text('共享代理网络'),
+                  title: const UiText('共享代理网络'),
                   value: _running && _settings.enabled,
                   onChanged: !_running || _busy
                       ? null
@@ -110,11 +111,11 @@ class _NetworkSharingDialogState extends State<NetworkSharingDialog> {
                 if (_busy) const LinearProgressIndicator(),
                 if (_running && _settings.enabled) ...[
                   Row(children: [
-                    const Expanded(child: Text('可共享接口')),
+                    const Expanded(child: UiText('可共享接口')),
                     IconButton(
                       onPressed: _busy ? null : _load,
-                      icon: const Icon(Icons.refresh_rounded,
-                          semanticLabel: '刷新接口'),
+                      icon: Icon(Icons.refresh_rounded,
+                          semanticLabel: context.tr('刷新接口')),
                     ),
                   ]),
                   for (final interface in interfaces)
@@ -138,7 +139,7 @@ class _NetworkSharingDialogState extends State<NetworkSharingDialog> {
                 if (_error != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
-                    child: Text(_error!,
+                    child: UiText(_error!,
                         style: TextStyle(
                             color: Theme.of(context).colorScheme.error)),
                   ),
