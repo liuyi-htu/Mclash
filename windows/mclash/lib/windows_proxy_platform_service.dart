@@ -607,8 +607,9 @@ public static class WinInetProxy {
       final config = loadYaml(await File(_configPath).readAsString());
       if (config is Map && config['tun'] is Map) {
         final enabled = config['tun']['enable'];
-        if (enabled is bool)
+        if (enabled is bool) {
           return enabled ? NetworkMode.tun : NetworkMode.proxy;
+        }
       }
     } on FileSystemException {
       // The running snapshot remains available if the runtime file cannot be read.
