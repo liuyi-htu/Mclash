@@ -781,8 +781,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
                       } catch (_) {
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                  content: UiText('主题设置保存失败，请重试')));
+                              const SnackBar(content: UiText('主题设置保存失败，请重试')));
                         }
                       }
                     },

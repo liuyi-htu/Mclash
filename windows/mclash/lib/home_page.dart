@@ -1621,7 +1621,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       coreMemory: memory == null
                           ? null
                           : '${(memory / (1024 * 1024)).toStringAsFixed(1)} MB',
-                      coreCpu: cpu == null ? null : '${cpu.toStringAsFixed(1)}%',
+                      coreCpu:
+                          cpu == null ? null : '${cpu.toStringAsFixed(1)}%',
                       coreCpuPercent: cpu,
                       detail: _statusError == null
                           ? '$serviceMode · ${_config.fileName ?? '未选择配置'}'
@@ -1660,7 +1661,8 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                   ),
                   PulseScrollingPage(
                     title: '设置',
-                    child: Builder(builder: (context) => _settingsPage(context)),
+                    child:
+                        Builder(builder: (context) => _settingsPage(context)),
                   ),
                 ],
               ),

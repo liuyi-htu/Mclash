@@ -50,7 +50,8 @@ rules: ['MATCH,Choose']
       final pending = loadYaml(await service.getConfigContent(id)) as YamlMap;
       expect(
           (pending['proxies'] as List).map((node) => node['name']), ['Local']);
-      expect(readManualNodeNames(await service.getConfigContent(id)), ['Local']);
+      expect(
+          readManualNodeNames(await service.getConfigContent(id)), ['Local']);
       await service.editSubscriptionAirport(id,
           name: 'B', url: 'http://127.0.0.1:${server.port}/other');
       await service.refreshSubscription(id, url: url);
@@ -441,10 +442,8 @@ rules: ['MATCH,Choose']
       expect(runtime['proxy-groups'][1]['filter'], isNull);
       expect(runtime['proxy-groups'][1]['proxies'], ['KR default', 'KR ws']);
       expect(
-        (runtime['proxy-groups'] as List)
-            .whereType<Map>()
-            .where((group) =>
-                (group['name'] as String).startsWith('mclash-single-page-')),
+        (runtime['proxy-groups'] as List).whereType<Map>().where((group) =>
+            (group['name'] as String).startsWith('mclash-single-page-')),
         isEmpty,
       );
       final profile = File('${dir.path}\\profiles\\$id');
@@ -605,10 +604,9 @@ rules: ['MATCH,Choose']
     );
     try {
       await service.addSubscription(name: 'A', url: a);
-      final id = (jsonDecode(
-                  await File('${dir.path}\\settings.json').readAsString())
-              as Map)['activeProfile']
-          as String;
+      final id =
+          (jsonDecode(await File('${dir.path}\\settings.json').readAsString())
+              as Map)['activeProfile'] as String;
       await service.editSubscriptionAirport(id, name: 'B', url: b);
       await service.editSubscriptionAirport(id, name: 'C', url: c);
       await service.refreshSubscription(id);
@@ -775,10 +773,9 @@ rules: ['MATCH,Choose']
     try {
       // 1) Two airports A, B; refresh ONLY B -> B has NodeB, A is empty.
       await service.addSubscription(name: 'A', url: a);
-      final id = (jsonDecode(
-                  await File('${dir.path}\\settings.json').readAsString())
-              as Map)['activeProfile']
-          as String;
+      final id =
+          (jsonDecode(await File('${dir.path}\\settings.json').readAsString())
+              as Map)['activeProfile'] as String;
       await service.editSubscriptionAirport(id, name: 'B', url: b);
       await service.refreshSubscription(id, url: b);
       expect(counts, {'/b': 1});
@@ -885,10 +882,9 @@ rules: ['MATCH,Choose']
     );
     try {
       await service.addSubscription(name: 'A', url: a);
-      final id = (jsonDecode(
-                  await File('${dir.path}\\settings.json').readAsString())
-              as Map)['activeProfile']
-          as String;
+      final id =
+          (jsonDecode(await File('${dir.path}\\settings.json').readAsString())
+              as Map)['activeProfile'] as String;
       await service.refreshSubscription(id, url: a);
       expect(downloads, 1);
 
@@ -944,10 +940,9 @@ rules: ['MATCH,Choose']
     );
     try {
       await service.addSubscription(name: 'A', url: a);
-      final id = (jsonDecode(
-                  await File('${dir.path}\\settings.json').readAsString())
-              as Map)['activeProfile']
-          as String;
+      final id =
+          (jsonDecode(await File('${dir.path}\\settings.json').readAsString())
+              as Map)['activeProfile'] as String;
       await service.editSubscriptionAirport(id, name: 'B', url: b);
       await service.refreshSubscription(id);
       expect(counts, {'/a': 1, '/b': 1});
@@ -995,11 +990,13 @@ rules: ['MATCH,Choose']
           .firstWhere((g) => g['name'] == 'CustomChain');
       expect(groupBA['mclash-chain-upstream'], '²^Alpha (2)');
       expect(groupBA['proxies'], ['²^Alpha', '¹^Beta', '²^Alpha (2)']);
-      expect((yamlBA['rules'] as List).contains('DOMAIN,main.example,²^Alpha (2)'),
+      expect(
+          (yamlBA['rules'] as List).contains('DOMAIN,main.example,²^Alpha (2)'),
           isTrue);
       expect(
-        (yamlBA['rules'] as List).any(
-            (r) => r is Map && r['mclash-disabled'] == 'DOMAIN,off.example,²^Alpha (2)'),
+        (yamlBA['rules'] as List).any((r) =>
+            r is Map &&
+            r['mclash-disabled'] == 'DOMAIN,off.example,²^Alpha (2)'),
         isTrue,
       );
       expect(
@@ -1007,7 +1004,8 @@ rules: ['MATCH,Choose']
             .contains('DOMAIN,sub.example,²^Alpha (2)'),
         isTrue,
       );
-      expect(afterBA.contains('# Mclash 节点链路: {"²^Alpha":"²^Alpha (2)"}'), isTrue);
+      expect(
+          afterBA.contains('# Mclash 节点链路: {"²^Alpha":"²^Alpha (2)"}'), isTrue);
       expect(
         afterBA.contains(
             '# Mclash 全局链路: {"front":["²^Alpha (2)"],"frontTargets":["¹^Beta"]}'),
@@ -1124,10 +1122,9 @@ rules: ['MATCH,Choose']
     );
     try {
       await service.addSubscription(name: 'A', url: a);
-      final id = (jsonDecode(
-                  await File('${dir.path}\\settings.json').readAsString())
-              as Map)['activeProfile']
-          as String;
+      final id =
+          (jsonDecode(await File('${dir.path}\\settings.json').readAsString())
+              as Map)['activeProfile'] as String;
       await service.editSubscriptionAirport(id, name: 'B', url: b);
       final profileFile = File('${dir.path}\\profiles\\$id');
       final base = await profileFile.readAsString();
@@ -1183,7 +1180,8 @@ rules: ['MATCH,Choose']
   test(
       'legacy single-airport without cache or source header retains nodes after adding B and reordering B, A; legacy numbered and ambiguous configs handled safely',
       () async {
-    final dir = await Directory.systemTemp.createTemp('airport-legacy-nocache-');
+    final dir =
+        await Directory.systemTemp.createTemp('airport-legacy-nocache-');
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     var downloads = 0;
     server.listen((request) async {
@@ -1202,10 +1200,9 @@ rules: ['MATCH,Choose']
     );
     try {
       await service.addSubscription(name: 'A', url: a);
-      final id = (jsonDecode(
-                  await File('${dir.path}\\settings.json').readAsString())
-              as Map)['activeProfile']
-          as String;
+      final id =
+          (jsonDecode(await File('${dir.path}\\settings.json').readAsString())
+              as Map)['activeProfile'] as String;
       final profileFile = File('${dir.path}\\profiles\\$id');
       final cacheFile = File('${dir.path}\\profiles\\$id.subscriptions.json');
       // Simulate legacy single-airport profile: node Tokyo, NO source header, NO cache file.
@@ -1234,7 +1231,8 @@ rules:
       // Step 2: Add airport B without refreshing -> stamps [a] automatically, zero downloads.
       await service.editSubscriptionAirport(id, name: 'B', url: b);
       expect(downloads, 0);
-      expect(readSubscriptionSourceLinks(await profileFile.readAsString()), [a]);
+      expect(
+          readSubscriptionSourceLinks(await profileFile.readAsString()), [a]);
       expect(await cacheFile.exists(), isFalse);
 
       // Step 3: Reorder [A, B] -> [B, A] -> zero downloads, Tokyo stays under A, B empty!
@@ -1313,8 +1311,8 @@ rules:
         throwsStateError,
       );
       expect(await profileFile.readAsString(), legacyYaml);
-      expect(
-          await File('${dir.path}\\settings.json').readAsString(), settingsBefore);
+      expect(await File('${dir.path}\\settings.json').readAsString(),
+          settingsBefore);
     } finally {
       await server.close(force: true);
       for (final entry in dir.parent.listSync()) {
@@ -1359,10 +1357,9 @@ rules:
     );
     try {
       await service.addSubscription(name: 'A', url: a);
-      final id = (jsonDecode(
-                  await File('${dir.path}\\settings.json').readAsString())
-              as Map)['activeProfile']
-          as String;
+      final id =
+          (jsonDecode(await File('${dir.path}\\settings.json').readAsString())
+              as Map)['activeProfile'] as String;
       await service.editSubscriptionAirport(id, name: 'B', url: b);
       await service.refreshSubscription(id);
       expect(downloads, 2);
@@ -1471,7 +1468,9 @@ rules:
       final rebuiltContent = await profileFile.readAsString();
       expect(readManualNodeNames(rebuiltContent), isEmpty);
       expect(
-        [for (final n in loadYaml(rebuiltContent)['proxies'] as List) n['name']],
+        [
+          for (final n in loadYaml(rebuiltContent)['proxies'] as List) n['name']
+        ],
         ['¹^NodeB', '²^NodeA'],
       );
       final rebuiltCache =

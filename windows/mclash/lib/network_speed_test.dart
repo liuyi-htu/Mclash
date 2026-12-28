@@ -608,9 +608,10 @@ Future<_IpInfo?> _probeSpeedExit(
 Future<({SinglePageExitInfo? domestic, SinglePageExitInfo? general})>
     probeSinglePageExits({int? proxyPort, HttpClient? client}) async {
   final owned = client == null;
-  final http = client ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5));
-  http.findProxy = (_) =>
-      proxyPort != null ? 'PROXY 127.0.0.1:$proxyPort' : 'DIRECT';
+  final http =
+      client ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5));
+  http.findProxy =
+      (_) => proxyPort != null ? 'PROXY 127.0.0.1:$proxyPort' : 'DIRECT';
   SinglePageExitInfo? toExit(_IpInfo info, int latencyMs) {
     if (InternetAddress.tryParse(info.ip) == null) return null;
     return SinglePageExitInfo(

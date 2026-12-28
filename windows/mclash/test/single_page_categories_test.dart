@@ -89,7 +89,8 @@ proxies:
     );
   });
 
-  test('legacy configs without source metadata support numeric and unprefixed nodes',
+  test(
+      'legacy configs without source metadata support numeric and unprefixed nodes',
       () {
     const legacyMulti = '''
 proxies:
@@ -157,7 +158,8 @@ proxies:
     );
     final sourceCount = singlePageSourceCount(content, 2);
     expect(sourceCount, 2);
-    expect(singlePageNodeDisplayName('¹^Beta', sourceCount: sourceCount), 'Beta');
+    expect(
+        singlePageNodeDisplayName('¹^Beta', sourceCount: sourceCount), 'Beta');
     expect(
       singlePageNodeDisplayName('²^Alpha (2)', sourceCount: sourceCount),
       'Alpha (2)',
