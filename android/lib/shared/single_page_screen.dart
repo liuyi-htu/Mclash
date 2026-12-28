@@ -268,53 +268,79 @@ class _SinglePageScreenState extends State<SinglePageScreen> {
                 ),
               )
             : widget.onSelectGroup != null && widget.groupOptions.length > 1
-            ? PopupMenuButton<String>(
-                key: const ValueKey('single-page-group-switch'),
-                popUpAnimationStyle: AnimationStyle.noAnimation,
-                elevation: 0,
-                shadowColor: Colors.transparent,
-                position: PopupMenuPosition.under,
-                offset: const Offset(0, 6),
-                borderRadius: BorderRadius.circular(12),
-                tooltip: context.tr(widget.groupSwitchTooltip.isEmpty
-                    ? '切换代理组'
-                    : widget.groupSwitchTooltip),
-                onSelected: widget.onSelectGroup,
-                itemBuilder: (context) => [
-                  for (final option in widget.groupOptions)
-                    PopupMenuItem<String>(
-                      value: option.name,
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                ? PopupMenuButton<String>(
+                    key: const ValueKey('single-page-group-switch'),
+                    popUpAnimationStyle: AnimationStyle.noAnimation,
+                    elevation: 0,
+                    shadowColor: Colors.transparent,
+                    position: PopupMenuPosition.under,
+                    offset: const Offset(0, 6),
+                    borderRadius: BorderRadius.circular(12),
+                    tooltip: context.tr(widget.groupSwitchTooltip.isEmpty
+                        ? '切换代理组'
+                        : widget.groupSwitchTooltip),
+                    onSelected: widget.onSelectGroup,
+                    itemBuilder: (context) => [
+                      for (final option in widget.groupOptions)
+                        PopupMenuItem<String>(
+                          value: option.name,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  option.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: theme.textTheme.bodyMedium,
+                                ),
+                              ),
+                              if (option.name == widget.selectedGroup) ...[
+                                const SizedBox(width: 10),
+                                Icon(
+                                  Icons.check_rounded,
+                                  size: 18,
+                                  color: colors.primary,
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 4),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Flexible(
                             child: Text(
-                              option.label,
+                              widget.groupLabel,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodyMedium,
+                              style: theme.textTheme.titleLarge?.copyWith(
+                                fontSize: 20,
+                                letterSpacing: -.2,
+                                color: colors.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
                           ),
-                          if (option.name == widget.selectedGroup) ...[
-                            const SizedBox(width: 10),
-                            Icon(
-                              Icons.check_rounded,
-                              size: 18,
-                              color: colors.primary,
-                            ),
-                          ],
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 20,
+                            color: colors.onSurfaceVariant,
+                          ),
                         ],
                       ),
                     ),
-                ],
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
+                  )
+                : widget.groupSwitchTooltip.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 4),
                         child: Text(
                           widget.groupLabel,
                           maxLines: 1,
@@ -326,89 +352,65 @@ class _SinglePageScreenState extends State<SinglePageScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 20,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            : widget.groupSwitchTooltip.isEmpty
-                ? Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                    child: Text(
-                      widget.groupLabel,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleLarge?.copyWith(
-                        fontSize: 20,
-                        letterSpacing: -.2,
-                        color: colors.onSurface,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  )
-                : Tooltip(
-                    message: context.tr(widget.groupSwitchTooltip),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 4),
-                      child: Text(
-                        widget.groupLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontSize: 20,
-                          letterSpacing: -.2,
-                          color: colors.onSurface,
-                          fontWeight: FontWeight.w600,
+                      )
+                    : Tooltip(
+                        message: context.tr(widget.groupSwitchTooltip),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 4),
+                          child: Text(
+                            widget.groupLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleLarge?.copyWith(
+                              fontSize: 20,
+                              letterSpacing: -.2,
+                              color: colors.onSurface,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
                         ),
                       ),
-                    ),
-                  ),
         actions: [config.addButton, ...widget.actions],
         bottom: widget.progress,
       ),
       drawer: !widget.showDrawer
           ? null
           : Drawer(
-        backgroundColor: translucent ? Colors.transparent : colors.surface,
-        surfaceTintColor: Colors.transparent,
-        elevation: translucent ? 0 : null,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.horizontal(right: Radius.circular(24)),
-        ),
-        child: translucent
-            ? ClipRRect(
+              backgroundColor:
+                  translucent ? Colors.transparent : colors.surface,
+              surfaceTintColor: Colors.transparent,
+              elevation: translucent ? 0 : null,
+              shape: const RoundedRectangleBorder(
                 borderRadius:
-                    const BorderRadius.horizontal(right: Radius.circular(24)),
-                child: BackdropFilter(
-                  filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainerLow
-                          .withValues(alpha: dark ? .78 : .76),
-                      border: Border(
-                        right: BorderSide(
-                          color: colors.outlineVariant
-                              .withValues(alpha: dark ? .75 : .85),
+                    BorderRadius.horizontal(right: Radius.circular(24)),
+              ),
+              child: translucent
+                  ? ClipRRect(
+                      borderRadius: const BorderRadius.horizontal(
+                          right: Radius.circular(24)),
+                      child: BackdropFilter(
+                        filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerLow
+                                .withValues(alpha: dark ? .78 : .76),
+                            border: Border(
+                              right: BorderSide(
+                                color: colors.outlineVariant
+                                    .withValues(alpha: dark ? .75 : .85),
+                              ),
+                            ),
+                          ),
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: drawerContent,
+                          ),
                         ),
                       ),
-                    ),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: drawerContent,
-                    ),
-                  ),
-                ),
-              )
-            : drawerContent,
-      ),
+                    )
+                  : drawerContent,
+            ),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 720),
@@ -516,57 +518,58 @@ class _SinglePageScreenState extends State<SinglePageScreen> {
       bottomNavigationBar: !widget.showBottomBar
           ? null
           : SafeArea(
-        top: false,
-        minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-        child: Align(
-          heightFactor: 1,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 688),
-            child: GlassSurface(
-              navigation: true,
-              blur: translucent,
-              radius: 28,
-              showShadow: true,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 62),
-                child: IntrinsicHeight(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Expanded(
-                        child: InkWell(
-                          key: const ValueKey('single-page-bottom-bar'),
-                          borderRadius: const BorderRadius.horizontal(
-                              left: Radius.circular(28)),
-                          onTap: widget.running
-                              ? widget.onRefreshExits
-                              : widget.onToggle,
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(18, 10, 8, 10),
-                            child: Align(
-                              alignment: AlignmentDirectional.centerStart,
-                              child: _BottomBarStatus(
-                                running: widget.running,
-                                status: widget.status,
-                                exits: widget.exits,
-                                refreshingExits: widget.refreshingExits,
+              top: false,
+              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+              child: Align(
+                heightFactor: 1,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 688),
+                  child: GlassSurface(
+                    navigation: true,
+                    blur: translucent,
+                    radius: 28,
+                    showShadow: true,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 62),
+                      child: IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: InkWell(
+                                key: const ValueKey('single-page-bottom-bar'),
+                                borderRadius: const BorderRadius.horizontal(
+                                    left: Radius.circular(28)),
+                                onTap: widget.running
+                                    ? widget.onRefreshExits
+                                    : widget.onToggle,
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(18, 10, 8, 10),
+                                  child: Align(
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: _BottomBarStatus(
+                                      running: widget.running,
+                                      status: widget.status,
+                                      exits: widget.exits,
+                                      refreshingExits: widget.refreshingExits,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
-                          ),
+                            _MclashBottomToggle(
+                              running: widget.running,
+                              onToggle: widget.onToggle,
+                            ),
+                          ],
                         ),
                       ),
-                      _MclashBottomToggle(
-                        running: widget.running,
-                        onToggle: widget.onToggle,
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        ),
-      ),
     );
   }
 }

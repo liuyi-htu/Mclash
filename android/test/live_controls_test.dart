@@ -320,7 +320,8 @@ void main() {
   testWidgets(
       'traffic samples only the running visible home tab and pauses in background',
       (tester) async {
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 2));
     expect(trafficReads, greaterThan(0));
@@ -359,7 +360,8 @@ void main() {
 
   testWidgets('a full page pauses home sampling and pop resumes one timer',
       (tester) async {
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     final navigator =
         tester.state<NavigatorState>(find.byType(Navigator).first);
@@ -387,7 +389,8 @@ void main() {
 
   testWidgets('open panel follows an external stop and reconnect',
       (tester) async {
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('代理'));
     await tester.pumpAndSettle();
@@ -553,7 +556,8 @@ void main() {
 
   testWidgets('running proxy can switch global, direct and rule modes',
       (tester) async {
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     for (final label in ['全局', '直连', '规则']) {
       await tester.tap(find.text(label).last);
@@ -582,7 +586,8 @@ void main() {
   testWidgets('startup fetches the hidden panel once per proxy run',
       (tester) async {
     running = false;
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     expect(controller.proxyReads, 0);
     expect(find.byType(ProxyPanelPage), findsNothing);

@@ -72,8 +72,8 @@ class ConfigProfile {
           map['subscriptionInfos'] as Map? ?? const {}),
       subscriptionWebsites: Map<String, String>.from(
           map['subscriptionWebsites'] as Map? ?? const {}),
-      subscriptionSources: List<String>.from(
-          map['subscriptionSources'] as List? ?? const []),
+      subscriptionSources:
+          List<String>.from(map['subscriptionSources'] as List? ?? const []),
       active: map['active'] as bool? ?? false,
       exists: map['exists'] as bool? ?? false,
       updatedAt: map['updatedAt'] as int? ?? 0,

@@ -159,12 +159,14 @@ sub-rules:
       await tester.enterText(field, entry.value);
     }
     final more = find.text('高级参数');
-    await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -400));
+    await tester.drag(
+        find.byType(SingleChildScrollView).last, const Offset(0, -400));
     await tester.pumpAndSettle();
     await tester.tap(more);
     await tester.pumpAndSettle();
     final json = find.widgetWithText(TextFormField, '其他 Mihomo 参数');
-    await tester.drag(find.byType(SingleChildScrollView).last, const Offset(0, -600));
+    await tester.drag(
+        find.byType(SingleChildScrollView).last, const Offset(0, -600));
     await tester.pumpAndSettle();
     await tester.enterText(json, '{"client-id": "example"}');
     await tester.tap(find.text('保存'));
