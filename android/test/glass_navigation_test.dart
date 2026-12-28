@@ -37,7 +37,7 @@ void main() {
     final reopened = AppearanceController(fileProvider: () async => file);
     addTearDown(reopened.dispose);
     await reopened.load();
-    expect(reopened.floatingBottomBar, isFalse);
+    expect(reopened.floatingBottomBar, isTrue);
     await controller.setFloatingBottomBar(true);
     fail = true;
     await expectLater(controller.setFloatingBottomBar(false),
@@ -324,7 +324,7 @@ void main() {
     }
   });
 
-  testWidgets('floating bar switch defaults off and retries failed save',
+  testWidgets('floating bar switch is removed and defaults to enabled',
       (tester) async {
     final controller = _SheetController()
       ..preview(style: InterfaceStyle.mclash);
@@ -335,24 +335,10 @@ void main() {
             theme:
                 buildPulseTheme(Brightness.light, style: InterfaceStyle.mclash),
             home: const Scaffold(body: AppearanceTile()))));
-    final menu = find.byKey(const ValueKey('floating-bottom-bar'));
     await tester.tap(find.text('主题设置'));
     await tester.pumpAndSettle();
-    bool enabled() => tester.widget<SwitchListTile>(menu).value;
-    expect(enabled(), isTrue);
-    await tester.tap(menu);
-    await tester.pumpAndSettle();
-    expect(enabled(), isTrue);
-    expect(find.text('主题设置保存失败，请重试'), findsOneWidget);
-    controller.fail = false;
-    await tester.tap(menu);
-    await tester.pumpAndSettle();
-    expect(enabled(), isFalse);
-    expect(controller.savedFloating, isFalse);
-    await tester.tap(menu);
-    await tester.pumpAndSettle();
-    expect(enabled(), isTrue);
-    expect(controller.savedFloating, isTrue);
+    expect(find.byKey(const ValueKey('floating-bottom-bar')), findsNothing);
+    expect(controller.floatingBottomBar, isTrue);
   });
 
   testWidgets('glass surfaces preserve theme colors and bound backdrop blur',

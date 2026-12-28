@@ -212,11 +212,16 @@ class MainActivity : FlutterActivity() {
                 "getSelectedPackages" -> result.success(preferences.selectedPackages.toList())
                 "saveAppFilter" -> saveAppFilter(call, result)
                 "prepareVpn" -> prepareVpn(result)
-                "start" -> startProxy(result)
-                "stop" -> stopProxy(result)
-                "restart" -> restartProxy(result)
+                "start" -> runProxyOperation("starting", result, ::startProxy)
+                "stop" -> runProxyOperation("stopping", result, ::stopProxy)
+                "restart" -> runProxyOperation("starting", result, ::restartProxy)
                 "isRunning" -> runAsync(result, "mclash-status") { UnifiedProxy.status() == "running" }
-                "getProxyStatus" -> runAsync(result, "mclash-status") { UnifiedProxy.status() }
+                "getProxyStatus" -> {
+                    val outbound = call.argument<Boolean>("outbound") == true
+                    runAsync(result, "mclash-status") {
+                        if (outbound) UnifiedProxy.outboundStatus() else UnifiedProxy.status()
+                    }
+                }
                 "getTrafficStats" -> runAsync(result, "mclash-traffic") {
                     when {
                         ProxyVpnService.running -> MihomoTrafficStats.read(MihomoProcess.runningConnection(this))
@@ -253,7 +258,7 @@ class MainActivity : FlutterActivity() {
                     if (UnifiedProxy.rootActive) preferences.coreMode = mode
                     result.success(null)
                 }
-                "getStartupLog" -> result.success(startupDiagnostics())
+                "getStartupLog" -> runAsync(result, "mclash-diagnostics") { startupDiagnostics() }
                 "getDebugLog" -> result.success(readDebugLog(call))
                 "getDebugLoggingEnabled" -> result.success(preferences.debugLoggingEnabled)
                 "getCoreMemoryProfile" -> result.success(preferences.coreMemoryProfile)
@@ -550,6 +555,31 @@ class MainActivity : FlutterActivity() {
         startActivityForResult(intent, REQUEST_VPN)
     }
 
+    private fun runProxyOperation(
+        state: String,
+        result: MethodChannel.Result,
+        operation: (MethodChannel.Result) -> Unit,
+    ) {
+        check(UnifiedProxy.pendingOperation == null) { "代理正在切换状态，请稍后重试" }
+        UnifiedProxy.pendingOperation = state
+        try {
+            operation(object : MethodChannel.Result by result {
+                override fun success(value: Any?) {
+                    UnifiedProxy.pendingOperation = null
+                    result.success(value)
+                }
+
+                override fun error(code: String, message: String?, details: Any?) {
+                    UnifiedProxy.pendingOperation = null
+                    result.error(code, message, details)
+                }
+            })
+        } catch (error: Throwable) {
+            UnifiedProxy.pendingOperation = null
+            throw error
+        }
+    }
+
     private fun startProxy(result: MethodChannel.Result) {
         require(configStore.exists()) { "请先选择有效的配置文件" }
         if (preferences.transport != "vpn") {
@@ -718,106 +748,52 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun startupDiagnostics(): String {
-        val binary = File(applicationInfo.nativeLibraryDir, "libmihomo.so")
-        val config = configStore.configFile
-        val active = configStore.activeProfile()
-        val home = UnifiedProxy.runtimeFile(this, "runtime.yaml", UnifiedProxy.rootSelectedOrActive(this)).parentFile!!
-        val runtime = File(home, "runtime.yaml")
-        val mihomoLog = File(home, "mihomo.log")
-        val hevLog = File(filesDir, "runtime/hev.log")
+        val root = runCatching { UnifiedProxy.rootSelectedOrActive(this) }.getOrNull()
+        val runtime = root?.let { UnifiedProxy.runtimeFile(this, "runtime.yaml", it) }
 
         fun describe(file: File): String =
-            "path=${file.absolutePath}\n" +
-                "exists=${file.isFile}, size=${if (file.exists()) file.length() else 0}, " +
-                "readable=${file.canRead()}, executable=${file.canExecute()}"
+            "exists=${file.isFile}, size=${file.length()}, readable=${file.canRead()}, executable=${file.canExecute()}"
 
-        fun tail(file: File, lines: Int): String =
-            runCatching {
-                if (!file.isFile) {
-                    "文件不存在"
-                } else {
-                    redactSensitiveText(readTailLines(file, lines))
-                        .ifBlank { "文件为空" }
-                }
-            }.getOrElse { "读取失败：${it.javaClass.simpleName}: ${it.message}" }
-
-        val runtimeKeys = runCatching {
-            if (!runtime.isFile) {
-                "runtime.yaml 尚未生成"
-            } else {
-                runtime.readLines(Charsets.UTF_8)
-                    .filter { line ->
-                        val trimmed = line.trim()
-                        trimmed.startsWith("mixed-port:") ||
-                            trimmed.startsWith("socks-port:") ||
-                        trimmed.startsWith("allow-lan:") ||
-                            trimmed.startsWith("ipv6:") ||
-                            trimmed.startsWith("bind-address:") ||
-                            trimmed.startsWith("external-controller:") ||
-                            trimmed.startsWith("external-ui:") ||
-                            trimmed.startsWith("external-ui-name:") ||
-                            trimmed.startsWith("external-ui-url:") ||
-                            trimmed.startsWith("secret:")
-                    }
-                    .map { if (it.trimStart().startsWith("secret:")) "secret: <redacted>" else it }
-                    .takeLast(20)
-                    .joinToString("\n")
-                    .ifBlank { "未找到运行时监听字段" }
-            }
-        }.getOrElse { "读取 runtime.yaml 失败：${it.message}" }
+        fun tail(file: File): String = when {
+            !file.isFile -> "文件不存在"
+            !preferences.debugLoggingEnabled && file.length() == 0L -> "调试日志已关闭，且没有已有日志"
+            else -> readTailLines(file, 200).ifBlank { "文件为空" }
+        }
 
         return buildString {
+            fun field(label: String, read: () -> String) {
+                appendLine(label + StartupDiagnostics.item(read))
+            }
             appendLine("===== Mclash 启动诊断 =====")
-            appendLine("package=$packageName")
-            appendLine("debugLoggingEnabled=${preferences.debugLoggingEnabled}")
-            appendLine("abis=${Build.SUPPORTED_ABIS.joinToString()}")
-            appendLine("nativeLibraryDir=${applicationInfo.nativeLibraryDir}")
-            appendLine(
-                "service: running=${ProxyVpnService.running}, " +
-                    "starting=${ProxyVpnService.starting}",
-            )
-            appendLine("mihomoProcess=${MihomoProcess.isRunning()}")
-            appendLine("lastError=${ProxyVpnService.lastError ?: "(无)"}")
-            appendLine("externalController=${MihomoProcess.runningConnection(this@MainActivity).controller}")
-
-            appendLine()
+            field("package=") { packageName }
+            field("debugLoggingEnabled=") { preferences.debugLoggingEnabled.toString() }
+            field("abis=") { Build.SUPPORTED_ABIS.joinToString() }
+            field("nativeLibraryDir=") { applicationInfo.nativeLibraryDir }
+            field("service: ") {
+                when (root) {
+                    true -> "Root running=${ProxyTProxyService.running}, starting=${ProxyTProxyService.starting}"
+                    false -> "VPN running=${ProxyVpnService.running}, starting=${ProxyVpnService.starting}"
+                    null -> "运行模式不可用"
+                }
+            }
+            field("lastError=") {
+                (if (root == true) ProxyTProxyService.lastError else ProxyVpnService.lastError) ?: "(无)"
+            }
             appendLine("----- mihomo 内核 -----")
-            appendLine(describe(binary))
-
-            appendLine()
+            field("") { describe(File(applicationInfo.nativeLibraryDir, "libmihomo.so")) }
             appendLine("----- 当前配置 -----")
-            appendLine(describe(config))
-            appendLine("displayName=${active?.name ?: "(未选择)"}")
-            appendLine("type=${active?.type ?: "(未知)"}")
-            appendLine("profileCount=${configStore.listMaps().size}")
-
-            appendLine()
+            field("") { describe(configStore.configFile) }
+            field("displayName=") { configStore.activeProfile()?.name ?: "(未选择)" }
+            field("type=") { configStore.activeProfile()?.type ?: "(未知)" }
+            field("profileCount=") { configStore.listMaps().size.toString() }
             appendLine("----- runtime.yaml 监听摘要 -----")
-            appendLine(runtimeKeys)
-
-            appendLine()
+            appendLine(runtime?.let(StartupDiagnostics::listener) ?: "运行模式不可用")
             appendLine("----- App 调试日志 -----")
-            appendLine(StartupLog.read(this@MainActivity))
-
-            appendLine()
+            field("") { StartupLog.read(this@MainActivity) }
             appendLine("----- mihomo.log 最后 200 行 -----")
-            appendLine(
-                if (preferences.debugLoggingEnabled || mihomoLog.length() > 0) {
-                    tail(mihomoLog, 200)
-                } else {
-                    "调试日志已关闭，且没有已有 mihomo 日志"
-                },
-            )
-
-            appendLine()
+            field("") { runtime?.let { tail(File(it.parentFile, "mihomo.log")) } ?: "运行模式不可用" }
             appendLine("----- hev.log 最后 200 行 -----")
-            appendLine(
-                if (preferences.debugLoggingEnabled || hevLog.length() > 0) {
-                    tail(hevLog, 200)
-                } else {
-                    "调试日志已关闭，且没有已有 HEV 日志"
-                },
-            )
+            field("") { tail(File(filesDir, "runtime/hev.log")) }
         }
     }
 

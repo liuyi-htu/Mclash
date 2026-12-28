@@ -9,6 +9,7 @@ class SinglePageExitInfo {
     required this.locationZh,
     required this.locationEn,
     required this.ip,
+    this.latencyColor,
   });
 
   final int latencyMs;
@@ -16,6 +17,17 @@ class SinglePageExitInfo {
   final String locationZh;
   final String locationEn;
   final String ip;
+  final Color? latencyColor;
+
+  SinglePageExitInfo copyWith({int? latencyMs, Color? latencyColor}) =>
+      SinglePageExitInfo(
+        latencyMs: latencyMs ?? this.latencyMs,
+        flag: flag,
+        locationZh: locationZh,
+        locationEn: locationEn,
+        ip: ip,
+        latencyColor: latencyColor ?? this.latencyColor,
+      );
 
   String localizedLocation(BuildContext context) =>
       context.tr(context.usesEnglish ? locationEn : locationZh);

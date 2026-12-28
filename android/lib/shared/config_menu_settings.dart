@@ -240,6 +240,143 @@ class PanelVisibilityPreferences extends ChangeNotifier {
   }
 }
 
+class SinglePageMenuState {
+  const SinglePageMenuState({
+    this.filteredOnly = false,
+    this.sortByDelay = false,
+    this.showIp = false,
+  });
+
+  final bool filteredOnly;
+  final bool sortByDelay;
+  final bool showIp;
+
+  SinglePageMenuState copyWith({
+    bool? filteredOnly,
+    bool? sortByDelay,
+    bool? showIp,
+  }) =>
+      SinglePageMenuState(
+        filteredOnly: filteredOnly ?? this.filteredOnly,
+        sortByDelay: sortByDelay ?? this.sortByDelay,
+        showIp: showIp ?? this.showIp,
+      );
+
+  Map<String, bool> toJson() => {
+        'filteredOnly': filteredOnly,
+        'sortByDelay': sortByDelay,
+        'showIp': showIp,
+      };
+
+  factory SinglePageMenuState.fromJson(Object? raw) {
+    if (raw is! Map) return const SinglePageMenuState();
+    return SinglePageMenuState(
+      filteredOnly: raw['filteredOnly'] == true,
+      sortByDelay: raw['sortByDelay'] == true,
+      showIp: raw['showIp'] == true,
+    );
+  }
+}
+
+class SinglePageMenuPreferences extends ChangeNotifier {
+  SinglePageMenuPreferences({Future<File?> Function()? fileProvider})
+      : _fileProvider =
+            fileProvider ?? (() => appPreferenceFile('single-page-menu.json'));
+
+  final Future<File?> Function() _fileProvider;
+  SinglePageMenuState _current = const SinglePageMenuState();
+  Future<void>? _loading;
+  Future<void> _writes = Future.value();
+  bool _ready = false;
+  bool _disposed = false;
+  bool? _pendingFilter, _pendingSort, _pendingIp;
+
+  SinglePageMenuState get current => _current;
+
+  Future<SinglePageMenuState> load() async {
+    try {
+      await _ensureLoaded();
+    } catch (_) {
+      // Keep optimistic edits. A later load or write retries failed I/O.
+    }
+    return _current;
+  }
+
+  Future<void> _ensureLoaded() {
+    if (_ready) return Future.value();
+    return _loading ??= _read().whenComplete(() => _loading = null);
+  }
+
+  Future<void> _read() async {
+    final file = await _fileProvider();
+    if (file == null) throw const FileSystemException('无法读取单页菜单设置');
+    var saved = const SinglePageMenuState();
+    try {
+      saved =
+          SinglePageMenuState.fromJson(jsonDecode(await file.readAsString()));
+    } on PathNotFoundException {
+      // First launch.
+    } on FormatException {
+      // Malformed JSON can be replaced on the next edit.
+    }
+    final merged = saved.copyWith(
+      filteredOnly: _pendingFilter,
+      sortByDelay: _pendingSort,
+      showIp: _pendingIp,
+    );
+    _pendingFilter = _pendingSort = _pendingIp = null;
+    _ready = true;
+    final changed = merged.filteredOnly != _current.filteredOnly ||
+        merged.sortByDelay != _current.sortByDelay ||
+        merged.showIp != _current.showIp;
+    _current = merged;
+    if (!_disposed && changed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  Future<void> save(SinglePageMenuState state) => update(
+      filteredOnly: state.filteredOnly,
+      sortByDelay: state.sortByDelay,
+      showIp: state.showIp);
+
+  Future<void> update({
+    bool? filteredOnly,
+    bool? sortByDelay,
+    bool? showIp,
+  }) {
+    if (_disposed) return Future.error(StateError('菜单设置已释放'));
+    if (!_ready) {
+      _pendingFilter = filteredOnly ?? _pendingFilter;
+      _pendingSort = sortByDelay ?? _pendingSort;
+      _pendingIp = showIp ?? _pendingIp;
+    }
+    _current = _current.copyWith(
+        filteredOnly: filteredOnly, sortByDelay: sortByDelay, showIp: showIp);
+    final write = _writes.then((_) async {
+      await _ensureLoaded();
+      final state = _current;
+      final file = await _fileProvider();
+      if (file == null) throw const FileSystemException('无法保存单页菜单设置');
+      await file.parent.create(recursive: true);
+      final temporary = File('${file.path}.tmp');
+      try {
+        await temporary.writeAsString(jsonEncode(state.toJson()), flush: true);
+        await temporary.rename(file.path);
+      } finally {
+        if (await temporary.exists()) await temporary.delete();
+      }
+    });
+    _writes = write.catchError((Object _) {});
+    notifyListeners();
+    return write;
+  }
+}
+
 Future<Set<ConfigMenuAction>?> showHiddenConfigMenuDialog(
   BuildContext context,
   ConfigMenuPreferences preferences,

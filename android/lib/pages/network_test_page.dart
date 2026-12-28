@@ -1,3 +1,4 @@
+import '../shared/outbound_route.dart';
 import '../shared/interface_strings.dart';
 import '../shared/single_page_config.dart';
 import 'dart:async';
@@ -11,7 +12,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/core_connection_settings.dart';
-import '../core/models.dart';
 import '../services/native_proxy_service.dart';
 import '../shared/app_appearance.dart';
 import '../shared/glass_style.dart';
@@ -425,14 +425,15 @@ const _connectivityGroups = <_ConnectivityGroup>[
 ];
 
 class _NetworkTestPageState extends State<NetworkTestPage> {
-  late HttpClient _client =
-      _createTestClient((active: widget.proxyRunning, connection: null));
+  OutboundRoute _route = const OutboundRoute.blocked();
+  late OutboundClient _client = _createTestClient(_route);
+  Future<void>? _resolvingRoute;
   final HttpClient _controllerClient = HttpClient()
     ..connectionTimeout = const Duration(seconds: 2)
     ..findProxy = (_) => 'DIRECT';
-  CoreConnectionSettings? _runningConnection;
-  int? _proxyPort;
-  late bool _proxyActive = widget.proxyRunning;
+  CoreConnectionSettings? get _runningConnection => _route.connection;
+  int? get _proxyPort => _runningConnection?.mixedPort;
+  bool get _proxyActive => _route.active;
   bool _disposed = false;
   _NetworkTab _tab = _NetworkTab.connectivity;
   double _scrollOffset = 0;
@@ -452,24 +453,25 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   String? _ipError;
   int _ipGeneration = 0;
 
-  final List<HttpClientRequest> _activeRequests = [];
+  final List<OutboundRequest> _activeRequests = [];
   late final _ownsSpeedTest = widget.speedTest == null;
   late final _speed = widget.speedTest ??
       NetworkSpeedTestController(NativeProxyService.instance);
 
-  Future<void> _resolveProxyPort() async {
-    final proxy = await _resolveTestProxy(
-      NativeProxyService.instance,
-      wasActive: _proxyActive,
-    );
+  Future<void> _resolveProxyPort() => _resolvingRoute ??=
+      _updateRoute().whenComplete(() => _resolvingRoute = null);
+
+  Future<void> _updateRoute() async {
+    final proxy = await OutboundRoute.resolve(NativeProxyService.instance);
     if (_disposed || !mounted) return;
     final port = proxy.connection?.mixedPort;
-    _runningConnection = proxy.connection;
-    if (_proxyPort == port && _proxyActive == proxy.active) return;
+    if (_proxyPort == port && _proxyActive == proxy.active) {
+      _route = proxy;
+      return;
+    }
     final previous = _client;
     setState(() {
-      _proxyActive = proxy.active;
-      _proxyPort = port;
+      _route = proxy;
       _ipInfo = null;
       _client = _createTestClient(proxy);
     });
@@ -707,7 +709,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     required Future<({String code, String? city})?> domesticExitFuture,
   }) async {
     final watch = Stopwatch()..start();
-    HttpClientRequest? request;
+    OutboundRequest? request;
     String? headerCountry;
     try {
       final uri = Uri.parse(item.url);
@@ -967,8 +969,9 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
 
   Future<void> _loadSpeedExits() async {
     _exitLookupClient?.close(force: true);
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
-    _exitLookupClient = client;
+    late final OutboundClient client;
+    final raw = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    _exitLookupClient = raw;
     setState(() {
       _domesticExit = null;
       _generalExit = null;
@@ -992,19 +995,13 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
 
     try {
       await _resolveProxyPort();
-      if (!mounted || _exitLookupClient != client) return;
+      if (!mounted || _exitLookupClient != raw) return;
       // The domestic and general probes both follow the active routing rules.
-      final port = _proxyPort;
-      final active = _proxyActive;
-      client.findProxy = (_) {
-        if (port != null) return 'PROXY 127.0.0.1:$port';
-        if (active) throw StateError('无法获取本机代理端口');
-        return 'DIRECT';
-      };
+      client = _route.bind(raw);
       var generalLatencyMs = 0;
       await Future.wait([
         domestic().then((result) {
-          if (mounted && _exitLookupClient == client) {
+          if (mounted && _exitLookupClient == raw) {
             setState(() => _domesticExit = result);
           }
         }),
@@ -1015,7 +1012,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
           return body;
         }).then<void>((info) {
           if (mounted &&
-              _exitLookupClient == client &&
+              _exitLookupClient == raw &&
               InternetAddress.tryParse(info.ip) != null) {
             setState(() {
               _generalExit = (info: info, latencyMs: generalLatencyMs);
@@ -1024,8 +1021,8 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
         }, onError: (Object _) {}),
       ]);
     } finally {
-      client.close(force: true);
-      if (_exitLookupClient == client) _exitLookupClient = null;
+      raw.close(force: true);
+      if (_exitLookupClient == raw) _exitLookupClient = null;
     }
   }
 
@@ -1541,8 +1538,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                             message: context.tr(actionLabel),
                             child: FilledButton(
                               onPressed: _speed._ready
-                                  ? () => _speed._toggleSpeedTest(
-                                      proxyRunning: _proxyActive)
+                                  ? () => _speed._toggleSpeedTest()
                                   : null,
                               style: FilledButton.styleFrom(
                                 shape: const CircleBorder(),

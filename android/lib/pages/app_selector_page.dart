@@ -17,7 +17,8 @@ class AppSelectorPage extends StatefulWidget {
   State<AppSelectorPage> createState() => _AppSelectorPageState();
 }
 
-class _AppSelectorPageState extends State<AppSelectorPage> {
+class _AppSelectorPageState extends State<AppSelectorPage>
+    with WidgetsBindingObserver {
   final _service = NativeProxyService.instance;
   final _searchController = TextEditingController();
   final _icons = <String, Future<Uint8List?>>{};
@@ -32,11 +33,30 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
   @override
+  void didHaveMemoryPressure() => _icons.clear();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.paused) {
+      _icons.clear();
+    }
+  }
+
+  Future<Uint8List?> _iconFor(String package) {
+    final cached = _icons.remove(package);
+    if (_icons.length >= 96) _icons.remove(_icons.keys.first);
+    return _icons[package] = cached ?? _service.getAppIcon(package);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     super.dispose();
   }
@@ -286,8 +306,7 @@ class _AppSelectorPageState extends State<AppSelectorPage> {
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: FutureBuilder<Uint8List?>(
-                              future: _icons.putIfAbsent(app.packageName,
-                                  () => _service.getAppIcon(app.packageName)),
+                              future: _iconFor(app.packageName),
                               builder: (context, snapshot) {
                                 final fallback = Icon(Icons.android_rounded,
                                     size: 20,

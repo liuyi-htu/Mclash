@@ -22,6 +22,49 @@ class RemoteIconCache {
 
   static final RemoteIconCache instance = RemoteIconCache._();
 
+  int _capacity = maxRemoteIconMemoryEntries;
+
+  void setCapacity(int entries) {
+    _capacity = entries.clamp(0, maxRemoteIconMemoryEntries);
+    _trim();
+  }
+
+  void _trim() {
+    while (_memory.length > _capacity) {
+      _memory.remove(_memory.keys.first);
+    }
+  }
+
+  void releaseMemory() => _memory.clear();
+
+  Completer<void>? _resume;
+  Future<int?>? _resolvingPort;
+
+  void suspendDownloads(bool hidden) {
+    if (hidden) {
+      _resume ??= Completer<void>();
+    } else {
+      _resume?.complete();
+      _resume = null;
+    }
+  }
+
+  void detach(RemoteIconProxyResolver resolver) {
+    if (_proxyResolver != resolver) return;
+    _proxyResolver = null;
+    _resolvingPort = null;
+    suspendDownloads(false);
+  }
+
+  Future<int?> _resolvePort(RemoteIconProxyResolver resolver) {
+    // Multiple icons in a frame share a runtime config read, never a cached port.
+    late final Future<int?> task;
+    task = resolver().whenComplete(() {
+      if (identical(_resolvingPort, task)) _resolvingPort = null;
+    });
+    return task;
+  }
+
   RemoteIconProxyResolver? _proxyResolver;
   Directory? _cacheDirectory;
   final LinkedHashMap<String, CachedRemoteIcon> _memory = LinkedHashMap();
@@ -31,7 +74,10 @@ class RemoteIconCache {
     RemoteIconProxyResolver? proxyResolver,
     Directory? cacheDirectory,
   }) {
-    if (proxyResolver != null) _proxyResolver = proxyResolver;
+    if (proxyResolver != null && proxyResolver != _proxyResolver) {
+      _proxyResolver = proxyResolver;
+      _resolvingPort = null;
+    }
     if (cacheDirectory != null) _cacheDirectory = cacheDirectory;
   }
 
@@ -59,14 +105,20 @@ class RemoteIconCache {
       _putMemory(url, diskHit);
       return diskHit;
     }
-    final resolver = _proxyResolver;
-    if (resolver == null) return null;
     int? proxyPort;
-    try {
-      proxyPort = await resolver();
-    } catch (_) {
-      return null;
-    }
+    do {
+      while (_resume != null) {
+        await _resume!.future;
+      }
+      final resolver = _proxyResolver;
+      if (resolver == null) return null;
+      try {
+        proxyPort = await (_resolvingPort ??= _resolvePort(resolver));
+        if (_proxyResolver != resolver) return null;
+      } catch (_) {
+        return null;
+      }
+    } while (_resume != null);
     // Strictly require active local proxy; never fall back to direct.
     if (proxyPort == null || proxyPort < 1 || proxyPort > 65535) return null;
     final fetched = await _downloadViaProxy(url, proxyPort);
@@ -79,9 +131,7 @@ class RemoteIconCache {
   void _putMemory(String url, CachedRemoteIcon icon) {
     _memory.remove(url);
     _memory[url] = icon;
-    while (_memory.length > maxRemoteIconMemoryEntries) {
-      _memory.remove(_memory.keys.first);
-    }
+    _trim();
   }
 
   Directory _resolveCacheDir() {
@@ -189,11 +239,9 @@ class RemoteIconCache {
       final response =
           await request.close().timeout(const Duration(seconds: 12));
       if (response.statusCode < 200 || response.statusCode >= 300) {
-        await response.drain<void>();
         return null;
       }
       if (response.contentLength > maxRemoteIconBytes) {
-        await response.drain<void>();
         return null;
       }
       final builder = BytesBuilder(copy: false);

@@ -47,8 +47,11 @@ class SubscriptionNetworkTest {
             override fun openConnection(url: URL, proxy: Proxy): URLConnection =
                 error("The system connection must choose its own route")
         })
-        val route = SubscriptionNetwork.systemRoute
+        var stopped = true
+        val route = SubscriptionNetwork.systemRoute { stopped }
         assertEquals(url, route.open(url).url)
+        stopped = false
+        assertThrows(IllegalStateException::class.java) { route.open(url) }
         assertTrue(SubscriptionNetwork.isFakeAddress(InetAddress.getByName("198.18.0.2"), route.fakeRanges))
     }
 

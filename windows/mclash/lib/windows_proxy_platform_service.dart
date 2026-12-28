@@ -118,6 +118,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   int _configWrites = 0;
   bool _deletingConfig = false;
   bool _startingService = false;
+  bool _stoppingService = false;
   int _tempFileCounter = 0;
   Future<void> _settingsQueue = Future<void>.value();
   Future<void> _fileWriteQueue = Future<void>.value();
@@ -327,6 +328,10 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   @override
   Future<ProxyStatus> getProxyStatus() async {
     final snapshot = await _status();
+    if (_stoppingService) return ProxyStatus.stopping;
+    if (_startingService && snapshot['state'] != 'running') {
+      return ProxyStatus.starting;
+    }
     switch (snapshot['state']) {
       case 'stopped':
       case 'not_installed':
@@ -372,7 +377,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   Future<CoreConnectionSettings> getRunningCoreConnectionSettings() async {
     final file = File(_configPath);
     if (!await file.exists()) {
-      return const CoreConnectionSettings();
+      throw StateError('运行配置不存在');
     }
     final config = loadYaml(await file.readAsString());
     if (config is! Map) throw const FormatException('运行配置无效');
@@ -380,8 +385,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
         controller: config['external-controller']?.toString() ??
             CoreConnectionSettings.defaultController,
         secret: config['secret']?.toString() ?? '',
-        mixedPort:
-            _httpProxyPort(config) ?? CoreConnectionSettings.defaultMixedPort);
+        mixedPort: _httpProxyPort(config) ?? 0);
   }
 
   @override
@@ -464,10 +468,11 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
 
   @override
   Future<void> start() async {
-    if (_startingService || _configWrites > 0) {
+    if (_startingService || _stoppingService || _configWrites > 0) {
       throw StateError('配置正在保存或更新，请完成后再启动代理');
     }
     _startingService = true;
+    _statusFlight = null;
     try {
       await _prepareDashboard();
       final status = await _status();
@@ -482,22 +487,32 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
         rethrow;
       }
     } finally {
+      _statusFlight = null;
       _startingService = false;
     }
   }
 
   @override
   Future<void> stop() async {
-    await _setSystemProxyEnabled(false);
-    await _runService('stop');
+    if (_startingService || _stoppingService) throw StateError('代理正在切换状态');
+    _stoppingService = true;
+    _statusFlight = null;
+    try {
+      await _setSystemProxyEnabled(false);
+      await _runService('stop');
+    } finally {
+      _statusFlight = null;
+      _stoppingService = false;
+    }
   }
 
   @override
   Future<void> restart() async {
-    if (_startingService || _configWrites > 0) {
+    if (_startingService || _stoppingService || _configWrites > 0) {
       throw StateError('配置正在保存或更新，请完成后再启动代理');
     }
     _startingService = true;
+    _statusFlight = null;
     try {
       await _prepareDashboard();
       await _setSystemProxyEnabled(false);
@@ -510,6 +525,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
         rethrow;
       }
     } finally {
+      _statusFlight = null;
       _startingService = false;
     }
   }
@@ -1239,11 +1255,19 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   Future<SubscriptionNetwork> _subscriptionNetwork() async {
-    final state = (await _status())['state'];
-    if (state == 'stopped' || state == 'not_installed') {
-      return const SubscriptionNetwork.system();
+    var state = (await _status())['state'];
+    if (!_startingService &&
+        !_stoppingService &&
+        (state == 'stopped' || state == 'not_installed')) {
+      return SubscriptionNetwork.system(getProxyStatus);
     }
-    if (state != 'running') {
+    for (var i = 0;
+        i < 5 && (_startingService || state == 'start_pending');
+        i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      state = (await _status())['state'];
+    }
+    if (_stoppingService || _startingService || state != 'running') {
       throw StateError('代理状态不可用，请稍后重试。');
     }
     final config = loadYaml(await File(_configPath).readAsString());
@@ -1466,7 +1490,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
   @override
   Future<List<ConfigProfile>> deleteConfig(String id) async {
-    if (_startingService || _configWrites > 0) {
+    if (_startingService || _stoppingService || _configWrites > 0) {
       throw StateError('代理正在启动或配置正在保存，请稍后删除');
     }
     _configWrites++;
@@ -1720,12 +1744,12 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final sources = <String, String>{};
     final userInfos = <String, String>{};
     final websites = <String, String>{};
-    Future<SubscriptionNetwork>? network;
-    Future<SubscriptionNetwork> route() => network ??= _subscriptionNetwork();
     var totalBytes = 0;
     for (var i = 0; i < links.length; i++) {
       final link = links[i];
       final downloading = selectedUrl == null || link == selectedUrl;
+      Future<SubscriptionNetwork>? network;
+      Future<SubscriptionNetwork> route() => network ??= _subscriptionNetwork();
       if (!downloading) {
         final cached = cachedSources[link];
         if (cached == null) continue;
@@ -1782,8 +1806,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   Future<_SubscriptionDownload> _downloadSubscriptionSource(
       String url, SubscriptionNetwork network) async {
     final uri = Uri.parse(url);
-    final client = network.client(const Duration(seconds: 15))
-      ..userAgent = 'clash.meta';
+    final client = network.client(const Duration(seconds: 15));
     try {
       return await (() async {
         final request = await client.getUrl(uri);

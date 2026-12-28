@@ -10,6 +10,7 @@ import 'package:mclash/pages/home_page.dart';
 import 'package:mclash/shared/glass_bottom_bar.dart';
 import 'package:mclash/pages/proxy_panel_page.dart';
 import 'package:mclash/shared/app_appearance.dart';
+import 'package:mclash/shared/single_page_config.dart';
 import 'package:mclash/shared/proxy_group_icon.dart';
 import 'package:mclash/shared/mclash_refresh_indicator.dart';
 
@@ -21,6 +22,9 @@ class _Controller extends HttpOverrides {
   String runtimeConfig = '';
   String savedDelays = '{}';
   int measuredDelay = 50;
+  late final group = Completer<void>();
+  int groupCalls = 0;
+  int nodeCalls = 0;
   bool includeSiblingGroup = false;
   bool singlePageFixture = false;
 
@@ -135,6 +139,12 @@ class _Request extends Fake implements HttpClientRequest {
     expect(url.port, 9191);
     expect(headers.values[HttpHeaders.authorizationHeader],
         'Bearer runtime-test-secret');
+    if (url.path.startsWith('/group/') && url.path.endsWith('/delay')) {
+      controller.groupCalls++;
+      await controller.group.future;
+      return _Response({'Node A': 77, 'Node B': 85, 'Node C': 321});
+    }
+    if (url.path.endsWith('/delay')) controller.nodeCalls++;
     return _Response(controller.respond(method, url, body.toString()));
   }
 }
@@ -172,6 +182,9 @@ void main() {
     HttpOverrides.global = controller;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setDelayResults') {
+        controller.savedDelays = call.arguments['json'];
+      }
       if (call.method == 'getTrafficStats') trafficReads++;
       if (call.method == 'getProxyStatus') statusReads++;
       return switch (call.method) {
@@ -219,6 +232,101 @@ void main() {
     HttpOverrides.global = previous;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+  });
+
+  testWidgets(
+      'switching node joins its running group probe without locking selection',
+      (tester) async {
+    controller.singlePageFixture = true;
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    addTearDown(appearance.dispose);
+    await tester.pumpWidget(AppearanceScope(
+      controller: appearance,
+      child: MaterialApp(
+        locale: const Locale('zh', 'CN'),
+        theme: appearance.themeFor(Brightness.light),
+        home: const HomePage(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(PulseBottomBar), findsNothing);
+    expect(find.text('Node A'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('single-page-category-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('single-page-more-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试当前组延迟'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(controller.groupCalls, 1);
+    await tester.tap(find.text('Node C'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(controller.writes.last['body'], {'name': 'Node C'});
+    expect(controller.nodeCalls, 0);
+    controller.group.complete();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 650));
+    expect(find.text('321 ms'), findsOneWidget);
+    expect(jsonDecode(controller.savedDelays)['results']['Node C'], 321);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'old group result after stop and restart cannot replace a newer probe',
+      (tester) async {
+    controller.singlePageFixture = true;
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    addTearDown(appearance.dispose);
+    Future<void> show(bool enabled) async {
+      running = enabled;
+      await tester.pumpWidget(AppearanceScope(
+        controller: appearance,
+        child: MaterialApp(
+            home: ProxyPanelPage(
+          proxyRunning: enabled,
+          onSinglePageToggle: () {},
+          singlePageSettings: const SizedBox(),
+          singlePage: SinglePageConfig(
+            profileId: 'example',
+            categories: const [
+              SinglePageCategory(
+                  index: 0, label: 'test', nodes: ['Node A', 'Node C'])
+            ],
+            addButton: const SizedBox(),
+            management: const [],
+            onRefresh: () async {},
+            groupMembers: const {
+              '🌍 国外': {'Node A', 'Node C'}
+            },
+          ),
+        )),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    await show(true);
+    await tester.tap(find.byKey(const ValueKey('single-page-more-menu')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试当前组延迟'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.groupCalls, 1);
+    await show(false);
+    await show(true);
+    await tester.tap(find.text('Node C'));
+    await tester.pumpAndSettle();
+    expect(controller.nodeCalls, 1);
+    expect(find.text('50 ms'), findsOneWidget);
+    controller.group.complete();
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pumpAndSettle();
+    expect(find.text('50 ms'), findsOneWidget);
+    expect(jsonDecode(controller.savedDelays)['results']['Node C'], 50);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets(

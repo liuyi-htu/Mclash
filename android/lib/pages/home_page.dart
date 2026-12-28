@@ -1,3 +1,5 @@
+import '../shared/client_memory.dart';
+import '../shared/outbound_route.dart';
 import '../shared/interface_strings.dart';
 import '../shared/config_menu_settings.dart';
 import '../shared/settings_sheet.dart';
@@ -43,6 +45,7 @@ class _HomePageState extends State<HomePage>
   final _configMenuPreferences = ConfigMenuPreferences();
   final _homeVisibilityPreferences = HomeVisibilityPreferences();
   final _panelVisibilityPreferences = PanelVisibilityPreferences();
+  final _singlePageMenuPreferences = SinglePageMenuPreferences();
   static const _emptyTraffic =
       (rxBytes: 0, txBytes: 0, download: 0.0, upload: 0.0);
   final _traffic = ValueNotifier(_emptyTraffic);
@@ -104,17 +107,25 @@ class _HomePageState extends State<HomePage>
   int _transitionGeneration = 0;
   int _selectedHomeTab = 0;
 
+  final _memory = ClientMemory();
+
+  Future<int?> _resolveIconPort() async {
+    if (!mounted) return null;
+    final route = await OutboundRoute.resolve(_service, requireProxy: true);
+    return route.connection?.mixedPort;
+  }
+
+  @override
+  void didHaveMemoryPressure() => _memory.pressure();
+
   @override
   void initState() {
     super.initState();
-    RemoteIconCache.instance.configure(
-      proxyResolver: () async {
-        final status = await _service.getProxyStatus();
-        if (status != ProxyStatus.running) return null;
-        final conn = await _service.getRunningCoreConnectionSettings();
-        return conn.mixedPort;
-      },
-    );
+    final state = WidgetsBinding.instance.lifecycleState;
+    final hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+    _memory.apply('low', hidden: hidden);
+    RemoteIconCache.instance.configure(proxyResolver: _resolveIconPort);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _showUsageNoticeIfNeeded();
@@ -131,6 +142,7 @@ class _HomePageState extends State<HomePage>
 
   @override
   void dispose() {
+    RemoteIconCache.instance.detach(_resolveIconPort);
     _networkSpeedTest?.dispose();
     _trafficTimer?.cancel();
     vpnRouteObserver.unsubscribe(this);
@@ -140,6 +152,7 @@ class _HomePageState extends State<HomePage>
     _coreMemoryProfile.dispose();
     _homeVisibilityPreferences.dispose();
     _panelVisibilityPreferences.dispose();
+    _singlePageMenuPreferences.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -178,6 +191,9 @@ class _HomePageState extends State<HomePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.inactive) {
+      _memory.lifecycle(state != AppLifecycleState.resumed);
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_refresh());
       _startTrafficUpdates();
@@ -514,6 +530,7 @@ class _HomePageState extends State<HomePage>
         }
         _debugLoggingEnabled = debugLoggingEnabled;
         _coreMemoryProfile.value = coreMemoryProfile;
+        _memory.update(coreMemoryProfile);
       });
       if (status == ProxyStatus.running) await _loadProxyMode();
     } catch (error) {
@@ -864,6 +881,7 @@ class _HomePageState extends State<HomePage>
       await _service.setCoreMemoryProfile(picked);
       if (!mounted) return;
       _coreMemoryProfile.value = picked;
+      _memory.update(picked);
       showTopSnackBar(
         context,
         const SnackBar(content: UiText('内存策略已保存，下次启动代理生效')),
@@ -1742,10 +1760,12 @@ class _HomePageState extends State<HomePage>
     if (AppearanceScope.maybeOf(context)?.style == InterfaceStyle.singlePage) {
       return ConfigPage(
         proxyRunning: _status != ProxyStatus.stopped,
+        singlePageMenuPreferences: _singlePageMenuPreferences,
         singlePageBuilder: (config) => ProxyPanelPage(
           proxyRunning: running,
           proxyMode: _proxyMode,
           panelVisibilityPreferences: _panelVisibilityPreferences,
+          singlePageMenuPreferences: _singlePageMenuPreferences,
           singlePage: config,
           singlePageSettings: _settingsPage(inDrawer: true),
           singlePageStatus: _statusText,
@@ -1839,6 +1859,7 @@ class _HomePageState extends State<HomePage>
                 child: ConfigPage(
                   proxyRunning: _status != ProxyStatus.stopped,
                   menuPreferences: _configMenuPreferences,
+                  singlePageMenuPreferences: _singlePageMenuPreferences,
                 ),
               ),
               PulseScrollingPage(
@@ -1852,6 +1873,7 @@ class _HomePageState extends State<HomePage>
                   proxyMode: _proxyMode,
                   visible: tab == 3,
                   panelVisibilityPreferences: _panelVisibilityPreferences,
+                  singlePageMenuPreferences: _singlePageMenuPreferences,
                 ),
               ),
             ],
