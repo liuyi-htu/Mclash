@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/services.dart';
+import 'single_page_categories.dart' show readSubscriptionSourceLinks;
 import 'subscription_config.dart';
 import 'bundled_dashboard.dart';
 import 'subscription_host.dart'
@@ -860,6 +861,9 @@ public static class WinInetProxy {
         continue;
       }
       final stat = await file.stat();
+      final cachedSources = types[id]?.toString() == 'subscription'
+          ? await _listSubscriptionSources(id, file)
+          : const <String>[];
       profiles.add(
         ConfigProfile(
           id: id,
@@ -883,6 +887,7 @@ public static class WinInetProxy {
           subscriptionWebsites: Map<String, String>.from(
               _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
                   const {}),
+          subscriptionSources: cachedSources,
           active: active == id,
           exists: true,
           updatedAt: stat.modified.millisecondsSinceEpoch,
@@ -1076,7 +1081,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           },
         );
       }
-      return _runtimeYaml(applyGroupProxyChains(editor.toString()), content);
+      return _runtimeYaml(editor.toString(), content);
     } on AliasException {
       final expanded = _runtimeConfigWithExpandedAliases(
         document,
@@ -1085,12 +1090,12 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         bypassLanEnabled: bypassLanEnabled,
         connection: connection,
       );
-      return _runtimeYaml(applyGroupProxyChains(expanded), content);
+      return _runtimeYaml(expanded, content);
     }
   }
 
   String _runtimeYaml(String content, String profile) {
-    final document = loadYaml(content) as YamlMap;
+    final document = loadYaml(applyGroupProxyChains(content)) as YamlMap;
     final editor = YamlEditor('{}')..update([], _plainYamlMap(document));
     return normalizeYamlPaths(
         '${subscriptionHostComment(readSubscriptionHost(profile))}\n'
@@ -1346,7 +1351,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         throw ArgumentError('Configuration cannot be empty.');
       }
       _profilePath(id);
-      final runtime = await _runtimeConfigForCurrentMode(content);
+      final runtime =
+          await _runtimeConfigForCurrentMode(content);
       await _validateSavedConfig(runtime);
       final state = await _readSettings();
       final profile = File(_profilePath(id));
@@ -1744,7 +1750,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           }
         } catch (error) {
           if (links.length == 1) rethrow;
-          throw StateError('第 ${i + 1} 个订阅下载失败：$error；原配置已保留');
+          throw StateError(
+              '第 ${i + 1} 个订阅下载失败：${redactSensitiveLogText(error.toString())}；原配置已保留');
         }
       }
       totalBytes += utf8.encode(sources[link]!).length;
@@ -1834,12 +1841,60 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   File _subscriptionCache(String id) =>
       File('${_profilePath(id)}.subscriptions.json');
 
-  Future<Map<String, String>> _readSubscriptionCache(String id) async {
+  Future<SubscriptionCacheRead> _readSubscriptionCacheState(String id) async {
     final file = _subscriptionCache(id);
-    if (!await file.exists()) return {};
-    return Map<String, String>.from(
-        jsonDecode(await file.readAsString()) as Map);
+    try {
+      if (!await file.exists()) {
+        return const SubscriptionCacheRead(SubscriptionCacheStatus.missing);
+      }
+      final raw = await file.readAsString();
+      if (raw.startsWith('\uFEFF')
+          ? raw.substring(1).trim().isEmpty
+          : raw.trim().isEmpty) {
+        return const SubscriptionCacheRead(SubscriptionCacheStatus.corrupted);
+      }
+      final parsed = parseSubscriptionSourcesJsonStrict(raw);
+      if (parsed.isEmpty) {
+        return const SubscriptionCacheRead(SubscriptionCacheStatus.empty);
+      }
+      return SubscriptionCacheRead(SubscriptionCacheStatus.valid, parsed);
+    } on FileSystemException {
+      return const SubscriptionCacheRead(SubscriptionCacheStatus.readError);
+    } on FormatException {
+      return const SubscriptionCacheRead(SubscriptionCacheStatus.corrupted);
+    } on TypeError {
+      return const SubscriptionCacheRead(SubscriptionCacheStatus.corrupted);
+    }
   }
+
+  Future<List<String>> _listSubscriptionSources(String id, File file) async {
+    try {
+      final content = await file.readAsString();
+      final embedded = readSubscriptionSourceLinks(content);
+      if (embedded != null && embedded.isNotEmpty) return embedded;
+    } on FileSystemException {
+      // Ignore profile read failures here so the remaining list still loads.
+    } on FormatException {
+      // Ignore non-UTF8 or malformed profile metadata when listing profiles.
+    }
+    final cache = await _readSubscriptionCacheState(id);
+    if (cache.status == SubscriptionCacheStatus.valid) {
+      return cache.sources.keys.toList();
+    }
+    return const <String>[];
+  }
+
+  Future<void> _replaceRawBytes(File target, List<int> bytes) =>
+      _serializeFileWrite(() async {
+        final temporary = _nextTempFile(target.path);
+        try {
+          await temporary.writeAsBytes(bytes, flush: true);
+          if (await target.exists()) await target.copy('${target.path}.bak');
+          await temporary.rename(target.path);
+        } finally {
+          if (await temporary.exists()) await temporary.delete();
+        }
+      });
 
   Future<void> _saveSubscription(String id, _SubscriptionDownload download,
           Map<String, dynamic> changes, {bool creating = false}) =>
@@ -1859,30 +1914,42 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           !_stateMap(state, 'profileTypes').containsKey(id)) {
         throw StateError('配置已删除，无法保存订阅更新');
       }
-      final files = <File, String>{
+      final cacheFile = _subscriptionCache(id);
+      final yamlFiles = <File, String>{
         profile: content,
-        if (sources != null) _subscriptionCache(id): jsonEncode(sources),
         if ((changes['activeProfile'] ?? state['activeProfile']) == id &&
             !await _runtimeIsActive())
           File(_configPath): await _runtimeConfigForCurrentMode(content),
       };
-      final previous = <File, String?>{};
-      for (final file in files.keys) {
-        previous[file] = await file.exists() ? await file.readAsString() : null;
+      final allFiles = <File>[
+        ...yamlFiles.keys,
+        if (sources != null) cacheFile,
+      ];
+      final previousBytes = <File, Uint8List?>{};
+      for (final file in allFiles) {
+        try {
+          previousBytes[file] = await file.readAsBytes();
+        } on PathNotFoundException {
+          // Only a genuinely absent file may be deleted during rollback.
+          previousBytes[file] = null;
+        }
       }
       await _requireConfigEditable();
       await _ensureDirectories();
       try {
-        for (final entry in files.entries) {
+        for (final entry in yamlFiles.entries) {
           await _replaceConfig(entry.key, entry.value);
+        }
+        if (sources != null) {
+          await _replaceRawBytes(cacheFile, utf8.encode(jsonEncode(sources)));
         }
         await _writeSettings({...state, ...changes});
       } catch (_) {
-        for (final entry in previous.entries) {
+        for (final entry in previousBytes.entries) {
           if (entry.value == null) {
             if (await entry.key.exists()) await entry.key.delete();
           } else {
-            await _replaceConfig(entry.key, entry.value!);
+            await _replaceRawBytes(entry.key, entry.value!);
           }
         }
         await _writeSettings(state);
@@ -2047,12 +2114,89 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         ..[id] = names,
       ..._subscriptionUsageForLinks(state, id, next),
     };
+    final existingInfos = Map<String, String>.from(
+        _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ?? const {});
+    final existingWebsites = Map<String, String>.from(
+        _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
+            const {});
     if (convertingLocal) {
-      await _saveProfile(id, await getConfigContent(id), changes,
+      await _saveProfile(id, markLocalNodes(await getConfigContent(id)), changes,
           sources: const {}, requireRegistered: true);
+    } else if (order != null && next.join('\n') != links.join('\n')) {
+      await _requireConfigEditable();
+      final existing = await _subscriptionContent(id);
+      if (existing != null) {
+        final cacheRead = await _readSubscriptionCacheState(id);
+        final resolved = resolveSubscriptionSources(
+          existing,
+          cacheRead,
+          links,
+          infos: existingInfos,
+          websites: existingWebsites,
+        );
+        if (resolved.isAmbiguous) {
+          throw StateError(resolved.message!);
+        }
+        final actualSources = resolved.links;
+        if (actualSources.isEmpty) {
+          await _updateSettings(changes);
+        } else {
+          final nextSources = [
+            for (final link in next)
+              if (actualSources.contains(link)) link,
+            for (final link in actualSources)
+              if (!next.contains(link)) link,
+          ];
+          final reorderedContent =
+              reorderAirportConfig(existing, actualSources, nextSources);
+          // Validate generated YAML before persisting.
+          await _runtimeConfigForCurrentMode(reorderedContent);
+          final reorderedSources =
+              cacheRead.status != SubscriptionCacheStatus.valid
+                  ? null
+                  : <String, String>{
+                      for (final link in nextSources)
+                        if (cacheRead.sources.containsKey(link))
+                          link: cacheRead.sources[link]!,
+                      for (final entry in cacheRead.sources.entries)
+                        if (!nextSources.contains(entry.key))
+                          entry.key: entry.value,
+                    };
+          await _saveProfile(id, reorderedContent, changes,
+              sources: reorderedSources, requireRegistered: true);
+        }
+      } else {
+        await _updateSettings(changes);
+      }
     } else {
       await _requireConfigEditable();
-      await _updateSettings(changes);
+      final linksChanged = next.join('\n') != links.join('\n');
+      String? stampedContent;
+      if (linksChanged) {
+        final existing = await _subscriptionContent(id);
+        if (existing != null && readSubscriptionSourceLinks(existing) == null) {
+          final cacheRead = await _readSubscriptionCacheState(id);
+          final resolved = resolveSubscriptionSources(
+            existing,
+            cacheRead,
+            links,
+            infos: existingInfos,
+            websites: existingWebsites,
+          );
+          if (!resolved.isAmbiguous && resolved.links.isNotEmpty) {
+            final stamped =
+                writeSubscriptionSourceLinks(existing, resolved.links);
+            await _runtimeConfigForCurrentMode(stamped);
+            stampedContent = stamped;
+          }
+        }
+      }
+      if (stampedContent != null) {
+        await _saveProfile(id, stampedContent, changes,
+            sources: null, requireRegistered: true);
+      } else {
+        await _updateSettings(changes);
+      }
     }
     return getConfigs();
   }
@@ -2083,25 +2227,56 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     }
     final storedUrl = _stateMap(state, 'profileUrls')[id]?.toString();
     if (storedUrl == null || storedUrl.isEmpty) throw StateError('订阅链接不存在。');
-    final cached = await _readSubscriptionCache(id);
+    final profileLinks = subscriptionLinks(storedUrl);
+    final cacheRead = await _readSubscriptionCacheState(id);
+    final existingContent = await _subscriptionContent(id);
+    final savedInfos = Map<String, String>.from(
+        _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ?? const {});
+    final savedWebsites = Map<String, String>.from(
+        _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
+            const {});
+    final resolvedSources = resolveSubscriptionSources(
+      existingContent,
+      cacheRead,
+      profileLinks,
+      infos: savedInfos,
+      websites: savedWebsites,
+    );
+    final partialRefresh = url != null && profileLinks.length > 1;
+    if (partialRefresh) {
+      if (cacheRead.status == SubscriptionCacheStatus.corrupted ||
+          cacheRead.status == SubscriptionCacheStatus.readError) {
+        throw StateError('订阅缓存已损坏或无法读取，无法单独更新单个机场；请先更新全部订阅以重建缓存，原配置已保留');
+      }
+      if (resolvedSources.isAmbiguous) {
+        throw StateError(resolvedSources.message!);
+      }
+      final activeSources = resolvedSources.links;
+      final missingOtherCache = profileLinks.any((other) =>
+          other != url &&
+          activeSources.contains(other) &&
+          !cacheRead.sources.containsKey(other));
+      if (missingOtherCache) {
+        throw StateError('其他机场缺少订阅缓存，无法单独更新此机场；请先更新全部订阅，原配置已保留');
+      }
+    }
+    final cached = cacheRead.status == SubscriptionCacheStatus.valid
+        ? cacheRead.sources
+        : const <String, String>{};
+    final previousLinks = resolvedSources.isAmbiguous
+        ? (readSubscriptionSourceLinks(existingContent) ?? const <String>[])
+        : resolvedSources.links;
     final download = await _downloadSubscription(storedUrl,
-        previousLinks: cached.isEmpty
-            ? subscriptionLinks(storedUrl)
-            : cached.keys.toList(),
-        retainExistingNodes:
-            cached.isEmpty && await _subscriptionCache(id).exists(),
+        previousLinks: previousLinks,
+        retainExistingNodes: cacheRead.status == SubscriptionCacheStatus.empty,
         resolveDomains: Map<String, bool>.from(
             _stateMap(state, 'profileSubscriptionResolveDomains')[id] as Map? ??
                 const {}),
-        previousConfig: await _subscriptionContent(id),
+        previousConfig: existingContent,
         selectedUrl: url,
         cachedSources: cached,
-        cachedUserInfos: Map<String, String>.from(
-            _stateMap(state, 'profileSubscriptionInfos')[id] as Map? ??
-                const {}),
-        cachedWebsites: Map<String, String>.from(
-            _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
-                const {}));
+        cachedUserInfos: savedInfos,
+        cachedWebsites: savedWebsites);
     await _requireConfigEditable();
     final latest = await _readSettings();
     if (_stateMap(latest, 'profileUrls')[id] != storedUrl) {

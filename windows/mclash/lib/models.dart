@@ -74,6 +74,7 @@ class ConfigProfile {
     this.subscriptionResolveDomains = const {},
     this.subscriptionInfos = const {},
     this.subscriptionWebsites = const {},
+    this.subscriptionSources = const [],
   });
 
   factory ConfigProfile.fromMap(Map<Object?, Object?> map) {
@@ -91,6 +92,8 @@ class ConfigProfile {
           map['subscriptionInfos'] as Map? ?? const {}),
       subscriptionWebsites: Map<String, String>.from(
           map['subscriptionWebsites'] as Map? ?? const {}),
+      subscriptionSources: List<String>.from(
+          map['subscriptionSources'] as List? ?? const []),
       active: map['active'] as bool? ?? false,
       exists: map['exists'] as bool? ?? false,
       updatedAt: map['updatedAt'] as int? ?? 0,
@@ -106,6 +109,7 @@ class ConfigProfile {
   final Map<String, bool> subscriptionResolveDomains;
   final Map<String, String> subscriptionInfos;
   final Map<String, String> subscriptionWebsites;
+  final List<String> subscriptionSources;
   final bool active;
   final bool exists;
   final int updatedAt;

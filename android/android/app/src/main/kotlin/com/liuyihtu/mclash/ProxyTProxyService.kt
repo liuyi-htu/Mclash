@@ -117,7 +117,8 @@ class ProxyTProxyService : Service() {
                 preferences.rootBypassLan, preferences.rootIpv6, preferences.rootProxyMode == "tun")
             check(!cancelled()) { "启动已取消" }
             store.recordRuntimeProfile(root = true)
-            RootCoreProcess.start(this, store.configFile, rules, cancelled)
+            val source = store.configFile
+            RootCoreProcess.start(this, source, rules, cancelled)
             StartupLog.append(this, "${preferences.rootProxyMode.uppercase()} 接管完成；Root Supervisor 独立运行，Android 操作服务退出")
         } catch (error: Throwable) {
             // Never hide a rollback failure behind the original startup failure.

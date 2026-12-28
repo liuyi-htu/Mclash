@@ -1,4 +1,5 @@
 import 'interface_strings.dart';
+import 'single_page_config.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -1074,6 +1075,17 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     }
   }
 
+  void _handleHorizontalSwipe(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (velocity.abs() < 180) return;
+    final forward =
+        (velocity < 0) == (Directionality.of(context) == TextDirection.ltr);
+    final nextIndex = _NetworkTab.values.indexOf(_tab) + (forward ? 1 : -1);
+    if (nextIndex >= 0 && nextIndex < _NetworkTab.values.length) {
+      _selectTab(_NetworkTab.values[nextIndex]);
+    }
+  }
+
   Future<void> _selectSpeedProvider(_SpeedProvider provider) async {
     if (provider != _SpeedProvider.custom) {
       _speed._setProvider(provider);
@@ -1242,29 +1254,34 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     return Scaffold(
       body: Stack(
         children: [
-          MclashRefreshIndicator(
-            edgeOffset: contentTopInset,
-            onRefresh: _refreshCurrentTab,
-            child: NotificationListener<ScrollNotification>(
-              onNotification: (notification) {
-                if (notification.metrics.axis == Axis.vertical &&
-                    notification.depth == 0) {
-                  final next = notification.metrics.pixels.clamp(0.0, 24.0);
-                  if ((next - _scrollOffset).abs() > .5) {
-                    setState(() => _scrollOffset = next);
+          GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragEnd: _handleHorizontalSwipe,
+            child: MclashRefreshIndicator(
+              edgeOffset: contentTopInset,
+              onRefresh: _refreshCurrentTab,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  if (notification.metrics.axis == Axis.vertical &&
+                      notification.depth == 0) {
+                    final next = notification.metrics.pixels.clamp(0.0, 24.0);
+                    if ((next - _scrollOffset).abs() > .5) {
+                      setState(() => _scrollOffset = next);
+                    }
                   }
-                }
-                return false;
-              },
-              child: MediaQuery.removePadding(
-                context: context,
-                removeTop: true,
-                child: switch (_tab) {
-                  _NetworkTab.connectivity =>
-                    _buildConnectivity(horizontal, contentTopInset),
-                  _NetworkTab.speed => _buildSpeed(horizontal, contentTopInset),
-                  _NetworkTab.ip => _buildIp(horizontal, contentTopInset),
+                  return false;
                 },
+                child: MediaQuery.removePadding(
+                  context: context,
+                  removeTop: true,
+                  child: switch (_tab) {
+                    _NetworkTab.connectivity =>
+                      _buildConnectivity(horizontal, contentTopInset),
+                    _NetworkTab.speed =>
+                      _buildSpeed(horizontal, contentTopInset),
+                    _NetworkTab.ip => _buildIp(horizontal, contentTopInset),
+                  },
+                ),
               ),
             ),
           ),
@@ -1796,11 +1813,6 @@ class _SpeedExitRow extends StatelessWidget {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text(
-          '${exit.latencyMs} ms',
-          style: style?.copyWith(color: Theme.of(context).colorScheme.primary),
-        ),
-        const SizedBox(width: 8),
         if (info.flag.isNotEmpty) ...[
           Text(
             info.flag,
@@ -1827,6 +1839,11 @@ class _SpeedExitRow extends StatelessWidget {
               ),
             ),
           ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          '${exit.latencyMs} ms',
+          style: style?.copyWith(color: Theme.of(context).colorScheme.primary),
         ),
       ],
     );

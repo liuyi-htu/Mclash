@@ -125,9 +125,13 @@ void main() {
         template, 'proxies: [{name: KR-new, type: ss}, {name: 上海手动, type: ss}]',
         previousConfig: previous);
     final nodes = loadYaml(refreshed)['proxies'];
-    expect(nodes.length, 2);
+    expect(nodes.length, 3);
+    expect(nodes[0]['name'], '上海手动');
     expect(nodes[0]['type'], 'vmess');
     expect(nodes[0]['http-opts']['headers']['Host'], ['preset.example']);
+    expect(nodes[1]['name'], 'KR-new');
+    expect(nodes[2]['name'], '上海手动 (2)');
+    expect(nodes[2]['type'], 'ss');
     expect(readManualNodeNames(refreshed), ['上海手动']);
   });
   test(

@@ -1,3 +1,8 @@
+import 'single_page_config.dart';
+import 'add_node_page.dart';
+import 'single_page_categories.dart';
+import 'single_page_screen.dart';
+import 'subscription_filter.dart';
 import 'interface_strings.dart';
 import 'proxy_group_icon.dart';
 import 'proxy_group_icon_config.dart';
@@ -15,11 +20,20 @@ import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'native_proxy_service.dart';
+import 'network_test_page.dart' show probeSinglePageExits;
 import 'proxy_platform_service.dart';
 import 'config_menu_settings.dart';
 import 'top_notice.dart';
 import 'delay_test_queue.dart';
 import 'proxy_node_details.dart';
+
+enum _SinglePageMenuAction {
+  filteredOnly,
+  sortByDelay,
+  showIp,
+  tcping,
+  localPanel
+}
 
 class ProxyPanelPage extends StatefulWidget {
   const ProxyPanelPage({
@@ -27,11 +41,19 @@ class ProxyPanelPage extends StatefulWidget {
     this.proxyMode = 'rule',
     this.visible = true,
     this.panelVisibilityPreferences,
+    this.singlePage,
+    this.singlePageSettings,
+    this.singlePageStatus = '未启动',
+    this.onSinglePageToggle,
     this.service,
     super.key,
   });
 
   final bool proxyRunning;
+  final SinglePageConfig? singlePage;
+  final Widget? singlePageSettings;
+  final String singlePageStatus;
+  final VoidCallback? onSinglePageToggle;
   final String? proxyMode;
   final bool visible;
   final PanelVisibilityPreferences? panelVisibilityPreferences;
@@ -52,6 +74,21 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     ..findProxy = (_) => 'DIRECT';
 
   var _loading = false;
+  var _singlePageIndex = 0;
+  String _singlePageSelectedGroup = foreignGroup;
+  var _singlePageFilteredOnly = false;
+  var _singlePageSortByDelay = false;
+  var _singlePageShowIp = false;
+  String? _liveProxyMode;
+  var _initializedSinglePageSelection = false;
+  var _selectingSinglePage = false;
+  final Map<String, (int, String?)> _pendingSinglePageSelections = {};
+  SinglePageExitInfo? _singlePageDomesticExit;
+  SinglePageExitInfo? _singlePageGeneralExit;
+  var _refreshingSinglePageExits = false;
+  HttpClient? _singlePageExitClient;
+  Timer? _singlePageExitTimer;
+  var _singlePageExitGeneration = 0;
   var _testingAllNodes = false;
   List<_ProxyGroup> _groups = const [];
   final Map<String, String> _providerByNode = {};
@@ -66,6 +103,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
 
   static const _delayCacheTtl = Duration(seconds: 45);
   static const _delayTimeoutMs = 3000;
+  static const _singlePageExitSwitchDelay = Duration(milliseconds: 250);
   static const _proxyDelayTestUrl = 'https://www.gstatic.com/generate_204';
   static const _directDelayTestUrl = 'http://connect.rom.miui.com/generate_204';
   static const _internationalDelayTestUrl = 'http://cloudflare.com';
@@ -97,6 +135,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     unawaited(widget.panelVisibilityPreferences?.load());
     if (widget.proxyRunning) {
       unawaited(_loadProxies());
+      if (widget.singlePage != null) unawaited(_refreshSinglePageExits());
     }
   }
 
@@ -177,18 +216,46 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
         (_testingAllNodes || _delaysByNode.values.any((r) => r.testing))) {
       _cancelPendingDelayTests();
     }
+    if (oldWidget.singlePage?.profileId != widget.singlePage?.profileId) {
+      _singlePageIndex = 0;
+      _pendingSinglePageSelections.clear();
+      _initializedSinglePageSelection = false;
+      if (widget.proxyRunning && _groups.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) unawaited(_syncSinglePageSelection());
+        });
+      }
+    }
+    if (oldWidget.proxyMode != widget.proxyMode) {
+      _liveProxyMode = widget.proxyMode;
+      final config = widget.singlePage;
+      if (config != null && widget.proxyRunning && _groups.isNotEmpty) {
+        final nextIndex = _categoryIndexForGroup(
+          config,
+          _activeSinglePageGroupName(config),
+        );
+        if (nextIndex != null && nextIndex < config.categories.length) {
+          _singlePageIndex = nextIndex;
+        }
+      }
+    }
     if (oldWidget.proxyRunning == widget.proxyRunning) return;
     _connectionGeneration++;
     _connectionSignal.value++;
+    _initializedSinglePageSelection = false;
+    _selectingSinglePage = false;
     if (widget.proxyRunning) {
       unawaited(_loadProxies());
+      if (widget.singlePage != null) unawaited(_refreshSinglePageExits());
     } else {
+      _liveProxyMode = null;
       _groups = const [];
       _proxyDetails.clear();
       _providerByNode.clear();
       _delaysByNode.clear();
       _testedAtByNode.clear();
       _cancelPendingDelayTests();
+      _cancelSinglePageExitLookup(clear: true);
       _loading = false;
     }
   }
@@ -201,10 +268,78 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       _saveTimer?.cancel();
       unawaited(_saveDelayResults());
     }
+    _cancelSinglePageExitLookup(clear: false);
     _connectionSignal.dispose();
     _delayTestQueue.dispose();
     _client.close(force: true);
     super.dispose();
+  }
+
+  void _cancelSinglePageExitLookup({required bool clear}) {
+    _singlePageExitTimer?.cancel();
+    _singlePageExitTimer = null;
+    _singlePageExitGeneration++;
+    _singlePageExitClient?.close(force: true);
+    _singlePageExitClient = null;
+    _refreshingSinglePageExits = false;
+    if (clear) {
+      _singlePageDomesticExit = null;
+      _singlePageGeneralExit = null;
+    }
+  }
+
+  void _scheduleSinglePageExitRefresh({Duration delay = Duration.zero}) {
+    _singlePageExitTimer?.cancel();
+    _singlePageExitTimer = null;
+    if (!mounted || !widget.proxyRunning || widget.singlePage == null) return;
+    if (delay <= Duration.zero) {
+      unawaited(_refreshSinglePageExits());
+      return;
+    }
+    _singlePageExitTimer = Timer(delay, () {
+      _singlePageExitTimer = null;
+      if (mounted && widget.proxyRunning && widget.singlePage != null) {
+        unawaited(_refreshSinglePageExits());
+      }
+    });
+  }
+
+  Future<void> _refreshSinglePageExits() async {
+    _singlePageExitTimer?.cancel();
+    _singlePageExitTimer = null;
+    if (!mounted || !widget.proxyRunning || widget.singlePage == null) return;
+    final generation = ++_singlePageExitGeneration;
+    _singlePageExitClient?.close(force: true);
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    _singlePageExitClient = client;
+    setState(() => _refreshingSinglePageExits = true);
+    try {
+      int? port;
+      try {
+        final connection = await _service.getRunningCoreConnectionSettings();
+        if (connection.mixedPort >= 1 && connection.mixedPort <= 65535) {
+          port = connection.mixedPort;
+        }
+      } catch (_) {}
+      if (!mounted || generation != _singlePageExitGeneration) return;
+      final result = await probeSinglePageExits(
+        proxyPort: port,
+        client: client,
+      );
+      if (!mounted || generation != _singlePageExitGeneration) return;
+      setState(() {
+        _singlePageDomesticExit = result.domestic;
+        _singlePageGeneralExit = result.general;
+        _refreshingSinglePageExits = false;
+      });
+    } catch (_) {
+      if (mounted && generation == _singlePageExitGeneration) {
+        setState(() => _refreshingSinglePageExits = false);
+      }
+    } finally {
+      client.close(force: true);
+      if (_singlePageExitClient == client) _singlePageExitClient = null;
+    }
   }
 
   Future<void> _loadProxies() async {
@@ -220,6 +355,15 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       final proxies = await _request('GET', const ['proxies']);
       if (!mounted || generation != _connectionGeneration) return;
       final providerByNode = await _loadProviderNodeMap();
+      if (!mounted || generation != _connectionGeneration) return;
+      String? liveProxyMode;
+      try {
+        final configs = await _request('GET', const ['configs']);
+        final rawMode = configs['mode']?.toString().toLowerCase();
+        if (rawMode == 'global' || rawMode == 'direct' || rawMode == 'rule') {
+          liveProxyMode = rawMode;
+        }
+      } catch (_) {}
       if (!mounted || generation != _connectionGeneration) return;
 
       var runtimeDetails = <String, Map<String, dynamic>>{};
@@ -274,12 +418,14 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
         for (final entry in rememberedDelays.entries) {
           _delaysByNode.putIfAbsent(_nodeKey(entry.key), () => entry.value);
         }
+        if (liveProxyMode != null) _liveProxyMode = liveProxyMode;
         _groups = groups;
         _proxyDetails = details;
         _providerByNode
           ..clear()
           ..addAll(providerByNode);
       });
+      await _syncSinglePageSelection();
     } catch (error) {
       if (!mounted || generation != _connectionGeneration) return;
       if (widget.visible) _showError(error);
@@ -300,7 +446,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
   Future<void> _testAllNodes() async {
     if (!widget.proxyRunning) return;
     if (_testingAllNodes) return;
-    if (!_groups.any(
+    final groups = _groups;
+    if (!groups.any(
       (group) => group.nodes.any((node) => _nodeKey(node).isNotEmpty),
     )) {
       return;
@@ -308,7 +455,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
 
     final generation = _connectionGeneration;
     final delayGeneration = _delayGeneration;
-    final nodes = _groups
+    final nodes = groups
         .expand((group) => group.nodes)
         .map(_effectiveNodeName)
         .where((node) => node.isNotEmpty)
@@ -520,6 +667,10 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     }
   }
 
+  Future<void> _putProxySelection(String group, String node) async {
+    await _request('PUT', ['proxies', group], body: {'name': node});
+  }
+
   Future<void> _selectNode(
     _ProxyGroup group,
     String node, {
@@ -538,11 +689,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     onChanged?.call();
 
     try {
-      await _request(
-        'PUT',
-        ['proxies', group.name],
-        body: <String, Object>{'name': node},
-      );
+      await _putProxySelection(group.name, node);
 
       if (!mounted || generation != _connectionGeneration) return;
       await _testNodeDelay(node);
@@ -958,6 +1105,642 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     });
   }
 
+  _ProxyGroup? _groupNamed(String name) =>
+      _groups.where((group) => group.name == name).firstOrNull;
+
+  _ProxyGroup? get _global => _groupNamed('GLOBAL');
+
+  bool get _singlePageGlobal =>
+      (widget.proxyRunning
+          ? (_liveProxyMode ?? widget.proxyMode)
+          : widget.proxyMode) ==
+      'global';
+
+  List<String> _singlePageGroupNames(SinglePageConfig config) {
+    if (widget.proxyRunning && !_loading && _groups.isNotEmpty) {
+      final live = [
+        for (final group in _groups)
+          if (!_isGlobalGroup(group.name)) group.name,
+      ];
+      if (live.isNotEmpty) return live;
+    }
+    final saved = [
+      for (final name in config.groupMembers.keys)
+        if (!_isGlobalGroup(name)) name,
+    ];
+    if (saved.isNotEmpty) return saved;
+    return const [foreignGroup];
+  }
+
+  String _activeSinglePageGroupName(SinglePageConfig config) {
+    if (_singlePageGlobal) return 'GLOBAL';
+    final names = _singlePageGroupNames(config);
+    if (names.isEmpty) return foreignGroup;
+    if (names.contains(_singlePageSelectedGroup)) {
+      return _singlePageSelectedGroup;
+    }
+    if (names.contains(foreignGroup)) return foreignGroup;
+    return names.first;
+  }
+
+  _ProxyGroup? _activeSinglePageGroup(SinglePageConfig config) =>
+      _singlePageGlobal
+          ? _global
+          : _groupNamed(_activeSinglePageGroupName(config));
+
+  String? _liveNode(_ProxyGroup? selector, String savedName,
+      {String groupName = foreignGroup}) {
+    if (selector == null) return null;
+    final suffix = ' · $groupName';
+    for (final member in selector.nodes) {
+      if (member == savedName) return member;
+      final alias = member.replaceFirst(RegExp(r'^(🔗 )+'), '');
+      if (alias != member &&
+          (alias == '$savedName$suffix' ||
+              alias.startsWith('$savedName$suffix ('))) {
+        return member;
+      }
+    }
+    return null;
+  }
+
+  String? _liveNodeForActiveTarget(int categoryIndex, String savedName) {
+    final config = widget.singlePage;
+    if (config == null) return null;
+    final groupName = _activeSinglePageGroupName(config);
+    return _liveNode(
+      _activeSinglePageGroup(config),
+      savedName,
+      groupName: groupName,
+    );
+  }
+
+  bool _isNodeInActiveSinglePageGroup(
+    SinglePageConfig config,
+    String name,
+  ) {
+    if (_singlePageGlobal) return true;
+    final groupName = _activeSinglePageGroupName(config);
+    final activeGroup = _groupNamed(groupName);
+    if (widget.proxyRunning && !_loading && activeGroup != null) {
+      return _liveNode(activeGroup, name, groupName: groupName) != null;
+    }
+    final saved = config.groupMembers[groupName];
+    if (saved == null) return true;
+    return saved.contains(name);
+  }
+
+  (int, int) _singlePageDelaySortKey(
+    SinglePageConfig config,
+    int categoryIndex,
+    String name,
+  ) {
+    final liveNode = _liveNodeForActiveTarget(categoryIndex, name);
+    final liveDelay =
+        (liveNode == null ? null : _delayForNode(liveNode)) ??
+            _delayForNode(name);
+    final savedDelay = config.delays[name];
+    if (liveDelay != null) {
+      if (liveDelay.ms != null) return (0, liveDelay.ms!);
+      if (liveDelay.testing) {
+        return savedDelay != null ? (0, savedDelay) : (1, 0);
+      }
+      if (liveDelay.failed) return (2, 0);
+      return (1, 0);
+    }
+    if (savedDelay != null) return (0, savedDelay);
+    return (1, 0);
+  }
+
+  List<String> _orderedCategoryNodes(
+    SinglePageConfig config,
+    SinglePageCategory category,
+  ) {
+    List<String> sortByDelay(List<String> items) {
+      if (!_singlePageSortByDelay || items.length < 2) return items;
+      final indexed = [
+        for (var i = 0; i < items.length; i++)
+          (
+            items[i],
+            _singlePageDelaySortKey(config, category.index, items[i]),
+            i,
+          ),
+      ];
+      indexed.sort((a, b) {
+        final rankDiff = a.$2.$1.compareTo(b.$2.$1);
+        if (rankDiff != 0) return rankDiff;
+        final msDiff = a.$2.$2.compareTo(b.$2.$2);
+        if (msDiff != 0) return msDiff;
+        return a.$3.compareTo(b.$3);
+      });
+      return [for (final item in indexed) item.$1];
+    }
+
+    if (_singlePageGlobal) return sortByDelay(category.nodes);
+    if (!_singlePageFilteredOnly &&
+        !_singlePageSortByDelay &&
+        category.nodes.length < 2) {
+      return category.nodes;
+    }
+    final matched = <String>[];
+    final rest = <String>[];
+    for (final name in category.nodes) {
+      if (_isNodeInActiveSinglePageGroup(config, name)) {
+        matched.add(name);
+      } else {
+        rest.add(name);
+      }
+    }
+    if (_singlePageFilteredOnly) return sortByDelay(matched);
+    final orderedMatched = sortByDelay(matched);
+    final orderedRest = sortByDelay(rest);
+    if (orderedMatched.isEmpty) return orderedRest;
+    if (orderedRest.isEmpty) return orderedMatched;
+    return [...orderedMatched, ...orderedRest];
+  }
+
+  int? _categoryIndexForGroup(
+    SinglePageConfig config,
+    String groupName,
+  ) {
+    if (widget.proxyRunning) {
+      final group = _groupNamed(groupName);
+      if (group == null) return null;
+      final selected = group.now;
+      if (selected.isEmpty) return null;
+      if (selected == 'DIRECT') return 0;
+      final effective = _effectiveNodeName(selected);
+      final match = config.categories
+          .where((item) => item.nodes.any((name) {
+                final live = _liveNode(group, name, groupName: groupName);
+                return live != null && (live == selected || live == effective);
+              }))
+          .firstOrNull;
+      return match?.index;
+    }
+    final pending = _pendingSinglePageSelections[groupName];
+    if (pending == null) {
+      return groupName == domesticGroup ? 0 : null;
+    }
+    if (pending.$2 == 'DIRECT') return 0;
+    return pending.$1 < config.categories.length ? pending.$1 : null;
+  }
+
+  void _selectSinglePageGroup(String groupName) {
+    if (_selectingSinglePage) return;
+    final config = widget.singlePage;
+    if (config == null) return;
+    final current = _activeSinglePageGroupName(config);
+    if (groupName == current) return;
+    final nextIndex = _categoryIndexForGroup(config, groupName);
+    setState(() {
+      _singlePageSelectedGroup = groupName;
+      if (nextIndex != null && nextIndex < config.categories.length) {
+        _singlePageIndex = nextIndex;
+      }
+    });
+  }
+
+  Future<void> _syncSinglePageSelection() async {
+    final config = widget.singlePage;
+    if (config == null ||
+        config.profileId == null ||
+        _initializedSinglePageSelection ||
+        !widget.proxyRunning) {
+      return;
+    }
+    _initializedSinglePageSelection = true;
+    final pendingEntries =
+        List<MapEntry<String, (int, String?)>>.from(
+            _pendingSinglePageSelections.entries);
+    _pendingSinglePageSelections.clear();
+    for (final entry in pendingEntries) {
+      final targetNode = entry.value.$2;
+      if (targetNode == null) continue;
+      final group = _groupNamed(entry.key);
+      final live = _liveNode(group, targetNode, groupName: entry.key);
+      if (group != null &&
+          group.isManualSelectable &&
+          live != null &&
+          live != group.now) {
+        try {
+          await _putProxySelection(group.name, live);
+          if (mounted) {
+            setState(() => _groups = [
+                  for (final item in _groups)
+                    item.name == group.name ? item.copyWith(now: live) : item,
+                ]);
+          }
+        } catch (_) {}
+      }
+    }
+    final nextIndex = _categoryIndexForGroup(
+      config,
+      _activeSinglePageGroupName(config),
+    );
+    if (nextIndex != null && nextIndex < config.categories.length) {
+      setState(() => _singlePageIndex = nextIndex);
+    }
+  }
+
+  bool _isGroupManualSelectable(SinglePageConfig config, String groupName) {
+    if (widget.proxyRunning && (!_loading || _groups.isNotEmpty)) {
+      final group = _groupNamed(groupName);
+      if (group != null) return group.isManualSelectable;
+    }
+    final savedType = config.groupTypes[groupName]?.trim().toLowerCase();
+    if (savedType == null || savedType.isEmpty) return true;
+    return savedType == 'select' || savedType == 'selector';
+  }
+
+  Future<void> _chooseSinglePage(int index, [String? node]) async {
+    if (_selectingSinglePage) return;
+    setState(() => _singlePageIndex = index);
+    if (node == null) return;
+    final config = widget.singlePage;
+    if (config == null) return;
+    final groupName = _activeSinglePageGroupName(config);
+    if (!_isGroupManualSelectable(config, groupName)) return;
+    if (!widget.proxyRunning || (_loading && _groups.isEmpty)) {
+      setState(() => _pendingSinglePageSelections[groupName] = (index, node));
+      return;
+    }
+    final targetGroup = _groupNamed(groupName);
+    if (targetGroup == null || !targetGroup.isManualSelectable) return;
+    final liveNode = _liveNode(targetGroup, node, groupName: groupName);
+    if (liveNode == null) return;
+    final generation = _connectionGeneration;
+    setState(() => _selectingSinglePage = true);
+    try {
+      if (liveNode != targetGroup.now) {
+        await _putProxySelection(targetGroup.name, liveNode);
+        if (!mounted || generation != _connectionGeneration) return;
+        setState(() => _groups = [
+              for (final item in _groups)
+                item.name == targetGroup.name
+                    ? item.copyWith(now: liveNode)
+                    : item,
+            ]);
+      }
+      unawaited(_testNodeDelay(liveNode));
+      _scheduleSinglePageExitRefresh(delay: _singlePageExitSwitchDelay);
+    } catch (error) {
+      if (mounted && generation == _connectionGeneration) _showError(error);
+    } finally {
+      if (mounted && generation == _connectionGeneration) {
+        setState(() => _selectingSinglePage = false);
+      }
+    }
+  }
+
+  Widget _singlePageNode(SinglePageCategory category, String name) {
+    final config = widget.singlePage!;
+    final groupName = _activeSinglePageGroupName(config);
+    final activeGroup = _activeSinglePageGroup(config);
+    final liveNode = _liveNode(activeGroup, name, groupName: groupName);
+    final autoGroup = !_isGroupManualSelectable(config, groupName);
+    final selected = widget.proxyRunning
+        ? liveNode != null &&
+            (activeGroup?.now == liveNode ||
+                (activeGroup != null &&
+                    _effectiveNodeName(activeGroup.now) == liveNode))
+        : (!autoGroup &&
+            _pendingSinglePageSelections[groupName] == (category.index, name));
+    final colors = Theme.of(context).colorScheme;
+    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+    final displayName = category.subscription
+        ? singlePageNodeDisplayName(
+            name,
+            sourceCount: config.effectiveSourceCount,
+          )
+        : name;
+    final liveDelay =
+        (liveNode == null ? null : _delayForNode(liveNode)) ??
+            _delayForNode(name);
+    final savedDelay = config.delays[name];
+    final String? delayText;
+    final Color delayColor;
+    if (liveDelay != null) {
+      if (liveDelay.testing) {
+        delayText = context.tr('测速中');
+        delayColor = colors.onSurfaceVariant;
+      } else if (liveDelay.failed) {
+        delayText = context.tr(liveDelay.failureLabel);
+        delayColor = colors.error;
+      } else if (liveDelay.ms != null) {
+        delayText = '${liveDelay.ms} ms';
+        delayColor = proxyNodeDelayColor(context, liveDelay.ms);
+      } else {
+        delayText = null;
+        delayColor = colors.onSurfaceVariant;
+      }
+    } else if (savedDelay != null) {
+      delayText = '$savedDelay ms';
+      delayColor = proxyNodeDelayColor(context, savedDelay);
+    } else {
+      delayText = null;
+      delayColor = colors.onSurfaceVariant;
+    }
+    final inGroup = widget.proxyRunning && (!_loading || _groups.isNotEmpty)
+        ? liveNode != null
+        : _isNodeInActiveSinglePageGroup(config, name);
+    final selectable = inGroup && !autoGroup;
+    final enabled = !_selectingSinglePage && selectable;
+    final String? subtitle = !inGroup ? context.tr('当前运行配置不可选') : null;
+    final onAction = config.onNodeAction;
+    return Padding(
+      key: ValueKey('single-page-node-$name'),
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: GlassSurface(
+          proxy: true,
+          selected: selected,
+          glassFill: glass,
+          radius: 18,
+          showShadow: false,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap:
+                enabled ? () => _chooseSinglePage(category.index, name) : null,
+            child: ProxyNodeCardBody(
+              title: displayName,
+              subtitle: subtitle,
+              nodeDetails: config.nodeDetails[name],
+              showEndpoint: _singlePageShowIp,
+              delayText: delayText,
+              delayColor: delayColor,
+              selected: selected,
+              compact: true,
+              onShare: onAction == null
+                  ? null
+                  : () => onAction(name, SinglePageNodeAction.share),
+              onEdit: onAction == null
+                  ? null
+                  : () => onAction(name, SinglePageNodeAction.edit),
+              onDelete: onAction == null
+                  ? null
+                  : () => onAction(name, SinglePageNodeAction.delete),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _singlePageDirectNode(int categoryIndex) {
+    final config = widget.singlePage!;
+    final groupName = _activeSinglePageGroupName(config);
+    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+    final targetGroup = _activeSinglePageGroup(config);
+    final pending = _pendingSinglePageSelections[groupName];
+    final autoGroup = !_isGroupManualSelectable(config, groupName);
+    final selected = widget.proxyRunning
+        ? targetGroup?.now == 'DIRECT'
+        : (!autoGroup &&
+            (pending == (categoryIndex, 'DIRECT') ||
+                (groupName == domesticGroup && pending == null)));
+    final enabled = !_selectingSinglePage &&
+        !autoGroup &&
+        (!widget.proxyRunning ||
+            (targetGroup != null && targetGroup.nodes.contains('DIRECT')));
+    final liveDelay = _delayForNode('DIRECT');
+    final colors = Theme.of(context).colorScheme;
+    final String? delayText;
+    final Color delayColor;
+    if (liveDelay != null && liveDelay.ms != null) {
+      delayText = '${liveDelay.ms} ms';
+      delayColor = proxyNodeDelayColor(context, liveDelay.ms);
+    } else if (liveDelay?.testing == true) {
+      delayText = context.tr('测速中');
+      delayColor = colors.onSurfaceVariant;
+    } else {
+      delayText = null;
+      delayColor = colors.onSurfaceVariant;
+    }
+    return Padding(
+      key: const ValueKey('single-page-node-DIRECT'),
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: GlassSurface(
+          proxy: true,
+          selected: selected,
+          glassFill: glass,
+          radius: 18,
+          showShadow: false,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: enabled ? () => _chooseSinglePage(categoryIndex, 'DIRECT') : null,
+            child: ProxyNodeCardBody(
+              title: context.tr('直连'),
+              nodeDetails: const {'type': 'direct', 'server': 'DIRECT'},
+              showEndpoint: _singlePageShowIp,
+              delayText: delayText,
+              delayColor: delayColor,
+              selected: selected,
+              compact: true,
+              showShare: false,
+              showEdit: false,
+              showDelete: false,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSinglePage(
+    SinglePageConfig config,
+    PreferredSizeWidget? progress,
+  ) {
+    final index =
+        _singlePageIndex < config.categories.length ? _singlePageIndex : 0;
+    final orderedConfig = config.copyWith(
+      categories: [
+        for (final item in config.categories)
+          item.copyWith(nodes: _orderedCategoryNodes(config, item)),
+      ],
+    );
+    final category = orderedConfig.categories[index];
+    final activeGroupName = _activeSinglePageGroupName(config);
+    final activeGroup = _activeSinglePageGroup(config);
+    final directAvailable =
+        !orderedConfig.categories.first.nodes.contains('DIRECT') &&
+            (widget.proxyRunning
+                ? (activeGroup?.nodes.contains('DIRECT') ?? false)
+                : (_singlePageGlobal ||
+                    activeGroupName == domesticGroup ||
+                    (config.groupMembers[activeGroupName]?.contains('DIRECT') ??
+                        false)));
+    final showDirect = directAvailable && category.index == 0;
+    final String? routingNotice;
+    if (!widget.proxyRunning || _loading) {
+      routingNotice = null;
+    } else if (activeGroup == null) {
+      routingNotice = switch (activeGroupName) {
+        'GLOBAL' => '当前配置缺少「GLOBAL」代理组',
+        foreignGroup => '当前配置缺少「国外」代理组',
+        domesticGroup => '当前配置缺少「国内」代理组',
+        _ => '当前配置缺少「$activeGroupName」代理组',
+      };
+    } else {
+      routingNotice = !showDirect &&
+              category.nodes.isNotEmpty &&
+              !category.nodes.any((node) =>
+                  _liveNode(activeGroup, node, groupName: activeGroupName) !=
+                  null)
+          ? '此分类在当前运行配置中无可用节点'
+          : null;
+    }
+    final exits = <SinglePageExitInfo>[
+      if (_singlePageDomesticExit case final domestic?) domestic,
+      if (_singlePageGeneralExit case final general?) general,
+    ];
+    final menuTextStyle = Theme.of(context).textTheme.bodyMedium;
+    final colors = Theme.of(context).colorScheme;
+    final singlePageActions = <Widget>[
+      PopupMenuButton<_SinglePageMenuAction>(
+        key: const ValueKey('single-page-more-menu'),
+        popUpAnimationStyle: AnimationStyle.noAnimation,
+        elevation: 0,
+        shadowColor: Colors.transparent,
+        padding: EdgeInsets.zero,
+        style: IconButton.styleFrom(
+          fixedSize: const Size(48, 48),
+          padding: EdgeInsets.zero,
+        ),
+        iconSize: 28,
+        tooltip: context.tr('更多操作'),
+        icon: const Icon(Icons.more_vert_rounded),
+        onSelected: (action) {
+          switch (action) {
+            case _SinglePageMenuAction.filteredOnly:
+              setState(
+                  () => _singlePageFilteredOnly = !_singlePageFilteredOnly);
+            case _SinglePageMenuAction.sortByDelay:
+              setState(() => _singlePageSortByDelay = !_singlePageSortByDelay);
+            case _SinglePageMenuAction.showIp:
+              setState(() => _singlePageShowIp = !_singlePageShowIp);
+            case _SinglePageMenuAction.tcping:
+              unawaited(_refreshAndTestAll());
+            case _SinglePageMenuAction.localPanel:
+              unawaited(_openLocalWebDashboard());
+          }
+        },
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            value: _SinglePageMenuAction.filteredOnly,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                UiText('仅显示筛选节点', style: menuTextStyle),
+                if (_singlePageFilteredOnly) ...[
+                  const SizedBox(width: 10),
+                  Icon(Icons.check_rounded, size: 18, color: colors.primary),
+                ],
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            value: _SinglePageMenuAction.sortByDelay,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                UiText('按测试延迟排序', style: menuTextStyle),
+                if (_singlePageSortByDelay) ...[
+                  const SizedBox(width: 10),
+                  Icon(Icons.check_rounded, size: 18, color: colors.primary),
+                ],
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            value: _SinglePageMenuAction.showIp,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                UiText('节点卡片显示 IP', style: menuTextStyle),
+                if (_singlePageShowIp) ...[
+                  const SizedBox(width: 10),
+                  Icon(Icons.check_rounded, size: 18, color: colors.primary),
+                ],
+              ],
+            ),
+          ),
+          PopupMenuItem(
+            value: _SinglePageMenuAction.tcping,
+            enabled: widget.proxyRunning && !_loading && !_testingAllNodes,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: UiText('测试 TCP 延迟（TCPing）', style: menuTextStyle),
+          ),
+          PopupMenuItem(
+            value: _SinglePageMenuAction.localPanel,
+            enabled: widget.proxyRunning,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: UiText('本地面板', style: menuTextStyle),
+          ),
+        ],
+      ),
+    ];
+    final groupOptions = _singlePageGlobal
+        ? const <SinglePageGroupOption>[]
+        : [
+            for (final name in _singlePageGroupNames(config))
+              SinglePageGroupOption(
+                name: name,
+                label: context.proxyGroupLabel(name),
+              ),
+          ];
+    final isDomesticForeignOnly = !_singlePageGlobal &&
+        groupOptions.length == 2 &&
+        groupOptions.any((option) => option.name == domesticGroup) &&
+        groupOptions.any((option) => option.name == foreignGroup);
+    return SinglePageScreen(
+      config: orderedConfig,
+      settings: widget.singlePageSettings!,
+      activeIndex: index,
+      running: widget.proxyRunning,
+      status: widget.singlePageStatus,
+      onToggle: _selectingSinglePage ? null : widget.onSinglePageToggle,
+      onCategory: _chooseSinglePage,
+      nodeBuilder: _singlePageNode,
+      groupLabel: _singlePageGlobal
+          ? 'GLOBAL'
+          : context.proxyGroupLabel(activeGroupName),
+      groupSwitchTooltip: _singlePageGlobal
+          ? '全局模式'
+          : isDomesticForeignOnly
+              ? (activeGroupName == domesticGroup ? '切换到国外代理组' : '切换到国内代理组')
+              : '切换代理组',
+      groupOptions: groupOptions,
+      selectedGroup: activeGroupName,
+      onSelectGroup: _singlePageGlobal ? null : _selectSinglePageGroup,
+      showGroupDropdown: !isDomesticForeignOnly,
+      leadingNodes: [if (showDirect) _singlePageDirectNode(index)],
+      categoryExtraCounts: directAvailable ? const {0: 1} : const {},
+      exits: exits,
+      refreshingExits: _refreshingSinglePageExits,
+      onRefreshExits: _refreshSinglePageExits,
+      onRefresh: () async {
+        if (_selectingSinglePage) return;
+        await config.onRefresh();
+        if (!mounted) return;
+        _initializedSinglePageSelection = false;
+        await _loadProxies();
+        if (widget.proxyRunning) unawaited(_refreshSinglePageExits());
+      },
+      actions: singlePageActions,
+      progress: progress,
+      routingNotice: routingNotice,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = _loading || _testingAllNodes;
@@ -973,6 +1756,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
             ]),
           )
         : null;
+    if (widget.singlePage case final config?) {
+      return _buildSinglePage(config, progress);
+    }
     final actions = <Widget>[
       IconButton(
         tooltip: context.tr('全部测速'),
@@ -1067,12 +1853,12 @@ class _ProxyGroup {
     return index < 0 ? 0 : index + 1;
   }
 
-  _ProxyGroup copyWith({String? now}) {
+  _ProxyGroup copyWith({String? now, List<String>? nodes}) {
     return _ProxyGroup(
       name: name,
       type: type,
       now: now ?? this.now,
-      nodes: nodes,
+      nodes: nodes ?? this.nodes,
       icon: icon,
       iconPosition: iconPosition,
     );
@@ -1514,7 +2300,7 @@ class _DelayText extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final text = _delayLabel(delay) ?? '未测速';
+    final text = context.tr(_delayLabel(delay) ?? '未测速');
     return Text(
       text,
       maxLines: 1,

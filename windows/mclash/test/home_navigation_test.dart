@@ -4,6 +4,7 @@ import 'package:mclash/core_connection_settings.dart';
 import 'package:mclash/settings_sheet.dart';
 import 'package:mclash/pulse_dashboard.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -149,6 +150,68 @@ void main() {
         scrollable: find.byType(Scrollable).first);
     await tester.pump();
   }
+
+  testWidgets(
+      'appearance settings switch between single page and existing navigation',
+      (tester) async {
+    tester.view.physicalSize = const Size(560, 920);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final preferences =
+        Directory.systemTemp.createTempSync('mclash-style-test-');
+    addTearDown(() => preferences.deleteSync(recursive: true));
+    final appearance = AppearanceController(
+      fileProvider: () async => File('${preferences.path}/appearance.json'),
+    )..preview(style: InterfaceStyle.singlePage);
+    addTearDown(appearance.dispose);
+    final service = _Service();
+    await tester.pumpWidget(AppearanceScope(
+      controller: appearance,
+      child: ListenableBuilder(
+        listenable: appearance,
+        builder: (_, __) => MaterialApp(
+          theme: appearance.themeFor(Brightness.light),
+          home: HomePage(service: service),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(PulseBottomBar), findsNothing);
+    expect(find.byType(DrawerButton), findsOneWidget);
+    expect(find.byTooltip('添加配置'), findsOneWidget);
+    expect(find.byKey(const ValueKey('single-page-more-menu')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('single-page-more-menu')));
+    await tester.pumpAndSettle();
+    expect(find.text('仅显示筛选节点'), findsOneWidget);
+    expect(find.text('按测试延迟排序'), findsOneWidget);
+    expect(find.text('测试 TCP 延迟（TCPing）'), findsOneWidget);
+    expect(find.text('本地面板'), findsOneWidget);
+    Navigator.of(tester.element(find.text('本地面板'))).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DrawerButton));
+    await tester.pumpAndSettle();
+
+    final style = find.byKey(const ValueKey('appearance-style-menu'));
+    Future<void> chooseStyle(String name) async {
+      await tester.ensureVisible(style);
+      await tester.tap(style);
+      await tester.pumpAndSettle();
+      await tester
+          .tap(find.widgetWithText(PopupMenuItem<InterfaceStyle>, name));
+      await tester.pumpAndSettle();
+    }
+
+    await chooseStyle('Mclash Pro');
+    expect(appearance.style, InterfaceStyle.mclash);
+    expect(find.byType(PulseBottomBar), findsOneWidget);
+    await tester.tap(_destination('设置'));
+    await tester.pumpAndSettle();
+    await chooseStyle('Mclash');
+    expect(appearance.style, InterfaceStyle.singlePage);
+    expect(find.byType(PulseBottomBar), findsNothing);
+    expect(find.byType(DrawerButton), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('connection settings are inside developer settings while running',
       (tester) async {

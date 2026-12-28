@@ -709,14 +709,16 @@ class _HomePageState extends State<HomePage>
                         dismissSheet: false,
                       ),
                     ),
-                    _settingsTile(
-                      context: sheetContext,
-                      icon: Icons.visibility_off_outlined,
-                      title: '隐藏',
-                      subtitle: '首页、配置菜单项、面板',
-                      onTap: _showHiddenSettings,
-                      dismissSheet: false,
-                    ),
+                    if (AppearanceScope.maybeOf(context)?.style !=
+                        InterfaceStyle.singlePage)
+                      _settingsTile(
+                        context: sheetContext,
+                        icon: Icons.visibility_off_outlined,
+                        title: '隐藏',
+                        subtitle: '首页、配置菜单项、面板',
+                        onTap: _showHiddenSettings,
+                        dismissSheet: false,
+                      ),
                     _settingsTile(
                       context: sheetContext,
                       icon: Icons.article_outlined,
@@ -1642,11 +1644,117 @@ class _HomePageState extends State<HomePage>
         ProxyStatus.stopping => '正在停止',
       };
 
+  Widget _settingsPage({bool inDrawer = false}) => _SettingsPage(
+        inDrawer: inDrawer,
+        hideFromRecents: _hideFromRecents,
+        onRecentsChanged:
+            _recentsLoaded && !_savingRecents ? _setHideFromRecents : null,
+        developerModeEnabled: _developerModeEnabled,
+        androidSettings: _androidProxySettings,
+        bootAutoStart: _bootAutoStart,
+        onTransport: !_androidSettingsLoaded ||
+                _savingAndroidSettings ||
+                !_settingsEditable
+            ? null
+            : (value) => _saveAndroidProxySettings(transport: value),
+        onBootAutoStart:
+            _rootRunning && _androidSettingsLoaded && !_savingBootAutoStart
+                ? _setBootAutoStart
+                : null,
+        onNetworkSharing: _rootRunning
+            ? () => showSettingsSheet<void>(
+                  context: context,
+                  builder: (_) =>
+                      NetworkSharingDialog(proxyStatus: _proxyStatus),
+                )
+            : null,
+        onCoreUpdate: _rootRunning
+            ? () async {
+                await showSettingsSheet<void>(
+                  context: context,
+                  builder: (_) => CoreUpdateDialog(proxyStatus: _proxyStatus),
+                );
+                await _refresh();
+              }
+            : null,
+        onVpnSettings: _showVpnTunnelSettings,
+        bypassLan: _rootSelected
+            ? _androidProxySettings.bypassLan
+            : _vpnTunnelSettings?.bypassLan ?? true,
+        ipv6: _rootSelected
+            ? _androidProxySettings.ipv6
+            : _vpnTunnelSettings?.ipv6Enabled ?? false,
+        onBypassLan: _rootSelected
+            ? (_savingAndroidSettings || !_settingsEditable
+                ? null
+                : (value) => _saveAndroidProxySettings(bypassLan: value))
+            : (_savingTunnelSettings || _vpnTunnelSettings == null
+                ? null
+                : (value) => _saveVpnTunnelSettings(bypassLan: value)),
+        onIpv6: _rootSelected
+            ? (_savingAndroidSettings || !_settingsEditable
+                ? null
+                : (value) => _saveAndroidProxySettings(ipv6: value))
+            : (_savingTunnelSettings || _vpnTunnelSettings == null
+                ? null
+                : (value) => _saveVpnTunnelSettings(ipv6Enabled: value)),
+        onAppSelector: _openAppSelector,
+        onNetworkTest: _openNetworkTest,
+        onDeveloperSettings: _showDeveloperSettings,
+        onAbout: _showAbout,
+      );
+
+  bool _checkingSinglePageConfig = false;
+
+  Future<void> _toggleFromSinglePage(String? profileId) async {
+    if (_checkingSinglePageConfig) return;
+    if (_status == ProxyStatus.stopped) {
+      if (profileId == null) {
+        _showError('请先添加机场配置');
+        return;
+      }
+      setState(() => _checkingSinglePageConfig = true);
+      try {
+        final configs = await _service.getConfigs();
+        final airport = configs
+            .where((item) => item.id == profileId && item.isSubscription)
+            .firstOrNull;
+        if (airport != null && !airport.active) {
+          await _service.selectConfig(airport.id);
+        }
+        _config = await _service.getConfigInfo();
+      } catch (error) {
+        if (mounted) _showError(error);
+        return;
+      } finally {
+        if (mounted) setState(() => _checkingSinglePageConfig = false);
+      }
+    }
+    if (mounted) await _toggle();
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy =
         _status == ProxyStatus.starting || _status == ProxyStatus.stopping;
     final running = _status == ProxyStatus.running;
+
+    if (AppearanceScope.maybeOf(context)?.style == InterfaceStyle.singlePage) {
+      return ConfigPage(
+        proxyRunning: _status != ProxyStatus.stopped,
+        singlePageBuilder: (config) => ProxyPanelPage(
+          proxyRunning: running,
+          proxyMode: _proxyMode,
+          panelVisibilityPreferences: _panelVisibilityPreferences,
+          singlePage: config,
+          singlePageSettings: _settingsPage(inDrawer: true),
+          singlePageStatus: _statusText,
+          onSinglePageToggle: busy || _checkingSinglePageConfig
+              ? null
+              : () => _toggleFromSinglePage(config.profileId),
+        ),
+      );
+    }
 
     final tab = _selectedHomeTab;
     final navIndex = const [0, 2, 3, 1][tab];
@@ -1668,133 +1776,86 @@ class _HomePageState extends State<HomePage>
       body: PulseNavigation(
         index: navIndex,
         onSelected: (index) => handleDestination(const [0, 3, 1, 2][index]),
-        child: IndexedStack(
-          index: tab,
-          children: [
-            PulseScrollingPage(
-              title: 'Mclash',
-              child: AnimatedBuilder(
-                animation: Listenable.merge([
-                  _traffic,
-                  _coreResources,
-                  _homeVisibilityPreferences,
-                ]),
-                builder: (context, _) {
-                  final traffic = _traffic.value;
-                  final resources = _coreResources.value;
-                  final showCoreResources = !_homeVisibilityPreferences.current
-                      .contains(HomeHiddenItem.coreResources);
-                  return PulseDashboard(
-                    running: running,
-                    busy: busy,
-                    status: _statusText,
-                    version: _appVersion,
-                    detail: running
-                        ? _activeServiceMode ?? 'VPN'
-                        : _androidProxySettings.transport.serviceLabel,
-                    download: _formatSpeed(traffic.download),
-                    downloadTotal: _formatSpeed(traffic.rxBytes.toDouble())
-                        .replaceAll('/s', ''),
-                    uploadTotal: _formatSpeed(traffic.txBytes.toDouble())
-                        .replaceAll('/s', ''),
-                    upload: _formatSpeed(traffic.upload),
-                    showCoreResources: showCoreResources,
-                    coreMemory:
-                        running ? _formatMemory(resources.memoryBytes) : '--',
-                    coreCpu: running ? _formatCpu(resources.cpuPercent) : '--',
-                    coreCpuPercent: running ? resources.cpuPercent : null,
-                    mode: _proxyMode,
-                    changingMode: _changingProxyMode,
-                    onToggle: _toggle,
-                    onMode: _setProxyMode,
-                    onRefresh: _refresh,
-                  );
-                },
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragEnd: (details) {
+            final velocity = details.primaryVelocity ?? 0;
+            if (velocity.abs() < 180) return;
+            final forward = (velocity < 0) ==
+                (Directionality.of(context) == TextDirection.ltr);
+            final nextNav = navIndex + (forward ? 1 : -1);
+            if (nextNav >= 0 && nextNav < 4) {
+              handleDestination(const [0, 3, 1, 2][nextNav]);
+            }
+          },
+          child: IndexedStack(
+            index: tab,
+            children: [
+              PulseScrollingPage(
+                title: 'Mclash',
+                child: AnimatedBuilder(
+                  animation: Listenable.merge([
+                    _traffic,
+                    _coreResources,
+                    _homeVisibilityPreferences,
+                  ]),
+                  builder: (context, _) {
+                    final traffic = _traffic.value;
+                    final resources = _coreResources.value;
+                    final showCoreResources = !_homeVisibilityPreferences
+                        .current
+                        .contains(HomeHiddenItem.coreResources);
+                    return PulseDashboard(
+                      running: running,
+                      busy: busy,
+                      status: _statusText,
+                      version: _appVersion,
+                      detail: running
+                          ? _activeServiceMode ?? 'VPN'
+                          : _androidProxySettings.transport.serviceLabel,
+                      download: _formatSpeed(traffic.download),
+                      downloadTotal: _formatSpeed(traffic.rxBytes.toDouble())
+                          .replaceAll('/s', ''),
+                      uploadTotal: _formatSpeed(traffic.txBytes.toDouble())
+                          .replaceAll('/s', ''),
+                      upload: _formatSpeed(traffic.upload),
+                      showCoreResources: showCoreResources,
+                      coreMemory:
+                          running ? _formatMemory(resources.memoryBytes) : '--',
+                      coreCpu:
+                          running ? _formatCpu(resources.cpuPercent) : '--',
+                      coreCpuPercent: running ? resources.cpuPercent : null,
+                      mode: _proxyMode,
+                      changingMode: _changingProxyMode,
+                      onToggle: _toggle,
+                      onMode: _setProxyMode,
+                      onRefresh: _refresh,
+                    );
+                  },
+                ),
               ),
-            ),
-            PulseScrollingPage(
-              title: '配置与订阅',
-              child: ConfigPage(
-                proxyRunning: _status != ProxyStatus.stopped,
-                menuPreferences: _configMenuPreferences,
+              PulseScrollingPage(
+                title: '配置与订阅',
+                child: ConfigPage(
+                  proxyRunning: _status != ProxyStatus.stopped,
+                  menuPreferences: _configMenuPreferences,
+                ),
               ),
-            ),
-            PulseScrollingPage(
-              title: '设置',
-              child: _SettingsPage(
-                hideFromRecents: _hideFromRecents,
-                onRecentsChanged: _recentsLoaded && !_savingRecents
-                    ? _setHideFromRecents
-                    : null,
-                developerModeEnabled: _developerModeEnabled,
-                androidSettings: _androidProxySettings,
-                bootAutoStart: _bootAutoStart,
-                onTransport: !_androidSettingsLoaded ||
-                        _savingAndroidSettings ||
-                        !_settingsEditable
-                    ? null
-                    : (value) => _saveAndroidProxySettings(transport: value),
-                onBootAutoStart: _rootRunning &&
-                        _androidSettingsLoaded &&
-                        !_savingBootAutoStart
-                    ? _setBootAutoStart
-                    : null,
-                onNetworkSharing: _rootRunning
-                    ? () => showSettingsSheet<void>(
-                          context: context,
-                          builder: (_) =>
-                              NetworkSharingDialog(proxyStatus: _proxyStatus),
-                        )
-                    : null,
-                onCoreUpdate: _rootRunning
-                    ? () async {
-                        await showSettingsSheet<void>(
-                          context: context,
-                          builder: (_) =>
-                              CoreUpdateDialog(proxyStatus: _proxyStatus),
-                        );
-                        await _refresh();
-                      }
-                    : null,
-                onVpnSettings: _showVpnTunnelSettings,
-                bypassLan: _rootSelected
-                    ? _androidProxySettings.bypassLan
-                    : _vpnTunnelSettings?.bypassLan ?? true,
-                ipv6: _rootSelected
-                    ? _androidProxySettings.ipv6
-                    : _vpnTunnelSettings?.ipv6Enabled ?? false,
-                onBypassLan: _rootSelected
-                    ? (_savingAndroidSettings || !_settingsEditable
-                        ? null
-                        : (value) =>
-                            _saveAndroidProxySettings(bypassLan: value))
-                    : (_savingTunnelSettings || _vpnTunnelSettings == null
-                        ? null
-                        : (value) => _saveVpnTunnelSettings(bypassLan: value)),
-                onIpv6: _rootSelected
-                    ? (_savingAndroidSettings || !_settingsEditable
-                        ? null
-                        : (value) => _saveAndroidProxySettings(ipv6: value))
-                    : (_savingTunnelSettings || _vpnTunnelSettings == null
-                        ? null
-                        : (value) =>
-                            _saveVpnTunnelSettings(ipv6Enabled: value)),
-                onAppSelector: _openAppSelector,
-                onNetworkTest: _openNetworkTest,
-                onDeveloperSettings: _showDeveloperSettings,
-                onAbout: _showAbout,
+              PulseScrollingPage(
+                title: '设置',
+                child: _settingsPage(),
               ),
-            ),
-            TickerMode(
-              enabled: tab == 3,
-              child: ProxyPanelPage(
-                proxyRunning: running,
-                proxyMode: _proxyMode,
-                visible: tab == 3,
-                panelVisibilityPreferences: _panelVisibilityPreferences,
+              TickerMode(
+                enabled: tab == 3,
+                child: ProxyPanelPage(
+                  proxyRunning: running,
+                  proxyMode: _proxyMode,
+                  visible: tab == 3,
+                  panelVisibilityPreferences: _panelVisibilityPreferences,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
       bottomNavigationBar: MediaQuery.sizeOf(context).width >= 720
@@ -1810,6 +1871,7 @@ class _HomePageState extends State<HomePage>
 
 class _SettingsPage extends StatelessWidget {
   const _SettingsPage({
+    required this.inDrawer,
     required this.hideFromRecents,
     required this.onRecentsChanged,
     required this.developerModeEnabled,
@@ -1830,6 +1892,7 @@ class _SettingsPage extends StatelessWidget {
     required this.onAbout,
   });
 
+  final bool inDrawer;
   final bool hideFromRecents;
   final Future<bool> Function(bool)? onRecentsChanged;
   final AndroidProxySettings androidSettings;
@@ -1874,6 +1937,75 @@ class _SettingsPage extends StatelessWidget {
       );
     }
 
+    final children = <Widget>[
+      const PulseSectionLabel('代理接管'),
+      PulseSettingsGroup(children: [
+        SettingsDropdown<AndroidProxyTransport>(
+          label: '代理模式',
+          value: androidSettings.transport,
+          options: {
+            for (final mode in AndroidProxyTransport.values) mode: mode.label,
+          },
+          onSelected: onTransport,
+        ),
+        SettingsCard(
+          icon:
+              requiresRoot ? Icons.wifi_tethering_rounded : Icons.tune_rounded,
+          title: requiresRoot ? '网络共享' : 'VPN 参数',
+          onTap: requiresRoot ? onNetworkSharing : onVpnSettings,
+        ),
+        switchRow('绕过局域网', bypassLan, onBypassLan),
+        switchRow('IPv6', ipv6, onIpv6),
+        SettingsCard(
+            icon: Icons.apps_rounded, title: '分应用代理', onTap: onAppSelector),
+      ]),
+      const PulseSectionLabel('工具'),
+      PulseSettingsGroup(children: [
+        SettingsCard(
+          icon: Icons.network_check_rounded,
+          title: '网络测试',
+          onTap: onNetworkTest,
+        ),
+        if (!requiresRoot)
+          _RecentsSwitch(
+            initialValue: hideFromRecents,
+            onChanged: onRecentsChanged,
+          ),
+        if (requiresRoot) ...[
+          switchRow('开机自启', bootAutoStart, onBootAutoStart),
+          SettingsCard(
+            icon: Icons.system_update_alt_rounded,
+            title: '更新内核',
+            onTap: onCoreUpdate,
+          ),
+        ],
+      ]),
+      const PulseSectionLabel('界面'),
+      PulseSettingsGroup(children: [
+        const AppearanceTile(),
+      ]),
+      const PulseSectionLabel('关于'),
+      PulseSettingsGroup(children: [
+        if (developerModeEnabled)
+          SettingsCard(
+              icon: Icons.developer_mode_rounded,
+              title: '开发者选项',
+              onTap: onDeveloperSettings),
+        SettingsCard(
+            icon: Icons.info_outline_rounded,
+            title: '关于 Mclash',
+            onTap: onAbout),
+      ]),
+    ];
+    if (inDrawer) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      );
+    }
     return CustomScrollView(
       slivers: [
         SliverPadding(
@@ -1883,70 +2015,7 @@ class _SettingsPage extends StatelessWidget {
               MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
               18 + MediaQuery.paddingOf(context).bottom),
           sliver: SliverList.list(
-            children: [
-              const PulseSectionLabel('代理接管'),
-              PulseSettingsGroup(children: [
-                SettingsDropdown<AndroidProxyTransport>(
-                  label: '代理模式',
-                  value: androidSettings.transport,
-                  options: {
-                    for (final mode in AndroidProxyTransport.values)
-                      mode: mode.label,
-                  },
-                  onSelected: onTransport,
-                ),
-                SettingsCard(
-                  icon: requiresRoot
-                      ? Icons.wifi_tethering_rounded
-                      : Icons.tune_rounded,
-                  title: requiresRoot ? '网络共享' : 'VPN 参数',
-                  onTap: requiresRoot ? onNetworkSharing : onVpnSettings,
-                ),
-                switchRow('绕过局域网', bypassLan, onBypassLan),
-                switchRow('IPv6', ipv6, onIpv6),
-                SettingsCard(
-                    icon: Icons.apps_rounded,
-                    title: '分应用代理',
-                    onTap: onAppSelector),
-              ]),
-              const PulseSectionLabel('工具'),
-              PulseSettingsGroup(children: [
-                SettingsCard(
-                  icon: Icons.network_check_rounded,
-                  title: '网络测试',
-                  onTap: onNetworkTest,
-                ),
-                if (!requiresRoot)
-                  _RecentsSwitch(
-                    initialValue: hideFromRecents,
-                    onChanged: onRecentsChanged,
-                  ),
-                if (requiresRoot) ...[
-                  switchRow('开机自启', bootAutoStart, onBootAutoStart),
-                  SettingsCard(
-                    icon: Icons.system_update_alt_rounded,
-                    title: '更新内核',
-                    onTap: onCoreUpdate,
-                  ),
-                ],
-              ]),
-              const PulseSectionLabel('界面'),
-              PulseSettingsGroup(children: [
-                const AppearanceTile(),
-              ]),
-              const PulseSectionLabel('关于'),
-              PulseSettingsGroup(children: [
-                if (developerModeEnabled)
-                  SettingsCard(
-                      icon: Icons.developer_mode_rounded,
-                      title: '开发者选项',
-                      onTap: onDeveloperSettings),
-                SettingsCard(
-                    icon: Icons.info_outline_rounded,
-                    title: '关于 Mclash',
-                    onTap: onAbout),
-              ]),
-            ],
+            children: children,
           ),
         ),
         const PulseCollapseSlack(),

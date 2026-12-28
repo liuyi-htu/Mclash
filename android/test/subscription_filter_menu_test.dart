@@ -94,7 +94,7 @@ rules: ["MATCH,DIRECT"]
       'configuration menu follows YAML section order and handles unreadable files',
       (tester) async {
     const defaults = [
-      '添加节点',
+      '节点管理',
       '修改 Host',
       '链式节点',
       '代理组管理',
@@ -129,7 +129,7 @@ rules: ["MATCH,DIRECT"]
       await tester.tap(find.text('Airport').first);
       await tester.pumpAndSettle();
       final expected = index == 1
-          ? ['规则管理', 'DNS 管理', '代理组管理', '代理组图标', '添加节点', '修改 Host', '链式节点']
+          ? ['规则管理', 'DNS 管理', '代理组管理', '代理组图标', '节点管理', '修改 Host', '链式节点']
           : defaults;
       for (var position = 1; position < expected.length; position++) {
         expect(
@@ -271,7 +271,7 @@ rules: ["MATCH,DIRECT"]
       'DNS 管理',
       '代理组管理',
       '修改 Host',
-      '添加节点',
+      '节点管理',
       '链式节点',
     ]) {
       final tile = tester.widget<ListTile>(
@@ -450,6 +450,7 @@ rules: ["MATCH,DIRECT"]
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'getConfigs') return [profile];
       if (call.method == 'getConfigContent') return saved;
+      if (call.method == 'getDelayResults') return '{}';
       if (call.method == 'saveConfigContent') {
         saved = call.arguments['content'] as String;
         deletes++;
@@ -462,17 +463,23 @@ rules: ["MATCH,DIRECT"]
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('添加节点'));
+    await tester.tap(find.text('节点管理'));
     await tester.pumpAndSettle();
-    expect(find.text('添加节点（1）'), findsOneWidget);
+    expect(find.text('节点管理'), findsOneWidget);
+    expect(find.text('自定义'), findsOneWidget);
     expect(find.text('上海手动'), findsOneWidget);
     expect(find.text('KR机场'), findsNothing);
-    await tester.tap(find.byTooltip('删除手动节点'));
+    await tester.tap(find.byTooltip('删除'));
     await tester.pumpAndSettle();
-    expect(find.text('暂无手动节点'), findsOneWidget);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(find.text('暂无节点'), findsOneWidget);
     expect(deletes, 1);
     expect(loadYaml(saved)['proxies'].length, 1);
     expect(loadYaml(saved)['proxies'][0]['name'], 'KR机场');
+    await tester.tap(find.byKey(const ValueKey('single-page-category-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('KR机场'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -486,13 +493,14 @@ rules: ["MATCH,DIRECT"]
         .setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'getConfigs') return [profile];
       if (call.method == 'getConfigContent') {
-        return '# Mclash HTTP/WS Host: "preset.example"\n$content';
+        return saved ?? '# Mclash HTTP/WS Host: "preset.example"\n$content';
       }
       if (call.method == 'saveConfigContent') {
         expect(call.arguments['id'], 'airport');
         saved = call.arguments['content'] as String;
         return [profile];
       }
+      if (call.method == 'getDelayResults') return '{}';
       throw StateError('Unexpected call: ${call.method}');
     });
     await tester
@@ -500,13 +508,15 @@ rules: ["MATCH,DIRECT"]
     await tester.pumpAndSettle();
     await tester.tap(find.text('Airport').first);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('添加节点'));
+    await tester.tap(find.text('节点管理'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     await tester.tap(find.byTooltip('添加节点'));
     await tester.pumpAndSettle();
+    await tester.tap(find.text('添加节点'));
+    await tester.pumpAndSettle();
     expect(find.byType(TextField), findsOneWidget);
-    expect(find.text('添加节点（0）'), findsOneWidget);
+    expect(find.text('节点管理'), findsOneWidget);
     expect(find.text('上海'), findsNothing);
     expect(find.text('KR'), findsNothing);
     await tester.enterText(find.byType(TextField), 'vmess://bad');

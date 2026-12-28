@@ -56,6 +56,12 @@ class SubscriptionConfigTest {
         """.trimIndent()
         val source = "proxies: [{name: Remote, type: http, server: remote.example, port: 80}]"
         val yaml = Yaml()
+        val marked = SubscriptionConfig.markLocalNodes(local)
+        assertEquals(marked, SubscriptionConfig.markLocalNodes(marked))
+        assertEquals(
+            SubscriptionConfig.SourceResolution.Resolved(emptyList()),
+            SubscriptionConfig.resolveSources(marked, SubscriptionConfig.CacheRead(SubscriptionConfig.CacheStatus.EMPTY), listOf("a")),
+        )
         val initial = SubscriptionConfig.build(template, source, local, retainExistingNodes = true)
         val refreshed = SubscriptionConfig.build(template, source.replace("Remote", "New"), initial)
 
@@ -553,8 +559,12 @@ class SubscriptionConfigTest {
         assertTrue(text.contains("# Mclash 手动节点: [\"上海手动\"]"))
         val repeated = SubscriptionConfig.build(template, "proxies: [{name: 上海手动, type: ss}]", text)
         val refreshedNodes = Yaml().load<Map<String, Any>>(repeated)["proxies"] as List<*>
-        assertEquals(1, refreshedNodes.size)
+        assertEquals(2, refreshedNodes.size)
+        assertEquals("上海手动", (refreshedNodes[0] as Map<*, *>)["name"])
         assertEquals("vmess", (refreshedNodes[0] as Map<*, *>)["type"])
+        assertEquals("上海手动 (2)", (refreshedNodes[1] as Map<*, *>)["name"])
+        assertEquals("ss", (refreshedNodes[1] as Map<*, *>)["type"])
+        assertEquals(mapOf("上海手动 (2)" to "上海手动"), SubscriptionConfig.readRawNodeNames(repeated))
     }
 
     @Test fun refreshPreservesProxyChainsAndRejectsCycles() {
@@ -601,4 +611,322 @@ class SubscriptionConfigTest {
         assertTrue(runCatching { SubscriptionConfig.build(template, source, cycle) }.isFailure)
     }
 
+    @Test fun reorderAirportsUsesActualSourceOrderHandlesDeletedAirportDuplicatesAndChains() {
+        val urlA = "https://a.example/sub"
+        val urlB = "https://b.example/sub"
+        val urlC = "https://c.example/sub"
+        val merged = SubscriptionConfig.mergeSources(
+            listOf(
+                "proxies: [{name: 香港, type: http, server: a.example, port: 80}]",
+                "proxies: [{name: 香港, type: http, server: b.example, port: 80}]",
+                "proxies: [{name: 香港, type: http, server: c.example, port: 80}]",
+            ),
+        )
+        val built = SubscriptionConfig.build(
+            template,
+            merged,
+            links = listOf(urlA, urlB, urlC),
+        )
+        assertEquals(listOf(urlA, urlB, urlC), SubscriptionConfig.readSourceLinks(built))
+        val withManualAndChain = "# Mclash 手动节点: [\"手动香港\"]\n" +
+            "# Mclash 节点链路: {\"³^香港\":\"²^香港\"}\n" +
+            "# Mclash 链路代理组: {\"Chain\":[\"²^香港\"]}\n" +
+            built.replaceFirst(
+                "\nproxies:\n",
+                "\nproxies:\n- name: 手动香港\n  type: http\n  server: manual.example\n  port: 80\n  dialer-proxy: ³^香港\n",
+            ).replaceFirst(
+                "\nrules:\n",
+                "\nsub-rules:\n  extra:\n  - DOMAIN,sub.example,³^香港\nrules:\n- DOMAIN,custom.example,³^香港\n",
+            )
+        // A was deleted without refresh, then remaining [B, C] reordered to [C, B].
+        // Actual sources remain [A, B, C] -> reordered sources become [C, B, A].
+        val reordered = SubscriptionConfig.reorderAirports(
+            withManualAndChain,
+            previousLinks = listOf(urlA, urlB, urlC),
+            nextLinks = listOf(urlC, urlB, urlA),
+        )
+        assertEquals(listOf(urlC, urlB, urlA), SubscriptionConfig.readSourceLinks(reordered))
+        val parsed = Yaml().load<Map<String, Any>>(reordered)
+        val proxies = (parsed["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+        val byName = proxies.associateBy { it["name"] as String }
+        assertEquals(listOf("手动香港", "¹^香港", "²^香港", "³^香港"), proxies.map { it["name"] })
+        assertEquals("manual.example", byName["手动香港"]?.get("server"))
+        assertEquals("¹^香港", byName["手动香港"]?.get("dialer-proxy"))
+        assertEquals("c.example", byName["¹^香港"]?.get("server"))
+        assertEquals("b.example", byName["²^香港"]?.get("server"))
+        assertEquals("a.example", byName["³^香港"]?.get("server"))
+        val groups = (parsed["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>()
+        val foreign = groups.first { it["name"] == "🌍 国外" }
+        assertEquals(listOf("¹^香港", "²^香港", "³^香港"), foreign["proxies"])
+        val rules = (parsed["rules"] as List<*>).filterIsInstance<String>()
+        assertTrue(rules.contains("DOMAIN,custom.example,¹^香港"))
+        val subRules = (parsed["sub-rules"] as Map<*, *>)["extra"] as List<*>
+        assertTrue(subRules.contains("DOMAIN,sub.example,¹^香港"))
+        assertTrue(reordered.contains("# Mclash 节点链路: {\"¹^香港\":\"²^香港\"}"))
+        assertTrue(reordered.contains("# Mclash 链路代理组: {\"Chain\":[\"²^香港\"]}"))
+    }
+
+    @Test fun sourcesJsonRoundTripPreservesExactInsertionOrder() {
+        val ordered = linkedMapOf(
+            "https://c.example/sub" to "proxies: [{name: C, type: http}]",
+            "https://b.example/sub" to "proxies: [{name: B, type: http}]",
+            "https://a.example/sub" to "proxies: [{name: A, type: http}]",
+        )
+        val encoded = SubscriptionConfig.encodeSourcesJson(ordered)
+        val decoded = SubscriptionConfig.decodeSourcesJson(encoded)
+        assertEquals(ordered.keys.toList(), decoded.keys.toList())
+        assertEquals(ordered, decoded)
+    }
+
+    @Test fun reorderAndRefreshHandleManualNodeNameCollisionDeterministically() {
+        val urlA = "https://a.example/sub"
+        val urlB = "https://b.example/sub"
+        val srcA = "proxies: [{name: Alpha, type: http, server: a.example, port: 80}]"
+        val srcB = "proxies: [{name: Beta, type: http, server: b.example, port: 80}]"
+        val mergedAB = SubscriptionConfig.mergeSources(listOf(srcA, srcB))
+        val builtAB = SubscriptionConfig.build(template, mergedAB, links = listOf(urlA, urlB))
+        val withManual = "# Mclash 手动节点: [\"²^Alpha\"]\n" +
+            "# Mclash 节点链路: {\"²^Alpha\":\"¹^Alpha\"}\n" +
+            "# Mclash 全局链路: {\"front\":[\"¹^Alpha\"],\"frontTargets\":[\"²^Beta\"]}\n" +
+            "# Mclash 链路设置: {\"1\":{\"front\":[\"¹^Alpha\"],\"frontTargets\":[\"²^Beta\"]}}\n" +
+            "# Mclash 链式节点 1: {\"²^Beta\":\"¹^Alpha\"}\n" +
+            "# Mclash 前置链路 2: {\"²^Beta\":\"¹^Alpha\"}\n" +
+            "# Mclash 后置链路 3: {\"¹^Alpha\":\"²^Beta\"}\n" +
+            "# Mclash 节点链路 4: {\"²^Beta\":\"¹^Alpha\"}\n" +
+            builtAB.replaceFirst(
+                "\nproxies:\n",
+                "\nproxies:\n- name: ²^Alpha\n  type: vmess\n  server: manual.example\n  port: 443\n  dialer-proxy: ¹^Alpha\n",
+            ).replaceFirst(
+                "\nproxy-groups:\n",
+                "\nproxy-groups:\n- name: ChainGroup\n  type: select\n  mclash-chain-upstream: ¹^Alpha\n  proxies:\n  - ²^Alpha\n  - ¹^Alpha\n  - ²^Beta\n",
+            ).replaceFirst(
+                "\nrules:\n",
+                "\nsub-rules:\n  extra:\n  - DOMAIN,sub.example,¹^Alpha\nrules:\n- DOMAIN,main.example,¹^Alpha\n- mclash-disabled: DOMAIN,off.example,¹^Alpha\n",
+            )
+
+        // 1) Reorder A,B -> B,A: manual ²^Alpha stays untouched; A's Alpha becomes ²^Alpha (2)
+        val reorderedBA = SubscriptionConfig.reorderAirports(withManual, listOf(urlA, urlB), listOf(urlB, urlA))
+        assertEquals(listOf(urlB, urlA), SubscriptionConfig.readSourceLinks(reorderedBA))
+        assertEquals(mapOf("²^Alpha (2)" to "Alpha"), SubscriptionConfig.readRawNodeNames(reorderedBA))
+        val parsedBA = Yaml().load<Map<String, Any>>(reorderedBA)
+        val proxiesBA = (parsedBA["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+        assertEquals(listOf("²^Alpha", "¹^Beta", "²^Alpha (2)"), proxiesBA.map { it["name"] })
+        assertEquals("manual.example", proxiesBA[0]["server"])
+        assertEquals("²^Alpha (2)", proxiesBA[0]["dialer-proxy"])
+        assertEquals("b.example", proxiesBA[1]["server"])
+        assertEquals("a.example", proxiesBA[2]["server"])
+        val chainGroupBA = (parsedBA["proxy-groups"] as List<*>).filterIsInstance<Map<*, *>>()
+            .first { it["name"] == "ChainGroup" }
+        assertEquals("²^Alpha (2)", chainGroupBA["mclash-chain-upstream"])
+        assertEquals(listOf("²^Alpha", "¹^Beta", "²^Alpha (2)"), chainGroupBA["proxies"])
+        val rulesBA = parsedBA["rules"] as List<*>
+        assertTrue(rulesBA.contains("DOMAIN,main.example,²^Alpha (2)"))
+        assertTrue(rulesBA.any { (it as? Map<*, *>)?.get("mclash-disabled") == "DOMAIN,off.example,²^Alpha (2)" })
+        val subRulesBA = (parsedBA["sub-rules"] as Map<*, *>)["extra"] as List<*>
+        assertTrue(subRulesBA.contains("DOMAIN,sub.example,²^Alpha (2)"))
+        assertTrue(reorderedBA.contains("# Mclash 节点链路: {\"²^Alpha\":\"²^Alpha (2)\"}"))
+        assertTrue(reorderedBA.contains("# Mclash 全局链路: {\"front\":[\"²^Alpha (2)\"],\"frontTargets\":[\"¹^Beta\"]}"))
+        assertTrue(reorderedBA.contains("# Mclash 链路设置: {\"1\":{\"front\":[\"²^Alpha (2)\"],\"frontTargets\":[\"¹^Beta\"]}}"))
+        assertTrue(reorderedBA.contains("# Mclash 链式节点 1: {\"¹^Beta\":\"²^Alpha (2)\"}"))
+        assertTrue(reorderedBA.contains("# Mclash 前置链路 2: {\"¹^Beta\":\"²^Alpha (2)\"}"))
+        assertTrue(reorderedBA.contains("# Mclash 后置链路 3: {\"²^Alpha (2)\":\"¹^Beta\"}"))
+        assertTrue(reorderedBA.contains("# Mclash 节点链路 4: {\"¹^Beta\":\"²^Alpha (2)\"}"))
+
+        // 2) Reverse reorder B,A -> A,B restores original ¹^Alpha and clears raw-name metadata
+        val revertedAB = SubscriptionConfig.reorderAirports(reorderedBA, listOf(urlB, urlA), listOf(urlA, urlB))
+        assertEquals(listOf(urlA, urlB), SubscriptionConfig.readSourceLinks(revertedAB))
+        assertTrue(SubscriptionConfig.readRawNodeNames(revertedAB).isEmpty())
+        val parsedAB = Yaml().load<Map<String, Any>>(revertedAB)
+        val proxiesAB = (parsedAB["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+        assertEquals(listOf("²^Alpha", "¹^Alpha", "²^Beta"), proxiesAB.map { it["name"] })
+        assertEquals("¹^Alpha", proxiesAB[0]["dialer-proxy"])
+
+        // 3) Refresh in B,A order preserves manual ²^Alpha and recognizes ²^Alpha (2) without breaking rules
+        val updatedSrcA = "proxies: [{name: Alpha, type: http, server: a-new.example, port: 80}]"
+        val refreshedBA = SubscriptionConfig.build(
+            template,
+            SubscriptionConfig.mergeSources(listOf(srcB, updatedSrcA)),
+            previousConfig = reorderedBA,
+            previousLinks = listOf(urlB, urlA),
+            links = listOf(urlB, urlA),
+        )
+        val parsedRefreshed = Yaml().load<Map<String, Any>>(refreshedBA)
+        val proxiesRefreshed = (parsedRefreshed["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+        assertEquals(listOf("²^Alpha", "¹^Beta", "²^Alpha (2)"), proxiesRefreshed.map { it["name"] })
+        assertEquals("manual.example", proxiesRefreshed[0]["server"])
+        assertEquals("a-new.example", proxiesRefreshed[2]["server"])
+        assertTrue((parsedRefreshed["rules"] as List<*>).contains("DOMAIN,main.example,²^Alpha (2)"))
+    }
+
+    @Test fun multipleManualCollisionsAndDuplicateAirportRawNamesSwapCleanly() {
+        val urlA = "https://a.example/sub"
+        val urlB = "https://b.example/sub"
+        val srcA = "proxies: [{name: 香港, type: http, server: a.example, port: 80}]"
+        val srcB = "proxies: [{name: 香港, type: http, server: b.example, port: 80}]"
+        val previous = """
+            # Mclash 手动节点: ["¹^香港","²^香港","²^香港 (2)"]
+            proxies:
+            - {name: ¹^香港, type: http, server: m1.example, port: 80}
+            - {name: ²^香港, type: http, server: m2.example, port: 80}
+            - {name: ²^香港 (2), type: http, server: m3.example, port: 80}
+            proxy-groups:
+            - {name: 🚀 国内, type: select, proxies: [DIRECT]}
+            - {name: 🌍 国外, type: select, proxies: [DIRECT]}
+            rules: ['MATCH,🌍 国外']
+        """.trimIndent()
+        val built = SubscriptionConfig.build(
+            template,
+            SubscriptionConfig.mergeSources(listOf(srcA, srcB)),
+            previousConfig = previous,
+            links = listOf(urlA, urlB),
+        )
+        val parsed = Yaml().load<Map<String, Any>>(built)
+        val proxies = (parsed["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+        assertEquals(listOf("¹^香港", "²^香港", "²^香港 (2)", "¹^香港 (2)", "²^香港 (3)"), proxies.map { it["name"] })
+        assertEquals("a.example", proxies[3]["server"])
+        assertEquals("b.example", proxies[4]["server"])
+
+        val swapped = SubscriptionConfig.reorderAirports(built, listOf(urlA, urlB), listOf(urlB, urlA))
+        val swappedProxies = (Yaml().load<Map<String, Any>>(swapped)["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+        assertEquals(listOf("¹^香港", "²^香港", "²^香港 (2)", "¹^香港 (2)", "²^香港 (3)"), swappedProxies.map { it["name"] })
+        assertEquals("b.example", swappedProxies[3]["server"])
+        assertEquals("a.example", swappedProxies[4]["server"])
+
+        val restored = SubscriptionConfig.reorderAirports(swapped, listOf(urlB, urlA), listOf(urlA, urlB))
+        val restoredProxies = (Yaml().load<Map<String, Any>>(restored)["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+        assertEquals("a.example", restoredProxies[3]["server"])
+        assertEquals("b.example", restoredProxies[4]["server"])
+    }
+
+    @Test fun refreshDisambiguatesCollidingNodeAndUpdatesIntraBatchDialerProxy() {
+        val previous = """
+            # Mclash 手动节点: ["Alpha"]
+            proxies:
+            - {name: Alpha, type: vmess, server: manual.example, port: 443}
+            proxy-groups:
+            - {name: 🚀 国内, type: select, proxies: [DIRECT, Alpha]}
+            - {name: 🌍 国外, type: select, proxies: [Alpha]}
+            rules: ['MATCH,🌍 国外']
+        """.trimIndent()
+        val incoming = """
+            proxies:
+            - {name: Alpha, type: http, server: sub-a.example, port: 80}
+            - {name: Beta, type: http, server: sub-b.example, port: 80, dialer-proxy: Alpha}
+        """.trimIndent()
+        val built = SubscriptionConfig.build(template, incoming, previousConfig = previous, links = listOf("https://a.example/sub"))
+        val proxies = (Yaml().load<Map<String, Any>>(built)["proxies"] as List<*>).filterIsInstance<Map<*, *>>()
+            .associateBy { it["name"] as String }
+        assertEquals("manual.example", proxies["Alpha"]?.get("server"))
+        assertEquals("sub-a.example", proxies["Alpha (2)"]?.get("server"))
+        assertEquals("Alpha (2)", proxies["Beta"]?.get("dialer-proxy"))
+    }
+
+    @Test fun cacheStateDistinguishesMissingEmptyValidAndCorruptedAndSourceResolutionRefusesAmbiguity() {
+        val dir = java.nio.file.Files.createTempDirectory("mclash-cache-test-").toFile()
+        try {
+            val urlA = "https://a.example/sub"
+            val urlB = "https://b.example/sub"
+            val missing = java.io.File(dir, "missing.json")
+            assertEquals(SubscriptionConfig.CacheStatus.MISSING, SubscriptionConfig.readCacheState(missing).status)
+
+            val emptyObj = java.io.File(dir, "empty-obj.json").apply { writeText("{}") }
+            assertEquals(SubscriptionConfig.CacheStatus.EMPTY, SubscriptionConfig.readCacheState(emptyObj).status)
+
+            val validFile = java.io.File(dir, "valid.json").apply {
+                writeText(SubscriptionConfig.encodeSourcesJson(linkedMapOf(urlA to "proxies: []")))
+            }
+            val validRead = SubscriptionConfig.readCacheState(validFile)
+            assertEquals(SubscriptionConfig.CacheStatus.VALID, validRead.status)
+            assertEquals(listOf(urlA), validRead.sources.keys.toList())
+
+            for ((idx, bad) in listOf("", "   ", "{bad", "[]", "123", "null", """{"$urlA":123}""", """{"":"x"}""").withIndex()) {
+                val f = java.io.File(dir, "bad-$idx.json").apply { writeText(bad) }
+                assertEquals("Expected CORRUPTED for <$bad>", SubscriptionConfig.CacheStatus.CORRUPTED, SubscriptionConfig.readCacheState(f).status)
+            }
+
+            // Legacy single airport without cache resolves cleanly
+            val legacySingle = "proxies:\n- {name: Tokyo, type: http, server: a.example, port: 80}\n"
+            val singleRes = SubscriptionConfig.resolveSources(legacySingle, SubscriptionConfig.CacheRead(SubscriptionConfig.CacheStatus.MISSING), listOf(urlA))
+            assertEquals(SubscriptionConfig.SourceResolution.Resolved(listOf(urlA)), singleRes)
+
+            // Ambiguous multi-airport unprefixed without cache/metadata/info MUST be rejected
+            val ambRes = SubscriptionConfig.resolveSources(legacySingle, SubscriptionConfig.CacheRead(SubscriptionConfig.CacheStatus.MISSING), listOf(urlA, urlB))
+            assertTrue(ambRes is SubscriptionConfig.SourceResolution.Ambiguous)
+
+            // Legacy unprefixed with unique historical info resolves to A
+            val infoRes = SubscriptionConfig.resolveSources(
+                legacySingle,
+                SubscriptionConfig.CacheRead(SubscriptionConfig.CacheStatus.MISSING),
+                listOf(urlA, urlB),
+                infos = mapOf(urlA to "total=100"),
+            )
+            assertEquals(SubscriptionConfig.SourceResolution.Resolved(listOf(urlA)), infoRes)
+
+            // Legacy numeric prefix 1-/2- resolves reliably
+            val legacyNumbered = "proxies:\n- {name: 1-Tokyo, type: http}\n- {name: 2-HK, type: http}\n"
+            val numRes = SubscriptionConfig.resolveSources(legacyNumbered, SubscriptionConfig.CacheRead(SubscriptionConfig.CacheStatus.MISSING), listOf(urlA, urlB))
+            assertEquals(SubscriptionConfig.SourceResolution.Resolved(listOf(urlA, urlB)), numRes)
+
+            // Corrupted cache with embedded metadata prefers metadata; without metadata refuses
+            val withHeader = "# Mclash 订阅来源: [\"$urlB\",\"$urlA\"]\nproxies:\n- {name: ¹^HK, type: http}\n- {name: ²^Tokyo, type: http}\n"
+            val corrupted = SubscriptionConfig.CacheRead(SubscriptionConfig.CacheStatus.CORRUPTED)
+            assertEquals(
+                SubscriptionConfig.SourceResolution.Resolved(listOf(urlB, urlA)),
+                SubscriptionConfig.resolveSources(withHeader, corrupted, listOf(urlB, urlA)),
+            )
+            assertTrue(
+                SubscriptionConfig.resolveSources(legacyNumbered, corrupted, listOf(urlA, urlB)) is SubscriptionConfig.SourceResolution.Ambiguous,
+            )
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun removedSourceCannotRedirectRulesToReusedName() {
+        val old = """
+            proxies:
+              - {name: ¹^HK, type: http, server: a.example, port: 80}
+              - {name: ²^HK, type: http, server: b.example, port: 80}
+              - {name: ³^Tokyo, type: http, server: c.example, port: 80}
+            proxy-groups: []
+        """.trimIndent()
+        val fresh = """
+            proxies:
+              - {name: ¹^HK, type: http, server: b.example, port: 80}
+              - {name: ²^Tokyo, type: http, server: c.example, port: 80}
+        """.trimIndent()
+        fun refresh(rules: String) = SubscriptionConfig.build(
+            template, fresh, "$old\n$rules", listOf("a", "b", "c"), listOf("b", "c"),
+        )
+        for (rules in listOf(
+            "rules: ['DOMAIN,private.example,¹^HK', 'MATCH,DIRECT']",
+            "sub-rules: {test: ['DOMAIN,private.example,¹^HK']}",
+            "rules: [{mclash-disabled: 'DOMAIN,private.example,¹^HK'}]",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { refresh(rules) }
+        }
+        val updated = refresh("rules: ['DOMAIN,private.example,²^HK']")
+        assertTrue(updated.contains("DOMAIN,private.example,¹^HK"))
+    }
+
+    @Test fun emptyCacheDoesNotConvertExistingSubscriptionToManualNodes() {
+        val source = "proxies: [{name: HK, type: http, server: hk.example, port: 80}]"
+        val links = listOf("https://a.example")
+        val previous = SubscriptionConfig.build(template, source, links = links)
+        val updated = SubscriptionConfig.build(template, source, previous, links, links, retainExistingNodes = true)
+        assertFalse(updated.contains("# Mclash 手动节点:"))
+        assertEquals(1, (Yaml().load<Map<String, Any?>>(updated)["proxies"] as List<*>).size)
+    }
+
+    @Test fun invalidUtf8InsideJsonStringInvalidatesCache() {
+        val file = File.createTempFile("cache-encoding", ".json")
+        try {
+            val bytes = """{"https://a.example":"proxies: [{name: HK, type: http}]"}""".toByteArray()
+            bytes[bytes.indexOf('K'.code.toByte())] = 0xff.toByte()
+            file.writeBytes(bytes)
+            assertEquals(SubscriptionConfig.CacheStatus.CORRUPTED, SubscriptionConfig.readCacheState(file).status)
+        } finally {
+            file.delete()
+        }
+    }
 }

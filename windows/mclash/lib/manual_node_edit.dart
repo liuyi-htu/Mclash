@@ -13,6 +13,39 @@ import 'subscription_filter.dart';
 
 Iterable<String> get manualNodeProtocols => manualNodeOptionTypes.keys;
 
+String manualNodeProtocolLabel(String type) =>
+    switch (type.trim().toLowerCase()) {
+      'vmess' => 'VMess',
+      'vless' => 'VLESS',
+      'ss' => 'Shadowsocks',
+      'socks5' => 'SOCKS5',
+      'http' => 'HTTP',
+      'trojan' => 'Trojan',
+      'hysteria2' => 'Hysteria2',
+      'tuic' => 'TUIC',
+      'wireguard' => 'WireGuard',
+      'anytls' => 'AnyTLS',
+      'masque' => 'MASQUE',
+      'ssr' => 'ShadowsocksR',
+      'snell' => 'Snell',
+      'hysteria' => 'Hysteria',
+      'shadowquic' => 'ShadowQUIC',
+      'gost-relay' => 'GOST Relay',
+      'direct' => 'Direct',
+      'dns' => 'DNS',
+      'reject' => 'Reject',
+      'rematch' => 'Rematch',
+      'ssh' => 'SSH',
+      'mieru' => 'Mieru',
+      'sudoku' => 'Sudoku',
+      'trusttunnel' => 'TrustTunnel',
+      'openvpn' => 'OpenVPN',
+      'tailscale' => 'Tailscale',
+      'zerotier' => 'ZeroTier',
+      'easytier' => 'EasyTier',
+      _ => type,
+    };
+
 List<String> manualNodeNetworks(String type) => switch (type) {
       'vmess' => ['tcp', 'http', 'ws', 'h2', 'grpc', 'kcp', 'mekya'],
       'vless' => ['tcp', 'http', 'ws', 'h2', 'grpc', 'xhttp'],
@@ -21,15 +54,67 @@ List<String> manualNodeNetworks(String type) => switch (type) {
     };
 
 Map<String, dynamic> readManualNode(String content, String name) {
-  final proxies = (loadYaml(content) as YamlMap)['proxies'] as List? ?? [];
-  if (readManualNodeNames(content).contains(name)) {
-    for (final node in proxies) {
-      if (node['name'] == name) {
-        return _plainNode(node as Map);
-      }
-    }
+  if (!readManualNodeNames(content).contains(name)) {
+    throw const FormatException('手动节点已变化，请重新打开页面');
   }
-  throw const FormatException('手动节点已变化，请重新打开页面');
+  return readSavedProxyNode(content, name);
+}
+
+Map<String, dynamic> readSavedProxyNode(String content, String name) {
+  final proxies = (loadYaml(content) as YamlMap)['proxies'] as List? ?? [];
+  for (final node in proxies.whereType<Map>()) {
+    if (node['name'] == name) return _plainNode(node);
+  }
+  throw const FormatException('节点已变化，请重新打开页面');
+}
+
+Map<String, Map<String, dynamic>> savedProxyNodeDetails(String content) {
+  final parsed = loadYaml(content);
+  if (parsed is! YamlMap) return const {};
+  final proxies = parsed['proxies'];
+  if (proxies is! List) return const {};
+  return {
+    for (final node in proxies.whereType<Map>())
+      if (node['name'] is String) node['name'] as String: _plainNode(node),
+  };
+}
+
+Map<String, Map<String, dynamic>> savedManualNodeDetails(String content) {
+  final names = savedManualNodeNames(content).toSet();
+  if (names.isEmpty) return const {};
+  final parsed = loadYaml(content);
+  if (parsed is! YamlMap) return const {};
+  final proxies = parsed['proxies'];
+  if (proxies is! List) return const {};
+  return {
+    for (final node in proxies.whereType<Map>())
+      if (names.contains(node['name']))
+        node['name'] as String: _plainNode(node),
+  };
+}
+
+Map<String, int> decodeSavedNodeDelays(String json) {
+  try {
+    final decoded = jsonDecode(json);
+    if (decoded is! Map || decoded['version'] != 1) return const {};
+    final saved = decoded['results'];
+    if (saved is! Map) return const {};
+    final results = <String, int>{};
+    for (final entry in saved.entries) {
+      final key = entry.key.toString().trim();
+      final value = entry.value;
+      final ms = value is int
+          ? value
+          : value is num
+              ? value.round()
+              : int.tryParse(value.toString());
+      if (key.isEmpty || ms == null || ms < 0) continue;
+      results[key] = ms;
+    }
+    return results;
+  } catch (_) {
+    return const {};
+  }
 }
 
 void _validateManualNode(Map<String, dynamic> node, Set<String> usedNames) {
@@ -99,7 +184,7 @@ Object? _canonical(Object? value) {
 }
 
 String saveManualNode(String content, Map<String, dynamic> node,
-    {Map<String, dynamic>? original}) {
+    {Map<String, dynamic>? original, bool allowConfigured = false}) {
   final config = loadYaml(content) as YamlMap;
   final nodes = config['proxies'] as List? ?? [];
   final groups = config['proxy-groups'] as List? ?? [];
@@ -126,7 +211,9 @@ String saveManualNode(String content, Map<String, dynamic> node,
   );
   if (oldName == null) return addManualNodes(content, [nextNode]);
 
-  final saved = readManualNode(content, oldName);
+  final saved = allowConfigured
+      ? readSavedProxyNode(content, oldName)
+      : readManualNode(content, oldName);
   if (jsonEncode(_canonical(saved)) != jsonEncode(_canonical(original))) {
     throw const FormatException('节点已变化，请重新打开编辑');
   }

@@ -176,7 +176,7 @@ void main() {
     final controller = AppearanceController(fileProvider: () async => file);
     addTearDown(controller.dispose);
     await controller.load();
-    expect(controller.style, InterfaceStyle.mclash);
+    expect(controller.style, InterfaceStyle.singlePage);
     expect(controller.colorMode, ThemeColorMode.system);
     expect(controller.color, const Color(0xFF208840));
     expect(controller.translucentBars, isTrue);
@@ -197,13 +197,13 @@ void main() {
     expect(reopened.style, InterfaceStyle.mclash);
     expect(reopened.themeFor(Brightness.light).colorScheme.primary,
         const Color(0xFF26745A));
-    reopened.preview(style: InterfaceStyle.material);
+    reopened.preview(style: InterfaceStyle.singlePage);
     expect(reopened.themeFor(Brightness.light).colorScheme.primary,
         const Color(0xFF26745A));
     await reopened.setTranslucentBars(false);
     await reopened.setLanguage(InterfaceLanguage.english);
     await controller.load();
-    expect(controller.style, InterfaceStyle.material);
+    expect(controller.style, InterfaceStyle.singlePage);
     expect(controller.translucentBars, isFalse);
     expect(controller.language, InterfaceLanguage.english);
   });
@@ -219,8 +219,7 @@ void main() {
       for (final brightness in Brightness.values) {
         final theme = buildPulseTheme(brightness, style: style);
         expect(theme.textTheme.bodyMedium?.fontFamily, family);
-        expect(theme.appBarTheme.titleTextStyle?.fontFamily,
-            style == InterfaceStyle.material ? null : family);
+        expect(theme.appBarTheme.titleTextStyle?.fontFamily, family);
       }
     }
   });
@@ -265,7 +264,7 @@ void main() {
     final controller = AppearanceController(fileProvider: () async => file);
     addTearDown(controller.dispose);
     await controller.load();
-    expect(controller.style, InterfaceStyle.mclash);
+    expect(controller.style, InterfaceStyle.singlePage);
     expect(controller.colorMode, ThemeColorMode.custom);
     expect(controller.color, const Color(0xFF26745A));
     expect(controller.translucentBars, isTrue);
@@ -286,7 +285,7 @@ void main() {
     final controller = AppearanceController();
     addTearDown(controller.dispose);
     controller.preview(
-      style: InterfaceStyle.material,
+      style: InterfaceStyle.singlePage,
       colorMode: ThemeColorMode.system,
     );
     final channel = AppearanceController.systemColorChannel;
@@ -333,7 +332,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final controller = _RecordingController()
-      ..preview(style: InterfaceStyle.material);
+      ..preview(style: InterfaceStyle.singlePage);
     addTearDown(controller.dispose);
     final materialTheme =
         buildPulseTheme(Brightness.light, seedColor: const Color(0xFF26745A));
@@ -435,14 +434,15 @@ void main() {
     await tester.tap(styleMenu);
     await tester.pumpAndSettle();
     final currentStyle = find.byKey(const ValueKey(InterfaceStyle.mclash));
-    expect(find.byKey(const ValueKey(InterfaceStyle.material)), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey(InterfaceStyle.singlePage)), findsOneWidget);
     expect(
         find.descendant(
             of: currentStyle, matching: find.byIcon(Icons.check_rounded)),
         findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey(InterfaceStyle.material)));
+    await tester.tap(find.byKey(const ValueKey(InterfaceStyle.singlePage)));
     await tester.pumpAndSettle();
-    expect(controller.savedStyle, InterfaceStyle.material);
+    expect(controller.savedStyle, InterfaceStyle.singlePage);
     expect(controller.themeMode, ThemeMode.dark);
 
     await tester.tap(colorEntry);
@@ -494,7 +494,7 @@ void main() {
     }
   });
 
-  testWidgets('Mclash and Material share the page title size rules',
+  testWidgets('Mclash and SinglePage share the page title size rules',
       (tester) async {
     tester.view.physicalSize = const Size(390, 850);
     tester.view.devicePixelRatio = 1;
@@ -509,7 +509,7 @@ void main() {
       await tester.pumpAndSettle();
       final title =
           tester.widget<Text>(find.byKey(const ValueKey('pulse-page-title')));
-      expect(title.style!.fontSize, style == InterfaceStyle.material ? 22 : 23);
+      expect(title.style!.fontSize, 23);
     }
   });
 }

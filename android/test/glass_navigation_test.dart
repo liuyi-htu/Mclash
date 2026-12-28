@@ -326,7 +326,8 @@ void main() {
 
   testWidgets('floating bar switch defaults off and retries failed save',
       (tester) async {
-    final controller = _SheetController();
+    final controller = _SheetController()
+      ..preview(style: InterfaceStyle.mclash);
     addTearDown(controller.dispose);
     await tester.pumpWidget(AppearanceScope(
         controller: controller,
