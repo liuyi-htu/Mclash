@@ -1,6 +1,7 @@
 import 'interface_strings.dart';
 import 'pulse_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'app_appearance.dart';
 import 'home_page.dart';
@@ -70,7 +71,10 @@ class _MclashAppState extends State<MclashApp> with WidgetsBindingObserver {
                 data: MediaQuery.of(context).copyWith(
                     textScaler:
                         AppearanceTextScaler(MediaQuery.textScalerOf(context))),
-                child: InterfaceLanguageScope(child: child!),
+                child: AnnotatedRegion<SystemUiOverlayStyle>(
+                  value: pulseSystemOverlayStyle(Theme.of(context).brightness),
+                  child: InterfaceLanguageScope(child: child!),
+                ),
               ),
               home: const HomePage(),
             )),

@@ -193,19 +193,25 @@ Uint8List generateRandomUploadBuffer(int byteLength, {int? seed}) {
 
 @visibleForTesting
 class SpeedTestPhase {
-  SpeedTestPhase(this.client, Duration duration, VoidCallback stopMeasurement) {
+  SpeedTestPhase(
+      HttpClient client, Duration duration, VoidCallback stopMeasurement)
+      : this.onClose(
+            () => client.close(force: true), duration, stopMeasurement);
+
+  SpeedTestPhase.onClose(
+      this._closeClient, Duration duration, VoidCallback stopMeasurement) {
     _deadline = Timer(duration, () {
       stopMeasurement();
       close();
     });
   }
 
-  final HttpClient client;
+  final VoidCallback _closeClient;
   late final Timer _deadline;
 
   void close() {
     _deadline.cancel();
-    client.close(force: true);
+    _closeClient();
   }
 }
 
@@ -298,44 +304,14 @@ class _SpeedRecord {
   }
 }
 
-typedef _TestProxy = ({bool active, CoreConnectionSettings? connection});
-
-Future<_TestProxy> _resolveTestProxy(
-  ProxyPlatformService service, {
-  required bool wasActive,
-}) async {
-  var active = wasActive;
-  try {
-    final status = await service.getProxyStatus();
-    active = status != ProxyStatus.stopped;
-    if (status == ProxyStatus.running) {
-      final settings = await service.getRunningCoreConnectionSettings();
-      if (settings.mixedPort >= 1 && settings.mixedPort <= 65535) {
-        return (active: true, connection: settings);
-      }
-    }
-  } catch (_) {
-    // A failure to resolve a running proxy must not cause a direct connection.
-  }
-  return (active: active, connection: null);
-}
-
-HttpClient _createTestClient(_TestProxy proxy, {int? speedThreads}) {
+OutboundClient _createTestClient(OutboundRoute proxy, {int? speedThreads}) {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 6);
   if (speedThreads != null) {
     client.maxConnectionsPerHost = speedThreads;
     client.idleTimeout = const Duration(seconds: 30);
     client.autoUncompress = false;
   }
-  final port = proxy.connection?.mixedPort;
-  if (port != null) {
-    client.findProxy = (_) => 'PROXY 127.0.0.1:$port';
-  } else if (proxy.active) {
-    client.findProxy = (_) => throw StateError('代理正在运行，但无法获取本机代理端口，已禁止直连');
-  } else {
-    client.findProxy = (_) => 'DIRECT';
-  }
-  return client;
+  return proxy.bind(client);
 }
 
 Uri? _parseSpeedDownloadUri(String value) {
@@ -483,10 +459,10 @@ Future<List<String>?> _lookupConnectionPath(
 }
 
 Future<String> _readNetworkText(
-  HttpClient client,
+  OutboundClient client,
   String url, {
   required int timeout,
-  List<HttpClientRequest>? activeRequests,
+  List<OutboundRequest>? activeRequests,
   Future<bool> Function(HttpClientResponse)? verifyResponse,
 }) async {
   final request =
@@ -537,9 +513,9 @@ _IpInfo? _parseDomesticSpeedExit(String body) {
 }
 
 Future<_IpInfo?> _probeSpeedExit(
-  HttpClient client,
+  OutboundClient client,
   HttpClient controller,
-  _TestProxy proxy,
+  OutboundRoute proxy,
   HttpConnectionInfo? socket,
 ) async {
   final connection = proxy.connection;
@@ -606,12 +582,12 @@ Future<_IpInfo?> _probeSpeedExit(
 }
 
 Future<({SinglePageExitInfo? domestic, SinglePageExitInfo? general})>
-    probeSinglePageExits({int? proxyPort, HttpClient? client}) async {
+    probeSinglePageExits(
+        {required OutboundRoute route, HttpClient? client}) async {
+  if (route.connection == null) return (domestic: null, general: null);
   final owned = client == null;
-  final http =
-      client ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5));
-  http.findProxy =
-      (_) => proxyPort != null ? 'PROXY 127.0.0.1:$proxyPort' : 'DIRECT';
+  final http = route.bind(
+      client ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5)));
   SinglePageExitInfo? toExit(_IpInfo info, int latencyMs) {
     if (InternetAddress.tryParse(info.ip) == null) return null;
     return SinglePageExitInfo(
@@ -832,8 +808,8 @@ class NetworkSpeedTestController extends ChangeNotifier
   int _txBytes = 0;
   String? _speedError;
   int _speedGeneration = 0;
-  HttpClient? _speedClient;
-  HttpClient? _speedExitClient;
+  OutboundClient? _speedClient;
+  OutboundClient? _speedExitClient;
   HttpClient? _speedExitController;
   List<_SpeedRecord> _history = const [];
 
@@ -875,7 +851,7 @@ class NetworkSpeedTestController extends ChangeNotifier
     _speedError = null;
   }
 
-  Future<void> _toggleSpeedTest({required bool proxyRunning}) async {
+  Future<void> _toggleSpeedTest() async {
     if (_testingSpeed) {
       _stop('已取消');
       return;
@@ -893,10 +869,10 @@ class NetworkSpeedTestController extends ChangeNotifier
       _resetSpeedResults();
     });
 
-    final proxy = await _resolveTestProxy(_service, wasActive: proxyRunning);
+    final proxy = await OutboundRoute.resolve(_service);
     if (_disposed || generation != _speedGeneration) return;
 
-    HttpClient openSpeedClient() => _speedClient = _createTestClient(
+    OutboundClient openSpeedClient() => _speedClient = _createTestClient(
           proxy,
           speedThreads: threads,
         );
@@ -905,7 +881,7 @@ class NetworkSpeedTestController extends ChangeNotifier
     SpeedTestPhase? transferPhase;
     Timer? uiTimer;
 
-    HttpClient? exitClient;
+    OutboundClient? exitClient;
     HttpClient? exitController;
     Future<_IpInfo?>? downloadExit;
     Future<_IpInfo?>? uploadExit;
@@ -924,10 +900,9 @@ class NetworkSpeedTestController extends ChangeNotifier
 
     try {
       void applySpeedHeaders(
-        HttpClientRequest request, {
+        OutboundRequest request, {
         bool isUpload = false,
       }) {
-        request.persistentConnection = true;
         request.headers.set(HttpHeaders.userAgentHeader, _browserUserAgent);
         if (provider == _SpeedProvider.cloudflare) {
           request.headers.set(
@@ -944,7 +919,7 @@ class NetworkSpeedTestController extends ChangeNotifier
       AppleSpeedConfig? appleConfig;
       String? appleConfigError;
       if (provider == _SpeedProvider.apple) {
-        HttpClientRequest? request;
+        OutboundRequest? request;
         try {
           request = await speedClient
               .getUrl(Uri.parse(AppleSpeedConfig.configUrl))
@@ -992,8 +967,8 @@ class NetworkSpeedTestController extends ChangeNotifier
       final downloadClient = speedClient = openSpeedClient();
       final dlTotalWatch = Stopwatch()..start();
       final dlMeasureWatch = Stopwatch();
-      transferPhase = SpeedTestPhase(
-        downloadClient,
+      transferPhase = SpeedTestPhase.onClose(
+        () => downloadClient.close(force: true),
         const Duration(milliseconds: totalDlMs),
         dlMeasureWatch.stop,
       );
@@ -1047,7 +1022,7 @@ class NetworkSpeedTestController extends ChangeNotifier
                     : (appleConfig?.downloadUrl ??
                         AppleSpeedConfig.fallbackDownloadUrl),
               );
-          HttpClientRequest? request;
+          OutboundRequest? request;
           try {
             request = await downloadClient
                 .getUrl(downloadUrl)
@@ -1189,8 +1164,8 @@ class NetworkSpeedTestController extends ChangeNotifier
           stepDown: 1,
         );
         final ulTotalWatch = Stopwatch()..start();
-        transferPhase = SpeedTestPhase(
-          uploadClient,
+        transferPhase = SpeedTestPhase.onClose(
+          () => uploadClient.close(force: true),
           const Duration(milliseconds: totalDlMs),
           ulMeasureWatch.stop,
         );
@@ -1241,7 +1216,7 @@ class NetworkSpeedTestController extends ChangeNotifier
                     '$resolvedUploadUrl?ts=${DateTime.now().microsecondsSinceEpoch}',
                   )
                 : Uri.parse(resolvedUploadUrl);
-            HttpClientRequest? request;
+            OutboundRequest? request;
             try {
               request = await uploadClient
                   .postUrl(targetUri)
@@ -1251,22 +1226,20 @@ class NetworkSpeedTestController extends ChangeNotifier
               request.headers.contentType = ContentType.binary;
               request.contentLength = blockSize;
 
-              // Stream the incompressible payload in slices to avoid double-buffering.
-              var offset = 0;
-              while (offset < blockSize) {
-                if (_disposed ||
-                    generation != _speedGeneration ||
-                    ulTotalWatch.elapsedMilliseconds >= totalDlMs) {
-                  request.abort();
-                  return;
+              final response = await request.close(writeBody: (add) {
+                // Stream the incompressible payload in slices to avoid double-buffering.
+                var offset = 0;
+                while (offset < blockSize) {
+                  if (_disposed ||
+                      generation != _speedGeneration ||
+                      ulTotalWatch.elapsedMilliseconds >= totalDlMs) {
+                    throw StateError('测速已停止');
+                  }
+                  final end = math.min(offset + writeSliceBytes, blockSize);
+                  add(Uint8List.sublistView(uploadBuffer, offset, end));
+                  offset = end;
                 }
-                final end = math.min(offset + writeSliceBytes, blockSize);
-                request.add(Uint8List.sublistView(uploadBuffer, offset, end));
-                offset = end;
-              }
-
-              final response =
-                  await request.close().timeout(const Duration(seconds: 15));
+              }).timeout(const Duration(seconds: 15));
               final status = response.statusCode;
               final socket = response.connectionInfo;
               String? bodyText;

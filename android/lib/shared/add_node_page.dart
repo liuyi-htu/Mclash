@@ -70,6 +70,17 @@ class ProxyNodeCardBody extends StatelessWidget {
           ),
         );
 
+    final hasActions = showShare || showEdit || showDelete;
+    final buttonHeight = compact ? 28.0 : 34.0;
+    final baseActionHeight =
+        theme.materialTapTargetSize == MaterialTapTargetSize.padded &&
+                kMinInteractiveDimension > buttonHeight
+            ? kMinInteractiveDimension
+            : buttonHeight;
+    final actionMinHeight =
+        (baseActionHeight + VisualDensity.compact.baseSizeAdjustment.dy)
+            .clamp(0.0, double.infinity);
+
     final protocolStyle = theme.textTheme.bodySmall?.copyWith(
       fontSize: compact ? 12 : 13,
       height: compact ? 1.25 : 1.35,
@@ -110,6 +121,7 @@ class ProxyNodeCardBody extends StatelessWidget {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (!hasActions) SizedBox(height: actionMinHeight),
                   if (showShare)
                     actionButton(
                       tooltip: '复制节点链接',
@@ -235,6 +247,9 @@ class ProxyNodeCardBody extends StatelessWidget {
                       ],
                     ),
             ),
+          ] else ...[
+            SizedBox(height: compact ? 4 : 8),
+            Text('', maxLines: 1, style: protocolStyle),
           ],
         ],
       ),

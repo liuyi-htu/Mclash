@@ -3,12 +3,20 @@ import 'dart:io';
 
 import 'package:socks_socket/socks_connection.dart';
 
-class SubscriptionNetwork {
-  const SubscriptionNetwork._(
-      this._socksPort, this._httpPort, this._fakeRanges);
+import 'models.dart';
+import 'outbound_route.dart';
 
-  const SubscriptionNetwork.system()
-      : this._(null, null, const [_defaultFakeRange]);
+class SubscriptionNetwork {
+  const SubscriptionNetwork._(this._socksPort, this._httpPort, this._fakeRanges)
+      : _confirmStopped = null;
+
+  const SubscriptionNetwork.system(Future<ProxyStatus> Function() check)
+      : _socksPort = null,
+        _httpPort = null,
+        _fakeRanges = const [_defaultFakeRange],
+        _confirmStopped = check;
+
+  final Future<ProxyStatus> Function()? _confirmStopped;
 
   factory SubscriptionNetwork.fromRuntime(Map config) {
     int? port(String key) {
@@ -37,7 +45,7 @@ class SubscriptionNetwork {
   final int? _httpPort;
   final List<String> _fakeRanges;
 
-  HttpClient client(Duration timeout) {
+  OutboundClient client(Duration timeout) {
     final client = HttpClient()..connectionTimeout = timeout;
     final socksPort = _socksPort;
     if (socksPort != null) {
@@ -53,8 +61,10 @@ class SubscriptionNetwork {
           );
     } else if (_httpPort != null) {
       client.findProxy = (_) => 'PROXY 127.0.0.1:$_httpPort';
+    } else {
+      return OutboundClient.stopped(client, _confirmStopped!);
     }
-    return client;
+    return OutboundClient.proxied(client);
   }
 
   Future<List<InternetAddress>> lookup(String host, {Uri? endpoint}) async {
@@ -77,7 +87,7 @@ class SubscriptionNetwork {
   }
 
   Future<List<InternetAddress>> _query(
-      HttpClient http, Uri endpoint, String host, int type) async {
+      OutboundClient http, Uri endpoint, String host, int type) async {
     try {
       final uri = endpoint.replace(queryParameters: {
         'name': host,

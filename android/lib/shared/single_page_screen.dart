@@ -219,6 +219,7 @@ class _SinglePageScreenState extends State<SinglePageScreen> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        systemOverlayStyle: pulseSystemOverlayStyle(theme.brightness),
         titleSpacing: 4,
         flexibleSpace: translucent
             ? ClipRect(
@@ -665,7 +666,9 @@ class _BottomBarStatus extends StatelessWidget {
                       const SizedBox(width: 6),
                       Text(
                         '${exit.latencyMs} ms',
-                        style: caption?.copyWith(color: colors.primary),
+                        style: caption?.copyWith(
+                          color: exit.latencyColor ?? colors.primary,
+                        ),
                       ),
                     ],
                   ),

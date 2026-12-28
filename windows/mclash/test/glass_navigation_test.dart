@@ -26,7 +26,7 @@ void main() {
     final reopened = AppearanceController(fileProvider: () async => file);
     addTearDown(reopened.dispose);
     await reopened.load();
-    expect(reopened.floatingBottomBar, isFalse);
+    expect(reopened.floatingBottomBar, isTrue);
     await controller.setFloatingBottomBar(true);
     fail = true;
     await expectLater(controller.setFloatingBottomBar(false),

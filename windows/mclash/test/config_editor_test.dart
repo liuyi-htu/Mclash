@@ -8,7 +8,12 @@ import 'package:mclash/proxy_platform_service.dart';
 
 class _EditorService implements ProxyPlatformService {
   @override
-  Future<bool> isRunning() async => false;
+  Future<bool> isRunning() async {
+    statusReads++;
+    return false;
+  }
+
+  int statusReads = 0;
 
   @override
   Future<String> getConfigContent(String id) async => 'rules: []\n';
@@ -34,6 +39,26 @@ void main() {
       active: true,
       exists: true,
       updatedAt: 0);
+
+  testWidgets('hidden editor suspends status reads and resumes one timer',
+      (tester) async {
+    final service = _EditorService();
+    await tester.pumpWidget(MaterialApp(
+        home: ConfigEditorPage(profile: profile, service: service)));
+    await tester.pumpAndSettle();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    final before = service.statusReads;
+    await tester.pump(const Duration(seconds: 3));
+    expect(service.statusReads, before);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(service.statusReads, before + 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(service.statusReads, before + 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('runtime viewer hides line numbers, jumps, searches and copies',
       (tester) async {

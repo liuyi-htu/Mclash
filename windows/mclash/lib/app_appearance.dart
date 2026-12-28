@@ -14,6 +14,17 @@ enum InterfaceStyle { mclash, singlePage }
 
 const _materialCardRadius = 20.0;
 
+/// System status bar overlay style matched to the active app brightness.
+SystemUiOverlayStyle pulseSystemOverlayStyle(Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+    statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+    systemStatusBarContrastEnforced: false,
+  );
+}
+
 /// Builds the selected interface style for a single brightness.
 ThemeData buildPulseTheme(
   Brightness brightness, {
@@ -98,6 +109,7 @@ ThemeData buildPulseTheme(
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
+        systemOverlayStyle: pulseSystemOverlayStyle(brightness),
         titleTextStyle: TextStyle(
             fontFamily: fontFamily,
             color: colors.onSurface,
@@ -312,9 +324,7 @@ class AppearanceController extends ChangeNotifier {
         (entry) => entry.name == data['language'],
         orElse: () => InterfaceLanguage.system,
       );
-      floatingBottomBar = data['floatingBottomBar'] is bool
-          ? data['floatingBottomBar'] as bool
-          : true;
+      floatingBottomBar = true;
       translucentBars = data['translucentBars'] is bool
           ? data['translucentBars'] as bool
           : defaultTranslucentBars;
@@ -748,26 +758,6 @@ class _ThemeSettingsSheet extends StatelessWidget {
                 save();
               },
             ),
-            if (controller.style == InterfaceStyle.mclash)
-              SwitchListTile.adaptive(
-                key: const ValueKey('floating-bottom-bar'),
-                contentPadding: EdgeInsets.zero,
-                title: const UiText('悬浮底栏'),
-                value: controller.floatingBottomBar,
-                onChanged: controller.savingFloatingBottomBar
-                    ? null
-                    : (value) async {
-                        try {
-                          await controller.setFloatingBottomBar(value);
-                        } catch (_) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: UiText('主题设置保存失败，请重试')));
-                          }
-                        }
-                      },
-              ),
             SwitchListTile.adaptive(
               key: const ValueKey('translucent-bars'),
               contentPadding: EdgeInsets.zero,

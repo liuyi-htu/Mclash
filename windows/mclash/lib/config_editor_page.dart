@@ -30,7 +30,8 @@ class ConfigEditorPage extends StatefulWidget {
   State<ConfigEditorPage> createState() => _ConfigEditorPageState();
 }
 
-class _ConfigEditorPageState extends State<ConfigEditorPage> {
+class _ConfigEditorPageState extends State<ConfigEditorPage>
+    with WidgetsBindingObserver {
   late final _service = widget.service ?? NativeProxyService.instance;
   final _controller = TextEditingController();
   final _jumpController = TextEditingController();
@@ -57,7 +58,31 @@ class _ConfigEditorPageState extends State<ConfigEditorPage> {
   void initState() {
     super.initState();
     widget.proxyStatus?.addListener(_onProxyStatusChanged);
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    final state = WidgetsBinding.instance.lifecycleState;
+    _hidden =
+        state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
+    _startPolling();
+  }
+
+  bool _hidden = false;
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.inactive) return;
+    _hidden = state != AppLifecycleState.resumed;
+    if (_hidden) {
+      _stateTimer?.cancel();
+      _stateTimer = null;
+    } else {
+      unawaited(_checkRunningState());
+      _startPolling();
+    }
+  }
+
+  void _startPolling() {
+    if (_hidden || widget.runtimeView || _stateTimer != null) return;
     _stateTimer =
         Timer.periodic(const Duration(seconds: 1), (_) => _checkRunningState());
   }
@@ -79,6 +104,7 @@ class _ConfigEditorPageState extends State<ConfigEditorPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.proxyStatus?.removeListener(_onProxyStatusChanged);
     _stateTimer?.cancel();
     _controller.dispose();
@@ -89,11 +115,17 @@ class _ConfigEditorPageState extends State<ConfigEditorPage> {
   }
 
   Future<void> _checkRunningState() async {
-    if (widget.runtimeView || _loading || _saving || _checkingState) return;
+    if (_hidden ||
+        widget.runtimeView ||
+        _loading ||
+        _saving ||
+        _checkingState) {
+      return;
+    }
     _checkingState = true;
     try {
       final running = await _service.isRunning();
-      if (mounted && running != _observedRunning) {
+      if (mounted && !_hidden && running != _observedRunning) {
         await _applyRunningState(running);
       }
     } catch (_) {

@@ -184,9 +184,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('仅显示筛选节点'), findsOneWidget);
     expect(find.text('按测试延迟排序'), findsOneWidget);
+    expect(find.text('测试当前组延迟'), findsOneWidget);
     expect(find.text('测试 TCP 延迟（TCPing）'), findsOneWidget);
-    expect(find.text('本地面板'), findsOneWidget);
-    Navigator.of(tester.element(find.text('本地面板'))).pop();
+    expect(find.text('打开本地面板'), findsOneWidget);
+    Navigator.of(tester.element(find.text('打开本地面板'))).pop();
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DrawerButton));
     await tester.pumpAndSettle();

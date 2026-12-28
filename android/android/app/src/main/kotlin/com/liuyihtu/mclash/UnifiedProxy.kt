@@ -12,8 +12,12 @@ internal object UnifiedProxy {
         get() = ProxyTProxyService.starting || ProxyTProxyService.tileStopPending ||
             RootCoreProcess.hasPendingRuntime()
 
+    // Written on the main thread, read by outbound workers. A restart includes
+    // a short interval in which neither service reports a live core.
+    @Volatile var pendingOperation: String? = null
+
     val transitioning: Boolean
-        get() = ProxyVpnService.starting || ProxyVpnService.startRequested ||
+        get() = pendingOperation != null || ProxyVpnService.starting || ProxyVpnService.startRequested ||
             ProxyVpnService.stopping || ProxyTProxyService.starting || ProxyTProxyService.tileStopPending
 
     fun status(): String = when {
@@ -21,6 +25,16 @@ internal object UnifiedProxy {
         ProxyVpnService.running -> "running"
         ProxyVpnService.starting || ProxyVpnService.startRequested -> "starting"
         else -> RootCoreProcess.status(ProxyTProxyService.starting, ProxyTProxyService.tileStopPending)
+    }
+
+    fun outboundStatus(): String {
+        pendingOperation?.let { return it }
+        val state = status()
+        pendingOperation?.let { return it }
+        if (state == "stopped" && (vpnActive || rootActive || MihomoProcess.isRunning())) {
+            return "unknown"
+        }
+        return state
     }
 
     fun rootSelectedOrActive(context: Context): Boolean =

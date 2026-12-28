@@ -409,6 +409,10 @@ class _ExitClient extends Fake implements HttpClient {
   set findProxy(String Function(Uri)? callback) {}
 
   @override
+  set connectionFactory(
+      Future<ConnectionTask<Socket>> Function(Uri, String?, int?)? factory) {}
+
+  @override
   void close({bool force = false}) {}
 
   @override
@@ -445,6 +449,8 @@ class _ExitRequest extends Fake implements HttpClientRequest {
 
   @override
   final HttpHeaders headers = _ExitHeaders();
+  @override
+  set followRedirects(bool value) {}
 
   @override
   Future<HttpClientResponse> close() async => _ExitResponse(body);
@@ -462,6 +468,8 @@ class _ExitResponse extends Stream<List<int>> implements HttpClientResponse {
 
   @override
   int get statusCode => HttpStatus.ok;
+  @override
+  bool get isRedirect => false;
 
   @override
   StreamSubscription<List<int>> listen(

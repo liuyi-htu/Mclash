@@ -42,17 +42,21 @@ import 'config_editor_page.dart';
 
 enum _AddConfigAction { node, scan, clipboard, local, subscription }
 
+enum _ProfileNodesMenuAction { sortByDelay, showIp }
+
 class ConfigPage extends StatefulWidget {
   const ConfigPage(
       {super.key,
       required this.proxyRunning,
       this.singlePageBuilder,
       this.scanCode,
-      this.menuPreferences});
+      this.menuPreferences,
+      this.singlePageMenuPreferences});
 
   final bool proxyRunning;
   final Widget Function(SinglePageConfig)? singlePageBuilder;
   final ConfigMenuPreferences? menuPreferences;
+  final SinglePageMenuPreferences? singlePageMenuPreferences;
   final Future<String?> Function(BuildContext context)? scanCode;
 
   @override
@@ -777,6 +781,7 @@ class _ConfigPageState extends State<ConfigPage> {
       await Navigator.of(context).push<void>(MaterialPageRoute(
         builder: (_) => _ProfileNodesPage(
           initialProfile: initial.profile!,
+          singlePageMenuPreferences: widget.singlePageMenuPreferences,
           initialNodes: initial.nodes,
           initialDetails: initial.details,
           initialDelays: initial.delays,
@@ -1650,6 +1655,7 @@ class _ConfigPageState extends State<ConfigPage> {
     final editable = !_working && _ensureEditable();
     return BrowserLoadingOverlay(
       active: _working && !_readingConfig,
+      topOffset: MediaQuery.paddingOf(context).top + kToolbarHeight,
       child: widget.singlePageBuilder!(SinglePageConfig(
         profileId: profile?.id,
         loading: _loading,
@@ -1722,6 +1728,7 @@ class _ConfigPageState extends State<ConfigPage> {
     return Scaffold(
       body: BrowserLoadingOverlay(
         active: _working && !_readingConfig,
+        topOffset: PulseScrollingPage.topInsetOf(context),
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : MclashRefreshIndicator(
@@ -1896,9 +1903,11 @@ class _ProfileNodesPage extends StatefulWidget {
     required this.onUpdateAirport,
     required this.onDeleteAirport,
     required this.onNodeAction,
+    this.singlePageMenuPreferences,
   });
 
   final ConfigProfile initialProfile;
+  final SinglePageMenuPreferences? singlePageMenuPreferences;
   final List<List<String>> initialNodes;
   final Map<String, Map<String, dynamic>> initialDetails;
   final Map<String, int> initialDelays;
@@ -1942,7 +1951,82 @@ class _ProfileNodesPageState extends State<_ProfileNodesPage> {
   late int _sourceCount = widget.initialSourceCount;
   var _activeIndex = 0;
   var _busy = false;
-  var _showIp = false;
+  var _localSortByDelay = false;
+  var _localShowIp = false;
+  bool get _sortByDelay =>
+      widget.singlePageMenuPreferences?.current.sortByDelay ??
+      _localSortByDelay;
+  bool get _showIp =>
+      widget.singlePageMenuPreferences?.current.showIp ?? _localShowIp;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.singlePageMenuPreferences?.addListener(_onSinglePageMenuChanged);
+    unawaited(widget.singlePageMenuPreferences?.load());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProfileNodesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.singlePageMenuPreferences !=
+        widget.singlePageMenuPreferences) {
+      oldWidget.singlePageMenuPreferences
+          ?.removeListener(_onSinglePageMenuChanged);
+      widget.singlePageMenuPreferences?.addListener(_onSinglePageMenuChanged);
+      unawaited(widget.singlePageMenuPreferences?.load());
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.singlePageMenuPreferences?.removeListener(_onSinglePageMenuChanged);
+    super.dispose();
+  }
+
+  void _onSinglePageMenuChanged() {
+    if (mounted) setState(() {});
+  }
+
+  void _toggleSortByDelay() {
+    final prefs = widget.singlePageMenuPreferences;
+    if (prefs != null) {
+      unawaited(
+        prefs.update(sortByDelay: !_sortByDelay).catchError((Object _) {}),
+      );
+      return;
+    }
+    setState(() => _localSortByDelay = !_localSortByDelay);
+  }
+
+  void _toggleShowIp() {
+    final prefs = widget.singlePageMenuPreferences;
+    if (prefs != null) {
+      unawaited(prefs.update(showIp: !_showIp).catchError((Object _) {}));
+      return;
+    }
+    setState(() => _localShowIp = !_localShowIp);
+  }
+
+  List<String> _orderedNodes(List<String> items) {
+    if (!_sortByDelay || items.length < 2) return items;
+    final indexed = [
+      for (var i = 0; i < items.length; i++)
+        (
+          items[i],
+          _delays[items[i]] != null ? (0, _delays[items[i]]!) : (1, 0),
+          i,
+        ),
+    ];
+    indexed.sort((a, b) {
+      final rankDiff = a.$2.$1.compareTo(b.$2.$1);
+      if (rankDiff != 0) return rankDiff;
+      final msDiff = a.$2.$2.compareTo(b.$2.$2);
+      if (msDiff != 0) return msDiff;
+      return a.$3.compareTo(b.$3);
+    });
+    return [for (final item in indexed) item.$1];
+  }
 
   Future<void> _reload() async {
     final data = await widget.onReload();
@@ -2009,13 +2093,13 @@ class _ProfileNodesPageState extends State<_ProfileNodesPage> {
       SinglePageCategory(
         index: 0,
         label: context.tr('自定义'),
-        nodes: nodes.first,
+        nodes: _orderedNodes(nodes.first),
       ),
       for (var i = 0; i < links.length; i++)
         SinglePageCategory(
           index: i + 1,
           label: context.subscriptionProviderLabel(_profile, links[i], i),
-          nodes: nodes[i + 1],
+          nodes: _orderedNodes(nodes[i + 1]),
           subscription: true,
           usage: _profile.subscriptionInfoFor(links[i]),
           subscriptionUrl: links[i],
@@ -2106,7 +2190,7 @@ class _ProfileNodesPageState extends State<_ProfileNodesPage> {
     );
 
     final colors = Theme.of(context).colorScheme;
-    final moreButton = PopupMenuButton<bool>(
+    final moreButton = PopupMenuButton<_ProfileNodesMenuAction>(
       popUpAnimationStyle: AnimationStyle.noAnimation,
       elevation: 0,
       shadowColor: Colors.transparent,
@@ -2118,10 +2202,31 @@ class _ProfileNodesPageState extends State<_ProfileNodesPage> {
       iconSize: 28,
       tooltip: context.tr('更多操作'),
       icon: const Icon(Icons.more_vert_rounded),
-      onSelected: (_) => setState(() => _showIp = !_showIp),
+      onSelected: (action) {
+        switch (action) {
+          case _ProfileNodesMenuAction.sortByDelay:
+            _toggleSortByDelay();
+          case _ProfileNodesMenuAction.showIp:
+            _toggleShowIp();
+        }
+      },
       itemBuilder: (context) => [
         PopupMenuItem(
-          value: true,
+          value: _ProfileNodesMenuAction.sortByDelay,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              UiText('按测试延迟排序', style: menuStyle),
+              if (_sortByDelay) ...[
+                const SizedBox(width: 10),
+                Icon(Icons.check_rounded, size: 18, color: colors.primary),
+              ],
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: _ProfileNodesMenuAction.showIp,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2139,6 +2244,7 @@ class _ProfileNodesPageState extends State<_ProfileNodesPage> {
 
     return BrowserLoadingOverlay(
       active: _busy,
+      topOffset: MediaQuery.paddingOf(context).top + kToolbarHeight,
       child: SinglePageScreen(
         showDrawer: false,
         showBottomBar: false,

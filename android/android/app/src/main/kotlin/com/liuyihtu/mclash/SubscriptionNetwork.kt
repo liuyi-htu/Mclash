@@ -18,7 +18,7 @@ internal object SubscriptionNetwork {
     private const val DNS_URL = "https://cloudflare-dns.com/dns-query"
     private const val DEFAULT_FAKE_RANGE = "198.18.0.0/16"
 
-    val systemRoute = Route(null, listOf(DEFAULT_FAKE_RANGE))
+    fun systemRoute(stopped: () -> Boolean) = Route(null, listOf(DEFAULT_FAKE_RANGE), stopped)
 
     fun fromRuntime(file: File): Route = fromRuntime(file.readText())
 
@@ -32,8 +32,13 @@ internal object SubscriptionNetwork {
         return Route(port, fakeRanges)
     }
 
-    internal class Route(private val port: Int?, val fakeRanges: List<String>) {
+    internal class Route(
+        private val port: Int?,
+        val fakeRanges: List<String>,
+        private val stopped: (() -> Boolean)? = null,
+    ) {
         fun open(url: URL): HttpURLConnection {
+            check(port != null || stopped?.invoke() == true) { "代理状态已改变，已禁止直连" }
             val connection = if (port == null) url.openConnection() else
                 url.openConnection(Proxy(Proxy.Type.SOCKS, InetSocketAddress(LOOPBACK, port)))
             return connection as HttpURLConnection

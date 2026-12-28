@@ -56,10 +56,10 @@ internal data class CoreConnectionSettings(
             CoreConnectionSettings(it.optString("controller", DEFAULT_CONTROLLER), it.optString("secret", ""), it.optInt("mixedPort", DEFAULT_MIXED_PORT))
         }
         fun fromRuntime(file: File): CoreConnectionSettings {
-            if (!file.isFile) return CoreConnectionSettings()
+            require(file.isFile) { "运行配置不存在" }
             val yaml = Yaml(SafeConstructor(LoaderOptions().apply { codePointLimit = 8 * 1024 * 1024 }))
             val config = yaml.load<Any>(file.readText()) as Map<*, *>
-            return CoreConnectionSettings(config["external-controller"]?.toString() ?: DEFAULT_CONTROLLER, config["secret"]?.toString() ?: "", (config["mixed-port"] as? Number)?.toInt() ?: DEFAULT_MIXED_PORT)
+            return CoreConnectionSettings(config["external-controller"]?.toString() ?: DEFAULT_CONTROLLER, config["secret"]?.toString() ?: "", config["mixed-port"]?.toString()?.toIntOrNull() ?: 0)
         }
     }
 }

@@ -6,10 +6,12 @@ class BrowserLoadingOverlay extends StatefulWidget {
     super.key,
     required this.active,
     required this.child,
+    this.topOffset = 0,
   });
 
   final bool active;
   final Widget child;
+  final double topOffset;
 
   @override
   State<BrowserLoadingOverlay> createState() => _BrowserLoadingOverlayState();
@@ -66,7 +68,7 @@ class _BrowserLoadingOverlayState extends State<BrowserLoadingOverlay>
       children: [
         widget.child,
         Positioned(
-          top: 0,
+          top: widget.topOffset,
           left: 0,
           right: 0,
           height: 2,

@@ -6,6 +6,15 @@ import org.junit.Test
 import org.yaml.snakeyaml.Yaml
 
 class CoreConnectionSettingsTest {
+    @Test fun missingRuntimePortIsNotAUserDefault() {
+        val file = File.createTempFile("runtime-missing-port", ".yaml")
+        try {
+            file.writeText("mode: rule")
+            assertEquals(0, CoreConnectionSettings.fromRuntime(file).mixedPort)
+        } finally { file.delete() }
+        assertThrows(IllegalArgumentException::class.java) { CoreConnectionSettings.fromRuntime(file) }
+    }
+
     @Test fun sharedDefaultPorts() {
         val settings = CoreConnectionSettings()
         assertEquals("127.0.0.1:9090", settings.controller)

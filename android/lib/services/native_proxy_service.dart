@@ -19,7 +19,8 @@ class NativeProxyService {
       CoreConnectionSettings.fromMap(
           await _channel.invokeMapMethod<Object?, Object?>(
                   'getRunningCoreConnectionSettings') ??
-              {});
+              {},
+          defaultPort: 0);
   Future<void> saveCoreConnectionSettings(CoreConnectionSettings settings) {
     settings.validate();
     return _channel.invokeMethod<void>(
@@ -369,6 +370,12 @@ class NativeProxyService {
   Future<void> stop() => _channel.invokeMethod<void>('stop');
 
   Future<void> restart() => _channel.invokeMethod<void>('restart');
+
+  Future<ProxyStatus> getOutboundStatus() async {
+    final status = await _channel
+        .invokeMethod<String>('getProxyStatus', {'outbound': true});
+    return ProxyStatus.values.byName(status ?? '');
+  }
 
   Future<ProxyStatus> getProxyStatus() async {
     final status = await _channel.invokeMethod<String>('getProxyStatus');

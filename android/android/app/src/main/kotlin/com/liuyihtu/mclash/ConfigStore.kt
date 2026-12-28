@@ -9,7 +9,6 @@ import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
 import java.util.zip.GZIPInputStream
@@ -509,12 +508,12 @@ internal class ConfigStore(private val context: Context) {
     private fun downloadSubscription(rawUrl: String, previousConfig: String? = null, selectedUrl: String? = null, cachedSources: Map<String, String> = emptyMap(), cachedUserInfos: Map<String, String> = emptyMap(), resolveDomains: Map<String, Boolean> = emptyMap(), previousLinks: List<String> = emptyList(), cachedWebsites: Map<String, String> = emptyMap(), retainExistingNodes: Boolean = false): SubscriptionDownload {
         val urls = SubscriptionConfig.links(rawUrl)
         require(selectedUrl == null || selectedUrl in urls) { "订阅链接不存在" }
-        val route by lazy(::subscriptionRoute)
         var totalBytes = 0L
         val sources = linkedMapOf<String, SubscriptionDownload>()
         for ((index, url) in urls.withIndex()) {
             val downloading = selectedUrl == null || url == selectedUrl
-            val source = if (downloading) {
+            val route = if (downloading) subscriptionRoute() else null
+            val source = if (route != null) {
                 try {
                     downloadSubscriptionSource(url, route)
                 } catch (error: Exception) {
@@ -529,9 +528,7 @@ internal class ConfigStore(private val context: Context) {
             totalBytes += source.bytes.size
             require(totalBytes <= MAX_CONFIG_BYTES) { "订阅总内容超过 8 MB" }
             val normalized = SubscriptionConfig.mergeSources(listOf(source.bytes.toString(Charsets.UTF_8)))
-            val dnsRoute = if (downloading && resolveDomains[url] == true) {
-                runCatching { route ?: SubscriptionNetwork.systemRoute }.getOrNull()
-            } else null
+            val dnsRoute = route?.takeIf { resolveDomains[url] == true }
             val effective = if (dnsRoute == null) normalized else NodeDomainResolver.resolve(normalized, dnsRoute::lookup)
             sources[url] = source.copy(bytes = effective.toByteArray(Charsets.UTF_8))
         }
@@ -546,19 +543,29 @@ internal class ConfigStore(private val context: Context) {
         )
     }
 
-    private fun subscriptionRoute(): SubscriptionNetwork.Route? =
-        if (ProxyVpnService.running || MihomoProcess.isRunning() || RootCoreProcess.probeRunning()) {
-            SubscriptionNetwork.fromRuntime(UnifiedProxy.runtimeFile(context, "runtime.yaml", UnifiedProxy.rootActive))
-        } else null
+    private fun subscriptionRoute(): SubscriptionNetwork.Route {
+        var state = UnifiedProxy.outboundStatus()
+        if (state == "stopped") return SubscriptionNetwork.systemRoute { UnifiedProxy.outboundStatus() == "stopped" }
+        // Subscription downloads run on a worker. Never downgrade a pending start.
+        for (attempt in 1..5) {
+            if (state != "starting") break
+            Thread.sleep(200)
+            state = UnifiedProxy.outboundStatus()
+        }
+        check(state == "running") { "代理状态不可用，请稍后重试" }
+        return SubscriptionNetwork.fromRuntime(UnifiedProxy.runtimeFile(context, "runtime.yaml", UnifiedProxy.rootActive))
+    }
 
-    private fun downloadSubscriptionSource(rawUrl: String, route: SubscriptionNetwork.Route?): SubscriptionDownload {
+    private fun downloadSubscriptionSource(
+        rawUrl: String, route: SubscriptionNetwork.Route, redirectsLeft: Int = 5,
+    ): SubscriptionDownload {
         val parsed = URL(rawUrl)
         require(parsed.protocol == "http" || parsed.protocol == "https") {
             "订阅链接只支持 http:// 或 https://"
         }
 
-        val connection = route?.open(parsed) ?: parsed.openConnection() as HttpURLConnection
-        connection.instanceFollowRedirects = true
+        val connection = route.open(parsed)
+        connection.instanceFollowRedirects = false
         connection.connectTimeout = 15_000
         connection.readTimeout = 30_000
         connection.requestMethod = "GET"
@@ -571,6 +578,14 @@ internal class ConfigStore(private val context: Context) {
 
         try {
             val code = connection.responseCode
+            if (code in setOf(301, 302, 303, 307, 308)) {
+                check(redirectsLeft > 0) { "订阅重定向次数过多" }
+                val location = connection.getHeaderField("Location") ?: error("订阅重定向地址无效")
+                val next = URL(parsed, location)
+                require(parsed.protocol != "https" || next.protocol == "https") { "订阅重定向不允许降级到 HTTP" }
+                connection.disconnect()
+                return downloadSubscriptionSource(next.toString(), route, redirectsLeft - 1)
+            }
             require(code in 200..299) { "订阅下载失败：HTTP $code" }
 
             val contentLength = connection.contentLengthLong
