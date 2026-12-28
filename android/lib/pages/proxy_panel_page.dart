@@ -1192,9 +1192,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
     String name,
   ) {
     final liveNode = _liveNodeForActiveTarget(categoryIndex, name);
-    final liveDelay =
-        (liveNode == null ? null : _delayForNode(liveNode)) ??
-            _delayForNode(name);
+    final liveDelay = (liveNode == null ? null : _delayForNode(liveNode)) ??
+        _delayForNode(name);
     final savedDelay = config.delays[name];
     if (liveDelay != null) {
       if (liveDelay.ms != null) return (0, liveDelay.ms!);
@@ -1306,9 +1305,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
       return;
     }
     _initializedSinglePageSelection = true;
-    final pendingEntries =
-        List<MapEntry<String, (int, String?)>>.from(
-            _pendingSinglePageSelections.entries);
+    final pendingEntries = List<MapEntry<String, (int, String?)>>.from(
+        _pendingSinglePageSelections.entries);
     _pendingSinglePageSelections.clear();
     for (final entry in pendingEntries) {
       final targetNode = entry.value.$2;
@@ -1410,9 +1408,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage> {
             sourceCount: config.effectiveSourceCount,
           )
         : name;
-    final liveDelay =
-        (liveNode == null ? null : _delayForNode(liveNode)) ??
-            _delayForNode(name);
+    final liveDelay = (liveNode == null ? null : _delayForNode(liveNode)) ??
+        _delayForNode(name);
     final savedDelay = config.delays[name];
     final String? delayText;
     final Color delayColor;

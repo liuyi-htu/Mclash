@@ -79,8 +79,8 @@ List<String>? singlePageEffectiveSources(
   bool matches(List<String> candidate) {
     if (candidate.isEmpty) return false;
     if (nonManual.isEmpty || candidate.length == 1) return true;
-    return nonManual
-        .every((name) => subscriptionNodeOrigin(name, candidate.length) != null);
+    return nonManual.every(
+        (name) => subscriptionNodeOrigin(name, candidate.length) != null);
   }
 
   final embedded = readSubscriptionSourceLinks(content);
@@ -109,7 +109,8 @@ int singlePageSourceCount(
       .where((name) => !manual.contains(name))
       .toList();
   if (nonManual.isNotEmpty &&
-      nonManual.every((name) => subscriptionNodeOrigin(name, airportCount) == null)) {
+      nonManual.every(
+          (name) => subscriptionNodeOrigin(name, airportCount) == null)) {
     return 1;
   }
   return airportCount;

@@ -95,7 +95,8 @@ void main() {
       'hidden settings under developer options exposes home menu and panel',
       (tester) async {
     developerModeEnabled = true;
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -136,7 +137,8 @@ void main() {
       (tester) async {
     running = true;
     developerModeEnabled = true;
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -171,7 +173,8 @@ void main() {
   testWidgets('debug logs open from developer options and return there',
       (tester) async {
     developerModeEnabled = true;
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -193,7 +196,8 @@ void main() {
   });
 
   testWidgets('shows current home actions', (tester) async {
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pump();
 
     expect(find.text('Mclash'), findsNothing);
@@ -213,7 +217,8 @@ void main() {
       expect(toggle, findsOneWidget);
     }
 
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await openSettings();
     expect(enabled(), isFalse);
@@ -223,7 +228,8 @@ void main() {
     expect(recentsSaves, 1);
 
     await tester.pumpWidget(const SizedBox());
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await openSettings();
     expect(enabled(), isTrue);
@@ -238,7 +244,8 @@ void main() {
 
   testWidgets('failed recents save keeps previous value and allows retry',
       (tester) async {
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -265,7 +272,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
@@ -396,7 +404,8 @@ void main() {
         _ => null,
       };
     });
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('启动服务'));
     await tester.pumpAndSettle();
@@ -409,7 +418,8 @@ void main() {
   });
 
   testWidgets('shows embedded bottom navigation', (tester) async {
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pump();
 
     expect(find.text('首页'), findsOneWidget);
@@ -438,7 +448,8 @@ void main() {
         _ => null,
       };
     });
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('启动服务'));
     await tester.pump();
@@ -475,7 +486,8 @@ void main() {
         _ => null,
       };
     });
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pump();
     await tester.pump();
     expect(find.text('正在启动'), findsOneWidget);
@@ -512,7 +524,8 @@ void main() {
         _ => null,
       };
     });
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     // Totals stay constant, so rates must come from the core sample.
     await tester.pump(const Duration(seconds: 1));
@@ -561,7 +574,8 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
+    await tester
+        .pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
