@@ -122,19 +122,29 @@ sub-rules:
       (tester) async {
     Map<String, dynamic>? submitted;
     await tester.pumpWidget(MaterialApp(
-      home: AddNodePage(
-        nodes: const [],
-        onSave: (_) async => [],
-        onDelete: (_) async => [],
-        onReadNode: (_) async => (null, ''),
-        onSaveNode: (node, original) async {
-          expect(original, isNull);
-          submitted = node;
-          return [node['name'] as String];
-        },
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAddNodeDialog(
+              context,
+              onSave: (_) async {},
+              onManual: () => showDialog<void>(
+                context: context,
+                builder: (_) => ManualNodeDialog(
+                  original: null,
+                  host: '',
+                  onSave: (node) async {
+                    submitted = node;
+                  },
+                ),
+              ),
+            ),
+            child: const Text('打开'),
+          ),
+        ),
       ),
     ));
-    await tester.tap(find.byTooltip('添加节点'));
+    await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('手动'));
     await tester.pumpAndSettle();
@@ -148,12 +158,16 @@ sub-rules:
       await tester.ensureVisible(field);
       await tester.enterText(field, entry.value);
     }
-    final advanced = find.text('其他 Mihomo 参数');
-    await tester.ensureVisible(advanced);
-    await tester.tap(advanced);
+    final more = find.text('高级参数');
+    await tester.drag(
+        find.byType(SingleChildScrollView).last, const Offset(0, -400));
     await tester.pumpAndSettle();
-    final json = find.widgetWithText(TextFormField, 'JSON 对象');
-    await tester.ensureVisible(json);
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    final json = find.widgetWithText(TextFormField, '其他 Mihomo 参数');
+    await tester.drag(
+        find.byType(SingleChildScrollView).last, const Offset(0, -600));
+    await tester.pumpAndSettle();
     await tester.enterText(json, '{"client-id": "example"}');
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -166,7 +180,6 @@ sub-rules:
       'udp': true,
       'client-id': 'example',
     });
-    expect(find.text('New Node'), findsOneWidget);
   });
 
   testWidgets('WireGuard follows v2rayN field order before Mihomo settings',
@@ -185,11 +198,11 @@ sub-rules:
         ),
       ),
     ));
-    final labels = tester
+    final topLabels = tester
         .widgetList<InputDecorator>(find.byType(InputDecorator))
         .map((field) => field.decoration.labelText)
         .toList();
-    expect(labels.take(12), [
+    expect(topLabels, [
       '协议',
       '名称',
       '服务器',
@@ -203,9 +216,16 @@ sub-rules:
       'mtu',
       'dns',
     ]);
-    expect(find.text('Mihomo 专有及附加参数'), findsOneWidget);
+    expect(find.text('高级参数'), findsOneWidget);
+    await tester.ensureVisible(find.text('高级参数'));
+    await tester.tap(find.text('高级参数'));
+    await tester.pumpAndSettle();
+    final allLabels = tester
+        .widgetList<InputDecorator>(find.byType(InputDecorator))
+        .map((field) => field.decoration.labelText)
+        .toList();
     expect(
-        labels,
+        allLabels,
         containsAll(
             ['allowed-ips', 'workers', 'peers', 'amnezia-wg-option.jc']));
   });
@@ -240,8 +260,7 @@ sub-rules:
     ));
     for (final label in [
       '编辑节点',
-      'Mihomo 专有及附加参数',
-      '其他 Mihomo 参数',
+      '高级参数',
       '取消',
       '保存',
     ]) {
@@ -256,11 +275,11 @@ sub-rules:
             .widgetList<EditableText>(find.byType(EditableText))
             .map((field) => field.style.fontWeight),
         everyElement(FontWeight.normal));
-    final labels = tester
+    final topLabels = tester
         .widgetList<InputDecorator>(find.byType(InputDecorator))
         .map((field) => field.decoration.labelText)
         .toList();
-    expect(labels.take(15), [
+    expect(topLabels, [
       '协议',
       '名称',
       '服务器',
@@ -268,23 +287,26 @@ sub-rules:
       'UUID',
       'alterId',
       '加密方式',
-      '多路复用（Mux）',
       '传输方式',
       'mkcp-opts.header',
       'mkcp-opts.mtu',
       'mkcp-opts.seed',
       '传输安全',
-      'SNI',
-      '客户端指纹',
     ]);
-    expect(labels, contains('mkcp-opts.tti'));
-    expect(labels, isNot(contains('ws-opts.path')));
-    final mux = find.widgetWithText(InputDecorator, '多路复用（Mux）');
+    expect(topLabels, isNot(contains('ws-opts.path')));
     final transport = find.widgetWithText(InputDecorator, '传输方式');
     final header = find.widgetWithText(InputDecorator, 'mkcp-opts.header');
-    expect(tester.getTopLeft(transport).dy - tester.getBottomLeft(mux).dy, 8);
     expect(
         tester.getTopLeft(header).dy - tester.getBottomLeft(transport).dy, 8);
+
+    await tester.ensureVisible(find.text('高级参数'));
+    await tester.tap(find.text('高级参数'));
+    await tester.pumpAndSettle();
+    final allLabels = tester
+        .widgetList<InputDecorator>(find.byType(InputDecorator))
+        .map((field) => field.decoration.labelText)
+        .toList();
+    expect(allLabels, containsAll(['多路复用（Mux）', 'mkcp-opts.tti']));
 
     final dropdowns = tester.widgetList<DropdownButton<String>>(
       find.byType(DropdownButton<String>),
@@ -299,26 +321,50 @@ sub-rules:
     expect(DefaultTextStyle.of(option).style.fontWeight, FontWeight.normal);
   });
 
-  testWidgets('add page opens manual form and locks VMess WS Host',
+  testWidgets('add dialog opens manual form and locks VMess WS Host',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
-      home: AddNodePage(
-        nodes: const ['Manual'],
-        onSave: (_) async => [],
-        onDelete: (_) async => [],
-        onReadNode: (name) async =>
-            (name == null ? null : ws, 'unified.example'),
-        onSaveNode: (node, original) async => [],
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => Column(
+            children: [
+              TextButton(
+                onPressed: () => showAddNodeDialog(
+                  context,
+                  onSave: (_) async {},
+                  onManual: () => showDialog<void>(
+                    context: context,
+                    builder: (_) => ManualNodeDialog(
+                      original: null,
+                      host: 'unified.example',
+                      onSave: (_) async {},
+                    ),
+                  ),
+                ),
+                child: const Text('打开'),
+              ),
+              TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (_) => ManualNodeDialog(
+                    original: ws,
+                    host: 'unified.example',
+                    onSave: (_) async {},
+                  ),
+                ),
+                child: const Text('编辑'),
+              ),
+            ],
+          ),
+        ),
       ),
     ));
-    await tester.tap(find.byTooltip('添加节点'));
+    await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('手动'));
     await tester.pumpAndSettle();
     expect(find.text('手动添加节点'), findsOneWidget);
     await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('节点操作'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('编辑'));
     await tester.pumpAndSettle();

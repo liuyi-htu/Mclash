@@ -70,16 +70,16 @@ void main() {
 
     await tester.pumpWidget(_harness(
       glass: true,
-      style: InterfaceStyle.material,
+      style: InterfaceStyle.singlePage,
       onRefresh: () => completer.future,
     ));
     final gesture3 = await tester.startGesture(const Offset(200, 180));
     await gesture3.moveBy(const Offset(0, 100));
     await tester.pump();
-    expect(find.byKey(const ValueKey('mclash-refresh-minimal-ring')),
+    expect(find.byKey(const ValueKey('mclash-refresh-glass-pill')),
         findsOneWidget);
-    expect(
-        find.byKey(const ValueKey('mclash-refresh-glass-pill')), findsNothing);
+    expect(find.byKey(const ValueKey('mclash-refresh-minimal-ring')),
+        findsNothing);
     await gesture3.up();
     await tester.pumpAndSettle();
   });

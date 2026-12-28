@@ -31,6 +31,7 @@ dev_dependencies:
 flutter:
   uses-material-design: true
   assets:
+    - assets/app-icon.png
     - assets/default-config.yaml
     - assets/dashboard/
     - assets/dashboard/assets/

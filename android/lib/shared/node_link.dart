@@ -282,6 +282,13 @@ String deleteManualNode(String content, String name) {
   if (!savedManualNodeNames(content).contains(name)) {
     throw const FormatException('只能删除手动添加的节点');
   }
+  return deleteSavedProxyNode(content, name);
+}
+
+String deleteSavedProxyNode(String content, String name) {
+  if (!savedProxyNodeNames(content).contains(name)) {
+    throw const FormatException('节点已变化，请重新打开页面');
+  }
   final config = loadYaml(content) as YamlMap;
   final groups = config['proxy-groups'] as List? ?? [];
   if (groups.any((group) => group[groupChainUpstreamKey] == name)) {

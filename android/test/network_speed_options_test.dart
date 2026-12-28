@@ -161,20 +161,20 @@ void main() {
               .map((text) => text.data)
               .toList();
           expect(labels, [
-            matches(r'^\d+ ms$'),
             '🇨🇳',
             '中国 北京',
             matches(r'^\d+ ms$'),
             '🇯🇵',
             '日本 Tokyo',
+            matches(r'^\d+ ms$'),
           ]);
-          final latency = find.text(labels.first!).first;
+          final latency = find.text(labels[2]!).first;
           expect(tester.widget<Text>(latency).style?.color,
               Theme.of(tester.element(latency)).colorScheme.primary);
           final delay = tester.getRect(latency);
-          final location = tester.getRect(find.text('中国 北京'));
-          expect((delay.left + location.right + 2) / 2,
-              closeTo(tester.getCenter(footer).dx, 0.5));
+          final flag = tester.getRect(find.text('🇨🇳'));
+          expect((flag.left + delay.right) / 2,
+              closeTo(tester.getCenter(footer).dx, 1.0));
 
           await tester.tap(find.text('中国 北京'));
           await tester.pumpAndSettle();

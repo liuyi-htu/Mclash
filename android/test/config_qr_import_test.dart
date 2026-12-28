@@ -70,11 +70,11 @@ void main() {
       operation: 'saveConfigContent'
     ),
     (
-      name: 'adds an airport to an active local config',
+      name: 'adds an airport when only a local config exists',
       raw: _airport,
       hasConfig: true,
       existing: false,
-      operation: 'editSubscriptionAirport'
+      operation: 'addSubscription'
     ),
     (
       name: 'creates a config for an airport',
@@ -182,7 +182,11 @@ void main() {
         } else {
           expect(changes.single.method, scenario.operation);
           final args = changes.single.arguments as Map;
-          expect(args['id'], scenario.hasConfig ? 'active' : null);
+          expect(
+              args['id'],
+              scenario.operation == 'addSubscription'
+                  ? null
+                  : (scenario.hasConfig ? 'active' : null));
           if (scenario.raw == _node) {
             expect(args['content'], contains('Scanned'));
           } else {

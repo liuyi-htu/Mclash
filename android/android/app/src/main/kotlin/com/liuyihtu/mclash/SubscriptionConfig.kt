@@ -25,6 +25,290 @@ internal object SubscriptionConfig {
         .firstOrNull()?.let { loader.load<String>(it) }.orEmpty()
 
     private const val ipPrefix = "# Mclash 代理组 IP 筛选: "
+    const val SOURCES_PREFIX = "# Mclash 订阅来源: "
+    const val RAW_NAMES_PREFIX = "# Mclash 订阅节点原名: "
+    private val BUILT_IN_POLICIES = setOf("DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPATIBLE", "GLOBAL")
+
+    enum class CacheStatus { MISSING, EMPTY, VALID, CORRUPTED, READ_ERROR }
+
+    data class CacheRead(
+        val status: CacheStatus,
+        val sources: LinkedHashMap<String, String> = linkedMapOf(),
+    )
+
+    sealed class SourceResolution {
+        data class Resolved(val links: List<String>) : SourceResolution()
+        data class Ambiguous(val message: String) : SourceResolution()
+    }
+
+    private data class DisambiguatedAssignment(
+        val targetName: String,
+        val rawName: String,
+        val disambiguated: Boolean,
+    )
+
+    fun readSourceLinks(content: String?): List<String>? {
+        if (content.isNullOrBlank()) return null
+        val line = content.removePrefix("\uFEFF").lineSequence()
+            .firstOrNull { it.startsWith(SOURCES_PREFIX) } ?: return null
+        val loader = Yaml(SafeConstructor(LoaderOptions().apply {
+            codePointLimit = 8 * 1024 * 1024
+        }))
+        val parsed = runCatching {
+            loader.load<Any>(line.removePrefix(SOURCES_PREFIX))
+        }.getOrNull() as? List<*> ?: return null
+        val result = parsed.mapNotNull { (it as? String)?.trim()?.takeIf(String::isNotEmpty) }
+        return result.takeIf { it.size == parsed.size && it.isNotEmpty() }
+    }
+
+    fun readRawNodeNames(content: String?): Map<String, String> {
+        if (content.isNullOrBlank()) return emptyMap()
+        val line = content.removePrefix("\uFEFF").lineSequence()
+            .firstOrNull { it.startsWith(RAW_NAMES_PREFIX) } ?: return emptyMap()
+        return runCatching {
+            parseSourcesJsonStrict(line.removePrefix(RAW_NAMES_PREFIX))
+        }.getOrDefault(linkedMapOf())
+    }
+
+    // Record local ownership before any subsequent airport edit can stamp a source.
+    fun markLocalNodes(content: String): String {
+        val clean = content.removePrefix("\uFEFF")
+        val loader = Yaml(SafeConstructor(LoaderOptions().apply {
+            codePointLimit = 8 * 1024 * 1024
+            isAllowDuplicateKeys = false
+        }))
+        val config = loader.load<Map<*, *>>(clean)
+        val names = (config["proxies"] as? List<*>).orEmpty()
+            .mapNotNull { (it as? Map<*, *>)?.get("name") as? String }
+        if (names.isEmpty()) return content
+        val prefix = "# Mclash 手动节点: "
+        val body = clean.lineSequence().filterNot { it.startsWith(prefix) }.joinToString("\n")
+        return "$prefix[${names.joinToString(",", transform = ::quote)}]\n$body"
+    }
+
+    fun writeSourceLinks(content: String, links: List<String>): String {
+        if (links.isEmpty()) return content
+        val clean = content.removePrefix("\uFEFF")
+        val sourcesLine = "$SOURCES_PREFIX[${links.joinToString(",", transform = ::quote)}]"
+        val lines = clean.lineSequence().filterNot { it.startsWith(SOURCES_PREFIX) }.toList()
+        val headerEnd = lines.indexOfFirst { !it.trimStart().startsWith("#") && it.isNotBlank() }
+            .let { if (it < 0) lines.size else it }
+        val result = ArrayList<String>(lines.size + 1)
+        result.addAll(lines.subList(0, headerEnd))
+        result.add(sourcesLine)
+        result.addAll(lines.subList(headerEnd, lines.size))
+        return result.joinToString("\n")
+    }
+
+    fun encodeSourcesJson(sources: Map<String, String>): String =
+        "{" + sources.entries.joinToString(",") { (k, v) -> "${quote(k)}:${quote(v)}" } + "}"
+
+    fun parseSourcesJsonStrict(raw: String): LinkedHashMap<String, String> {
+        val text = raw.removePrefix("\uFEFF")
+        val len = text.length
+        var pos = 0
+        fun skipWs() {
+            while (pos < len && text[pos] in charArrayOf(' ', '\t', '\r', '\n')) pos++
+        }
+        fun parseString(): String {
+            if (pos >= len || text[pos] != '"') throw IllegalArgumentException("JSON string expected")
+            pos++
+            val sb = StringBuilder()
+            while (pos < len) {
+                val c = text[pos++]
+                when (c) {
+                    '"' -> return sb.toString()
+                    '\\' -> {
+                        if (pos >= len) throw IllegalArgumentException("Unterminated escape")
+                        when (val esc = text[pos++]) {
+                            '"' -> sb.append('"')
+                            '\\' -> sb.append('\\')
+                            '/' -> sb.append('/')
+                            'b' -> sb.append('\b')
+                            'f' -> sb.append('\u000C')
+                            'n' -> sb.append('\n')
+                            'r' -> sb.append('\r')
+                            't' -> sb.append('\t')
+                            'u' -> {
+                                if (pos + 4 > len) throw IllegalArgumentException("Invalid unicode escape")
+                                val hex = text.substring(pos, pos + 4)
+                                val code = hex.toIntOrNull(16)
+                                    ?: throw IllegalArgumentException("Invalid unicode escape")
+                                sb.append(code.toChar())
+                                pos += 4
+                            }
+                            else -> throw IllegalArgumentException("Invalid escape: \\$esc")
+                        }
+                    }
+                    else -> {
+                        if (c.code < 0x20) throw IllegalArgumentException("Unescaped control char")
+                        sb.append(c)
+                    }
+                }
+            }
+            throw IllegalArgumentException("Unterminated JSON string")
+        }
+        skipWs()
+        if (pos >= len || text[pos] != '{') throw IllegalArgumentException("JSON object expected")
+        pos++
+        val result = linkedMapOf<String, String>()
+        skipWs()
+        if (pos < len && text[pos] == '}') {
+            pos++
+            skipWs()
+            if (pos != len) throw IllegalArgumentException("Trailing JSON content")
+            return result
+        }
+        while (true) {
+            skipWs()
+            val key = parseString()
+            if (key.isBlank()) throw IllegalArgumentException("Blank cache key")
+            if (result.containsKey(key)) throw IllegalArgumentException("Duplicate cache key")
+            skipWs()
+            if (pos >= len || text[pos] != ':') throw IllegalArgumentException("Colon expected")
+            pos++
+            skipWs()
+            val value = parseString()
+            result[key] = value
+            skipWs()
+            if (pos >= len) throw IllegalArgumentException("Unterminated JSON object")
+            when (text[pos++]) {
+                ',' -> continue
+                '}' -> break
+                else -> throw IllegalArgumentException("Expected ',' or '}'")
+            }
+        }
+        skipWs()
+        if (pos != len) throw IllegalArgumentException("Trailing JSON content")
+        return result
+    }
+
+    fun decodeSourcesJson(raw: String): LinkedHashMap<String, String> = parseSourcesJsonStrict(raw)
+
+    fun readCacheState(file: java.io.File): CacheRead {
+        if (!file.exists()) return CacheRead(CacheStatus.MISSING)
+        if (!file.isFile) return CacheRead(CacheStatus.READ_ERROR)
+        val text = try {
+            file.readBytes().decodeToString(throwOnInvalidSequence = true)
+        } catch (_: java.nio.charset.CharacterCodingException) {
+            return CacheRead(CacheStatus.CORRUPTED)
+        } catch (_: Exception) {
+            return CacheRead(CacheStatus.READ_ERROR)
+        }
+        if (text.removePrefix("\uFEFF").trim().isEmpty()) {
+            return CacheRead(CacheStatus.CORRUPTED)
+        }
+        return try {
+            val parsed = parseSourcesJsonStrict(text)
+            if (parsed.isEmpty()) CacheRead(CacheStatus.EMPTY)
+            else CacheRead(CacheStatus.VALID, parsed)
+        } catch (_: Exception) {
+            CacheRead(CacheStatus.CORRUPTED)
+        }
+    }
+
+    private fun allocateUniqueNames(
+        entries: List<Pair<String, String>>,
+        blocked: Set<String>,
+    ): List<DisambiguatedAssignment> {
+        val claimed = HashSet<String>(entries.size * 2)
+        val assigned = arrayOfNulls<DisambiguatedAssignment>(entries.size)
+        for (i in entries.indices) {
+            val (canonical, rawName) = entries[i]
+            if (canonical !in blocked && canonical !in claimed) {
+                claimed.add(canonical)
+                assigned[i] = DisambiguatedAssignment(canonical, rawName, false)
+            }
+        }
+        for (i in entries.indices) {
+            if (assigned[i] != null) continue
+            val (canonical, rawName) = entries[i]
+            var suffix = 2
+            var candidate = "$canonical ($suffix)"
+            while (candidate in blocked || candidate in claimed) {
+                suffix++
+                candidate = "$canonical ($suffix)"
+            }
+            claimed.add(candidate)
+            assigned[i] = DisambiguatedAssignment(candidate, rawName, true)
+        }
+        return assigned.map { it!! }
+    }
+
+    private fun hasModernSuperscriptMultiPrefix(name: String): Boolean {
+        val caret = name.indexOf('^')
+        if (caret <= 0) return false
+        val digits = name.substring(0, caret).map { superscriptDigits.indexOf(it) }
+        if (digits.isEmpty() || digits.any { it < 0 }) return false
+        val number = digits.joinToString("").toIntOrNull() ?: return false
+        return number >= 2
+    }
+
+    fun resolveSources(
+        content: String?,
+        cache: CacheRead,
+        profileLinks: List<String>,
+        infos: Map<String, String> = emptyMap(),
+        websites: Map<String, String> = emptyMap(),
+    ): SourceResolution {
+        if (content.isNullOrBlank()) return SourceResolution.Resolved(emptyList())
+        val loader = Yaml(SafeConstructor(LoaderOptions().apply {
+            codePointLimit = 8 * 1024 * 1024
+            isAllowDuplicateKeys = false
+        }))
+        val clean = content.removePrefix("\uFEFF")
+        val parsed = runCatching { loader.load<Any>(clean) as? Map<*, *> }.getOrNull()
+            ?: return SourceResolution.Ambiguous("配置文件格式无效，无法确认节点来源；原配置已保留")
+        val manualPrefix = "# Mclash 手动节点: "
+        val manualComment = clean.lineSequence().firstOrNull { it.startsWith(manualPrefix) }
+        val manual = manualComment?.let {
+            runCatching { loader.load<List<String>>(it.removePrefix(manualPrefix)) }.getOrNull()
+        }.orEmpty().toSet()
+        val nonManual = (parsed["proxies"] as? List<*>).orEmpty()
+            .filterIsInstance<Map<*, *>>()
+            .mapNotNull { it["name"] as? String }
+            .filter { it !in manual }
+        if (nonManual.isEmpty()) return SourceResolution.Resolved(emptyList())
+
+        fun matchesCount(count: Int): Boolean {
+            if (count <= 0) return false
+            if (count == 1) return true
+            return nonManual.all { airportNodeOrigin(it, count) != null }
+        }
+
+        val embedded = readSourceLinks(clean)
+        if (embedded != null && matchesCount(embedded.size)) {
+            return SourceResolution.Resolved(embedded)
+        }
+        if (cache.status == CacheStatus.VALID && matchesCount(cache.sources.size)) {
+            return SourceResolution.Resolved(cache.sources.keys.toList())
+        }
+        if (cache.status == CacheStatus.CORRUPTED || cache.status == CacheStatus.READ_ERROR) {
+            return SourceResolution.Ambiguous("订阅缓存已损坏或无法读取，无法确认节点来源；请先更新全部订阅以重建缓存，原配置已保留")
+        }
+        if (profileLinks.size == 1) {
+            if (nonManual.any(::hasModernSuperscriptMultiPrefix)) {
+                return SourceResolution.Ambiguous("无法确认现有节点的订阅来源，请先更新全部订阅后再操作；原配置已保留")
+            }
+            return SourceResolution.Resolved(profileLinks)
+        }
+        if (profileLinks.size >= 2) {
+            val matchedIndices = nonManual.mapNotNull { airportNodeOrigin(it, profileLinks.size)?.first }
+            if (matchedIndices.size == nonManual.size &&
+                matchedIndices.toSet() == (0 until profileLinks.size).toSet()
+            ) {
+                return SourceResolution.Resolved(profileLinks)
+            }
+            val anyPrefixed = nonManual.any {
+                airportNodeOrigin(it, maxOf(profileLinks.size, 99)) != null
+            }
+            if (!anyPrefixed) {
+                val known = (infos.keys + websites.keys).filter { it in profileLinks }.distinct()
+                if (known.size == 1) return SourceResolution.Resolved(known)
+            }
+        }
+        return SourceResolution.Ambiguous("无法确认现有节点的订阅来源，请先更新全部订阅后再操作；原配置已保留")
+    }
 
     fun links(value: String): List<String> {
         val urls = value.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.distinct().toList()
@@ -44,7 +328,7 @@ internal object SubscriptionConfig {
         if (count == 1) name else (index + 1).toString()
             .map { superscriptDigits[it.digitToInt()] }.joinToString("") + "^" + name
 
-    private fun previousAirportNode(name: String, count: Int): Pair<Int, String>? {
+    fun airportNodeOrigin(name: String, count: Int): Pair<Int, String>? {
         if (count == 1) return 0 to name
         val caret = name.indexOf('^')
         if (caret > 0) {
@@ -60,28 +344,44 @@ internal object SubscriptionConfig {
     }
 
     private fun subscriptionRenames(
-        previous: List<*>, downloaded: List<*>, manual: Set<String>,
-        previousLinks: List<String>, links: List<String>,
+        previous: List<*>,
+        incomingByOrigin: Map<Pair<Int, String>, String>,
+        manual: Set<String>,
+        previousLinks: List<String>,
+        links: List<String>,
+        savedRawNames: Map<String, String>,
+        reused: MutableSet<String>,
     ): Map<String, String> {
         if (previousLinks.isEmpty() || links.isEmpty()) return emptyMap()
-        val downloadedNames = downloaded.filterIsInstance<Map<*, *>>().map { it["name"] }.toSet()
+        val incomingNames = incomingByOrigin.values.toSet()
         val newIndexes = links.withIndex().associate { it.value to it.index }
         return previous.filterIsInstance<Map<*, *>>().mapNotNull { node ->
             val name = node["name"] as? String ?: return@mapNotNull null
             if (name in manual) return@mapNotNull null
-            val (oldIndex, rawName) = previousAirportNode(name, previousLinks.size) ?: return@mapNotNull null
-            val newIndex = newIndexes[previousLinks[oldIndex]] ?: return@mapNotNull null
-            val renamed = airportNodeName(rawName, newIndex, links.size)
-            if (renamed != name && renamed in downloadedNames && renamed !in manual) name to renamed else null
+            val (oldIndex, parsedRaw) = airportNodeOrigin(name, previousLinks.size) ?: return@mapNotNull null
+            val rawName = savedRawNames[name] ?: parsedRaw
+            val newIndex = newIndexes[previousLinks[oldIndex]]
+            val renamed = newIndex?.let { incomingByOrigin[it to rawName] }
+            if (renamed == null) {
+                if (name in incomingNames) reused.add(name)
+                return@mapNotNull null
+            }
+            if (renamed != name && renamed !in manual) name to renamed else null
         }.toMap()
     }
 
-    private fun renameRuleTarget(rule: String, renames: Map<String, String>): String {
+    private fun renameRuleTarget(
+        rule: String, renames: Map<String, String>, reused: Set<String> = emptySet(),
+    ): String {
         val parts = rule.split(',').toMutableList()
         if (parts.size < 2 || parts.first().trim() == "SUB-RULE") return rule
         var target = parts.lastIndex
         while (target > 0 && parts[target].trim() in listOf("no-resolve", "src")) target--
-        val replacement = if (target > 0) renames[parts[target].trim()] else null
+        val policy = parts[target].trim()
+        require(target == 0 || policy !in reused) {
+            "规则引用的原节点 $policy 已移除，同名节点来源已变化，请先修改规则；原配置已保留"
+        }
+        val replacement = if (target > 0) renames[policy] else null
         if (replacement == null) return rule
         parts[target] = replacement
         return parts.joinToString(",")
@@ -149,15 +449,83 @@ internal object SubscriptionConfig {
         val manualComment = previousConfig?.lineSequence()?.firstOrNull { it.startsWith(manualPrefix) }
         val previous = previousConfig?.let { loader.load<Any>(it) } as? Map<*, *>
         val previousNodes = (previous?.get("proxies") as? List<*>).orEmpty()
-        val manualNames = if (retainExistingNodes) {
+        val importingLocal = retainExistingNodes && readSourceLinks(previousConfig) == null
+        val manualNames = if (importingLocal) {
             previousNodes.filterIsInstance<Map<*, *>>().mapNotNull { it["name"] as? String }
         } else manualComment?.let { loader.load<List<String>>(it.removePrefix(manualPrefix)) }.orEmpty()
-        val renames = subscriptionRenames(previousNodes, downloaded, manualNames.toSet(), previousLinks, links)
+        val manualNameSet = manualNames.toSet()
+        val templateConfig = if (importingLocal) emptyMap<String, Any?>()
+            else loader.load<Map<String, Any?>>(template)
+        val initialGroups = ((previous?.get("proxy-groups") ?: templateConfig["proxy-groups"]) as? List<*>)
+            .orEmpty().filterIsInstance<Map<*, *>>()
+        val downloadedRawNames = downloaded.filterIsInstance<Map<*, *>>().mapNotNull { it["name"] as? String }
+        val earlyReserved = BUILT_IN_POLICIES + initialGroups
+            .filterNot { previous == null && it["name"] in downloadedRawNames && isDisabledDefaultGroup(it) }
+            .mapNotNull { it["name"] as? String }
+        require(downloadedRawNames.none { it in earlyReserved }) { "订阅节点名称与默认策略冲突" }
+
+        val sourceCount = if (links.isEmpty()) 1 else links.size
+        val downloadedMaps = downloaded.map { node ->
+            require(node is Map<*, *>) { "订阅节点格式无效" }
+            val name = node["name"] as? String
+            require(!name.isNullOrBlank() && node["type"] is String) { "订阅节点缺少名称或类型" }
+            node
+        }
+        val origins = downloadedMaps.map { node ->
+            val name = node["name"] as String
+            if (sourceCount <= 1) 0 to name
+            else airportNodeOrigin(name, sourceCount) ?: (0 to name)
+        }
+        val assignments = allocateUniqueNames(
+            entries = downloadedMaps.indices.map { i -> (downloadedMaps[i]["name"] as String) to origins[i].second },
+            blocked = manualNameSet + earlyReserved,
+        )
+        val downloadedBatchRenames = linkedMapOf<String, String>()
+        val incomingByOrigin = linkedMapOf<Pair<Int, String>, String>()
+        val nextRawNames = linkedMapOf<String, String>()
+        for (i in downloadedMaps.indices) {
+            val originalDownloadedName = downloadedMaps[i]["name"] as String
+            val assignment = assignments[i]
+            if (assignment.targetName != originalDownloadedName) {
+                downloadedBatchRenames[originalDownloadedName] = assignment.targetName
+            }
+            incomingByOrigin[origins[i].first to origins[i].second] = assignment.targetName
+            if (assignment.disambiguated) {
+                nextRawNames[assignment.targetName] = assignment.rawName
+            }
+        }
+        val disambiguatedDownloaded = downloadedMaps.mapIndexed { i, node ->
+            val targetName = assignments[i].targetName
+            val upstream = node["dialer-proxy"] as? String
+            val nextUpstream = if (upstream != null) downloadedBatchRenames[upstream] ?: upstream else null
+            if (targetName == node["name"] && nextUpstream == upstream) {
+                node
+            } else {
+                linkedMapOf<String, Any?>().apply {
+                    node.forEach { (k, v) -> this[k as String] = v }
+                    this["name"] = targetName
+                    if (nextUpstream != null) this["dialer-proxy"] = nextUpstream
+                }
+            }
+        }
+
+        val savedRawNames = readRawNodeNames(previousConfig)
+        // Check original rule targets before renaming surviving nodes.
+        val reused = mutableSetOf<String>()
+        val renames = subscriptionRenames(
+            previousNodes,
+            incomingByOrigin,
+            manualNameSet,
+            previousLinks,
+            links,
+            savedRawNames,
+            reused,
+        )
         fun rename(value: Any?): Any? = if (value is String) renames[value] ?: value else value
         fun renameMembers(roles: Map<String, List<String>>) =
             roles.mapValues { (_, members) -> members.map { renames[it] ?: it } }
         val manual = previousNodes.filterIsInstance<Map<*, *>>()
-            .filter { it["name"] in manualNames }
+            .filter { it["name"] in manualNameSet }
             .map { node ->
                 val upstream = rename(node["dialer-proxy"])
                 if (upstream != node["dialer-proxy"]) node.toMutableMap().apply {
@@ -165,27 +533,26 @@ internal object SubscriptionConfig {
                 } else node
             }
         val retainedNames = manual.map { it["name"] }.toSet()
-        val nodes = manual + downloaded.filter { (it as? Map<*, *>)?.get("name") !in retainedNames }
+        val nodes = manual + disambiguatedDownloaded
         val names = nodes.map { node ->
-            require(node is Map<*, *>) { "订阅节点格式无效" }
             val name = node["name"] as? String
             require(!name.isNullOrBlank() && node["type"] is String) { "订阅节点缺少名称或类型" }
             name
         }
         require(names.distinct().size == names.size) { "订阅节点名称重复" }
         val missing = previousNodes.filterIsInstance<Map<*, *>>().map { rename(it["name"]) }.toSet() - names.toSet()
-        fun renameRules(rules: List<*>) = rules.map { if (it is String) renameRuleTarget(it, renames) else it }
-        val subRules = (previous?.get("sub-rules") as? Map<*, *>)?.mapValues { (_, rules) ->
-            if (rules is List<*>) renameRules(rules) else rules
-        }
-        val rules = (previous?.get("rules") as? List<*>)?.map { entry ->
+        fun renameRules(rules: List<*>) = rules.map { entry ->
             val disabled = disabledRuleText(entry)
             when {
-                entry is String -> renameRuleTarget(entry, renames)
-                disabled != null -> mapOf(DISABLED_RULE_KEY to renameRuleTarget(disabled, renames))
+                entry is String -> renameRuleTarget(entry, renames, reused)
+                disabled != null -> mapOf(DISABLED_RULE_KEY to renameRuleTarget(disabled, renames, reused))
                 else -> entry
             }
         }
+        val subRules = (previous?.get("sub-rules") as? Map<*, *>)?.mapValues { (_, rules) ->
+            if (rules is List<*>) renameRules(rules) else rules
+        }
+        val rules = (previous?.get("rules") as? List<*>)?.let(::renameRules)
         val savedRules = rules.orEmpty() + subRules?.values.orEmpty().flatMap { (it as? List<*>).orEmpty() }
         for (rule in savedRules.mapNotNull { it as? String ?: disabledRuleText(it)?.takeIf(::isMatchRule) }) {
             val parts = rule.split(',').map { it.trim() }
@@ -193,7 +560,7 @@ internal object SubscriptionConfig {
             val target = parts.dropLastWhile { it in listOf("no-resolve", "src") }.lastOrNull()
             require(target !in missing) { "节点 $target 已从订阅移除，但仍被规则引用，请先修改规则；原配置已保留" }
         }
-        val config = if (retainExistingNodes) linkedMapOf<String, Any?>()
+        val config = if (importingLocal) linkedMapOf<String, Any?>()
             else loader.load<Map<String, Any?>>(template).toMutableMap()
         previous?.forEach { (key, value) -> config[key as String] = value }
         if (previous != null && !previous.containsKey(DEFAULT_GROUPS_VERSION_KEY)) {
@@ -429,14 +796,20 @@ internal object SubscriptionConfig {
         } + "}\n" + numberedChains.entries.joinToString("") { (id, chains) ->
             (if (roleSets[id]?.containsKey("back") == true) "# Mclash 后置链路 $id: {" else "# Mclash 链式节点 $id: {") + chains.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}\n"
         }
-        val header = hostComment(host) + "\n" + setMetadata + (globalComment?.let { "$it\n" } ?: "") + filterPrefix + "{" + filters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}" +
+        val updatedGlobalMetadata = if (globalComment == null || globalRoles.isEmpty()) "" else
+            globalPrefix + "{" + globalRoles.entries.joinToString(",") { (role, members) ->
+                quote(role) + ":[" + members.joinToString(",", transform = ::quote) + "]"
+            } + "}\n"
+        val header = hostComment(host) + "\n" + setMetadata + updatedGlobalMetadata + filterPrefix + "{" + filters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}" +
             (if (ipFilters.isEmpty()) "" else "\n$ipPrefix{" +
                 ipFilters.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) } + "}") +
             (directComment?.let { "\n$it" } ?: "") +
             (rejectComment?.let { "\n$it" } ?: "") +
             (if (manualNames.isEmpty()) "" else "\n$manualPrefix[${manualNames.joinToString(",", transform = ::quote)}]") +
             (if (chainOverrides.isEmpty()) "" else "\n$chainPrefix{${chainOverrides.entries.joinToString(",") { quote(it.key) + ":" + quote(it.value) }}}") +
-            (if (chainGroups.isEmpty()) "" else "\n$chainGroupPrefix{${chainGroups.entries.joinToString(",") { quote(it.key) + ":[" + it.value.joinToString(",", transform = ::quote) + "]" }}}")
+            (if (chainGroups.isEmpty()) "" else "\n$chainGroupPrefix{${chainGroups.entries.joinToString(",") { quote(it.key) + ":[" + it.value.joinToString(",", transform = ::quote) + "]" }}}") +
+            (if (links.isEmpty()) "" else "\n$SOURCES_PREFIX[${links.joinToString(",", transform = ::quote)}]") +
+            (if (nextRawNames.isEmpty()) "" else "\n$RAW_NAMES_PREFIX${encodeSourcesJson(nextRawNames)}")
         return Yaml(DumperOptions().apply {
             defaultFlowStyle = DumperOptions.FlowStyle.BLOCK
         }).dump(config).let { "$header\n$it" }
@@ -455,5 +828,245 @@ internal object SubscriptionConfig {
             }
         }
         append('"')
+    }
+
+    fun reorderAirports(
+        content: String,
+        previousLinks: List<String>,
+        nextLinks: List<String>,
+    ): String {
+        if (previousLinks.isEmpty() || previousLinks.size != nextLinks.size) {
+            return content
+        }
+        val clean = content.removePrefix("\uFEFF")
+        val sourcesLine = "$SOURCES_PREFIX[${nextLinks.joinToString(",", transform = ::quote)}]"
+        if (previousLinks == nextLinks) {
+            return if (readSourceLinks(clean) == nextLinks) content else writeSourceLinks(clean, nextLinks)
+        }
+        val loader = Yaml(SafeConstructor(LoaderOptions().apply {
+            codePointLimit = 8 * 1024 * 1024
+            isAllowDuplicateKeys = false
+        }))
+        val parsed = loader.load<Any>(clean) as? Map<*, *>
+            ?: throw IllegalArgumentException("配置内容无效，无法调整机场顺序；原配置已保留")
+        val nodes = (parsed["proxies"] as? List<*>).orEmpty()
+        if (nodes.isEmpty()) return writeSourceLinks(clean, nextLinks)
+        val manualPrefix = "# Mclash 手动节点: "
+        val manualComment = clean.lineSequence().firstOrNull { it.startsWith(manualPrefix) }
+        val manual = manualComment?.let {
+            runCatching { loader.load<List<String>>(it.removePrefix(manualPrefix)) }.getOrNull()
+        }.orEmpty().toSet()
+        val savedRawNames = readRawNodeNames(clean)
+        val groupNames = (parsed["proxy-groups"] as? List<*>).orEmpty()
+            .filterIsInstance<Map<*, *>>()
+            .mapNotNull { it["name"] as? String }
+            .toSet()
+        val blocked = manual + BUILT_IN_POLICIES + groupNames
+        val newIndexes = nextLinks.withIndex().associate { it.value to it.index }
+
+        data class SubEntry(
+            val oldName: String,
+            val rawName: String,
+            val newBucket: Int,
+            val originalPos: Int,
+            val canonical: String,
+        )
+
+        val subEntries = mutableListOf<SubEntry>()
+        val nodeBucket = linkedMapOf<String, Int>()
+        for ((pos, raw) in nodes.withIndex()) {
+            val node = raw as? Map<*, *> ?: continue
+            val name = node["name"] as? String ?: continue
+            if (name in manual) continue
+            val origin = airportNodeOrigin(name, previousLinks.size)
+                ?: throw IllegalArgumentException("无法确认节点归属，请先更新全部订阅后再调整机场顺序；原配置已保留")
+            val newIndex = newIndexes[previousLinks[origin.first]]
+                ?: throw IllegalArgumentException("无法确认节点归属，请先更新全部订阅后再调整机场顺序；原配置已保留")
+            val rawName = savedRawNames[name] ?: origin.second
+            val canonical = airportNodeName(rawName, newIndex, nextLinks.size)
+            nodeBucket[name] = newIndex
+            subEntries.add(SubEntry(name, rawName, newIndex, pos, canonical))
+        }
+        if (subEntries.isEmpty()) return writeSourceLinks(clean, nextLinks)
+
+        val orderedSubs = subEntries.sortedWith(compareBy<SubEntry> { it.newBucket }.thenBy { it.originalPos })
+        val assignments = allocateUniqueNames(
+            entries = orderedSubs.map { it.canonical to it.rawName },
+            blocked = blocked,
+        )
+        val renames = linkedMapOf<String, String>()
+        val nextRawNames = linkedMapOf<String, String>()
+        val finalNamesCheck = HashSet<String>(nodes.size * 2)
+        for (raw in nodes) {
+            val name = (raw as? Map<*, *>)?.get("name") as? String ?: continue
+            if (name in manual) {
+                require(finalNamesCheck.add(name)) { "手动节点名称重复，无法调整机场顺序；原配置已保留" }
+            }
+        }
+        for (i in orderedSubs.indices) {
+            val entry = orderedSubs[i]
+            val assignment = assignments[i]
+            require(assignment.targetName !in blocked && finalNamesCheck.add(assignment.targetName)) {
+                "节点重命名冲突，无法安全调整机场顺序；原配置已保留"
+            }
+            if (assignment.targetName != entry.oldName) {
+                renames[entry.oldName] = assignment.targetName
+            }
+            if (assignment.disambiguated) {
+                nextRawNames[assignment.targetName] = assignment.rawName
+            }
+        }
+        fun rename(value: Any?): Any? = if (value is String) renames[value] ?: value else value
+        val config = linkedMapOf<String, Any?>()
+        parsed.forEach { (key, value) -> config[key as String] = value }
+
+        val manualNodes = mutableListOf<Map<String, Any?>>()
+        val buckets = Array(nextLinks.size) { mutableListOf<Map<String, Any?>>() }
+        for (raw in nodes) {
+            val node = raw as? Map<*, *> ?: continue
+            val name = node["name"] as? String ?: continue
+            val updated = linkedMapOf<String, Any?>()
+            node.forEach { (k, v) -> updated[k as String] = v }
+            if (name in manual) {
+                if (updated.containsKey("dialer-proxy")) {
+                    updated["dialer-proxy"] = rename(updated["dialer-proxy"])
+                }
+                manualNodes.add(updated)
+            } else {
+                updated["name"] = renames[name] ?: name
+                if (updated.containsKey("dialer-proxy")) {
+                    updated["dialer-proxy"] = rename(updated["dialer-proxy"])
+                }
+                buckets[nodeBucket[name]!!].add(updated)
+            }
+        }
+        config["proxies"] = manualNodes + buckets.flatMap { it }
+
+        val groups = (config["proxy-groups"] as? List<*>).orEmpty()
+        if (groups.isNotEmpty()) {
+            config["proxy-groups"] = groups.map { raw ->
+                val group = raw as? Map<*, *> ?: return@map raw
+                val updated = linkedMapOf<String, Any?>()
+                group.forEach { (k, v) -> updated[k as String] = v }
+                val members = updated["proxies"]
+                if (members is List<*>) {
+                    val renamedMembers = members.map(::rename).toMutableList()
+                    val slots = mutableListOf<Int>()
+                    val bucketed = mutableListOf<Triple<Int, Int, Any?>>()
+                    for (k in members.indices) {
+                        val rawMember = members[k] as? String
+                        val bucket = if (rawMember != null) nodeBucket[rawMember] else null
+                        if (bucket != null) {
+                            slots.add(k)
+                            bucketed.add(Triple(bucket, k, renamedMembers[k]))
+                        }
+                    }
+                    if (slots.size > 1) {
+                        bucketed.sortWith(compareBy<Triple<Int, Int, Any?>> { it.first }.thenBy { it.second })
+                        for (k in slots.indices) {
+                            renamedMembers[slots[k]] = bucketed[k].third
+                        }
+                    }
+                    updated["proxies"] = renamedMembers
+                }
+                if (updated.containsKey("dialer-proxy")) {
+                    updated["dialer-proxy"] = rename(updated["dialer-proxy"])
+                }
+                if (updated.containsKey(GROUP_CHAIN_UPSTREAM_KEY)) {
+                    updated[GROUP_CHAIN_UPSTREAM_KEY] = rename(updated[GROUP_CHAIN_UPSTREAM_KEY])
+                }
+                updated
+            }
+        }
+
+        fun renameRules(rules: List<*>) = rules.map { entry ->
+            val disabled = disabledRuleText(entry)
+            when {
+                entry is String -> renameRuleTarget(entry, renames)
+                disabled != null -> mapOf(DISABLED_RULE_KEY to renameRuleTarget(disabled, renames))
+                else -> entry
+            }
+        }
+        (config["rules"] as? List<*>)?.let { config["rules"] = renameRules(it) }
+        (config["sub-rules"] as? Map<*, *>)?.let { subRules ->
+            config["sub-rules"] = subRules.entries.associate { (k, v) ->
+                k to if (v is List<*>) renameRules(v) else v
+            }
+        }
+
+        val headerLines = clean.lineSequence().takeWhile { it.trimStart().startsWith("#") || it.isBlank() }.toList()
+            .dropLastWhile { it.isBlank() }
+            .filterNot { it.startsWith(SOURCES_PREFIX) || it.startsWith(RAW_NAMES_PREFIX) }
+        val updatedHeader = headerLines.map { line ->
+            when {
+                line.startsWith("# Mclash 全局链路: ") -> {
+                    val prefix = "# Mclash 全局链路: "
+                    runCatching {
+                        val roles = loader.load<Map<String, List<String>>>(line.removePrefix(prefix))
+                        prefix + "{" + roles.entries.joinToString(",") { (role, members) ->
+                            quote(role) + ":[" + members.joinToString(",") { quote(renames[it] ?: it) } + "]"
+                        } + "}"
+                    }.getOrDefault(line)
+                }
+                line.startsWith("# Mclash 链路设置: ") -> {
+                    val prefix = "# Mclash 链路设置: "
+                    runCatching {
+                        val sets = loader.load<Map<String, Map<String, List<String>>>>(line.removePrefix(prefix))
+                        prefix + "{" + sets.entries.joinToString(",") { (id, roles) ->
+                            quote(id) + ":{" + roles.entries.joinToString(",") { (role, members) ->
+                                quote(role) + ":[" + members.joinToString(",") { quote(renames[it] ?: it) } + "]"
+                            } + "}"
+                        } + "}"
+                    }.getOrDefault(line)
+                }
+                line.startsWith("# Mclash 链路代理组: ") -> {
+                    val prefix = "# Mclash 链路代理组: "
+                    runCatching {
+                        val map = loader.load<Map<String, List<String>>>(line.removePrefix(prefix))
+                        prefix + "{" + map.entries.joinToString(",") { (groupName, members) ->
+                            quote(groupName) + ":[" + members.joinToString(",") { quote(renames[it] ?: it) } + "]"
+                        } + "}"
+                    }.getOrDefault(line)
+                }
+                line.startsWith("# Mclash 节点链路: ") -> {
+                    val prefix = "# Mclash 节点链路: "
+                    runCatching {
+                        val map = loader.load<Map<String, String>>(line.removePrefix(prefix))
+                        prefix + "{" + map.entries.joinToString(",") { (k, v) ->
+                            quote(renames[k] ?: k) + ":" + quote(renames[v] ?: v)
+                        } + "}"
+                    }.getOrDefault(line)
+                }
+                line.startsWith("# Mclash 链式节点 ") ||
+                    line.startsWith("# Mclash 前置链路 ") ||
+                    line.startsWith("# Mclash 后置链路 ") ||
+                    line.startsWith("# Mclash 节点链路 ") -> {
+                    val colon = line.indexOf(": ")
+                    if (colon > 0) {
+                        val prefix = line.substring(0, colon + 2)
+                        runCatching {
+                            val map = loader.load<Map<String, String>>(line.substring(colon + 2))
+                            prefix + "{" + map.entries.joinToString(",") { (k, v) ->
+                                quote(renames[k] ?: k) + ":" + quote(renames[v] ?: v)
+                            } + "}"
+                        }.getOrDefault(line)
+                    } else line
+                }
+                else -> line
+            }
+        } + listOfNotNull(
+            sourcesLine,
+            if (nextRawNames.isEmpty()) null else "$RAW_NAMES_PREFIX${encodeSourcesJson(nextRawNames)}",
+        )
+        if ((config["proxy-groups"] as? List<*>).orEmpty().filterIsInstance<Map<*, *>>()
+                .any { GROUP_CHAIN_UPSTREAM_KEY in it }) {
+            val runtime = config.toMutableMap()
+            filterRuntimeGroups(runtime)
+            applyGroupProxyChains(runtime)
+        }
+        val dumped = Yaml(DumperOptions().apply {
+            defaultFlowStyle = DumperOptions.FlowStyle.BLOCK
+        }).dump(config)
+        return updatedHeader.joinToString("\n") + "\n" + dumped
     }
 }

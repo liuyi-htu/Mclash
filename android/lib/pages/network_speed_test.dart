@@ -605,6 +605,60 @@ Future<_IpInfo?> _probeSpeedExit(
   return path?.firstOrNull == 'DIRECT' ? null : domestic();
 }
 
+Future<({SinglePageExitInfo? domestic, SinglePageExitInfo? general})>
+    probeSinglePageExits({int? proxyPort, HttpClient? client}) async {
+  final owned = client == null;
+  final http =
+      client ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5));
+  http.findProxy =
+      (_) => proxyPort != null ? 'PROXY 127.0.0.1:$proxyPort' : 'DIRECT';
+  SinglePageExitInfo? toExit(_IpInfo info, int latencyMs) {
+    if (InternetAddress.tryParse(info.ip) == null) return null;
+    return SinglePageExitInfo(
+      latencyMs: latencyMs,
+      flag: info.flag,
+      locationZh: info.localizedLocation(english: false, showFlag: false),
+      locationEn: info.localizedLocation(english: true, showFlag: false),
+      ip: info.ip,
+    );
+  }
+
+  SinglePageExitInfo? domestic;
+  SinglePageExitInfo? general;
+  try {
+    await Future.wait([
+      () async {
+        try {
+          final watch = Stopwatch()..start();
+          final text = await _readNetworkText(
+            http,
+            'https://myip.ipip.net/json',
+            timeout: 4,
+          );
+          watch.stop();
+          final info = _parseDomesticSpeedExit(text);
+          if (info != null) domestic = toExit(info, watch.elapsedMilliseconds);
+        } catch (_) {}
+      }(),
+      () async {
+        try {
+          var latencyMs = 0;
+          final info = await _lookupExitInfo((url, {required timeout}) async {
+            final watch = Stopwatch()..start();
+            final body = await _readNetworkText(http, url, timeout: timeout);
+            latencyMs = watch.elapsedMilliseconds;
+            return body;
+          });
+          general = toExit(info, latencyMs);
+        } catch (_) {}
+      }(),
+    ]);
+    return (domestic: domestic, general: general);
+  } finally {
+    if (owned) http.close(force: true);
+  }
+}
+
 class NetworkSpeedTestController extends ChangeNotifier
     with WidgetsBindingObserver {
   NetworkSpeedTestController(

@@ -130,6 +130,7 @@ internal class ConfigStore(private val context: Context) {
                 "subscriptionResolveDomains" to profile.subscriptionResolveDomains,
                 "subscriptionInfos" to profile.subscriptionInfos,
                 "subscriptionWebsites" to profile.subscriptionWebsites,
+                "subscriptionSources" to listSubscriptionSources(profile),
                 "active" to (profile.id == activeId),
                 "exists" to profileFile(profile.id).isFile,
             )
@@ -253,11 +254,89 @@ internal class ConfigStore(private val context: Context) {
         )
         profiles[index] = updated
         if (convertingLocal) {
-            writeConfigAndProfiles(id, getContent(id).toByteArray(Charsets.UTF_8), profiles, emptyMap())
+            val local = SubscriptionConfig.markLocalNodes(getContent(id)).toByteArray(Charsets.UTF_8)
+            validateYaml(local, "配置")
+            writeConfigAndProfiles(id, local, profiles, emptyMap())
+        } else if (order != null && next != links && profileFile(id).isFile) {
+            val existing = getContent(id)
+            val cacheRead = readSubscriptionCacheState(id)
+            val resolved = SubscriptionConfig.resolveSources(
+                existing,
+                cacheRead,
+                links,
+                infos = profile.subscriptionInfos,
+                websites = profile.subscriptionWebsites,
+            )
+            val actualSources = when (resolved) {
+                is SubscriptionConfig.SourceResolution.Resolved -> resolved.links
+                is SubscriptionConfig.SourceResolution.Ambiguous -> throw IllegalStateException(resolved.message)
+            }
+            if (actualSources.isEmpty()) {
+                writeProfiles(profiles)
+            } else {
+                val nextSources = next.filter { it in actualSources } +
+                    actualSources.filter { it !in next }
+                val reorderedContent = SubscriptionConfig.reorderAirports(existing, actualSources, nextSources)
+                val reorderedBytes = reorderedContent.toByteArray(Charsets.UTF_8)
+                validateYaml(reorderedBytes, "配置")
+                val reorderedSources = if (cacheRead.status != SubscriptionConfig.CacheStatus.VALID) null else linkedMapOf<String, String>().apply {
+                    for (link in nextSources) {
+                        cacheRead.sources[link]?.let { put(link, it) }
+                    }
+                    for ((link, body) in cacheRead.sources) {
+                        putIfAbsent(link, body)
+                    }
+                }
+                writeConfigAndProfiles(
+                    id,
+                    reorderedBytes,
+                    profiles,
+                    reorderedSources,
+                )
+            }
         } else {
-            writeProfiles(profiles)
+            val linksChanged = next != links
+            val existing = if (linksChanged && profileFile(id).isFile) runCatching { getContent(id) }.getOrNull() else null
+            var stampedBytes: ByteArray? = null
+            if (existing != null && SubscriptionConfig.readSourceLinks(existing) == null) {
+                val cacheRead = readSubscriptionCacheState(id)
+                val resolved = SubscriptionConfig.resolveSources(
+                    existing,
+                    cacheRead,
+                    links,
+                    infos = profile.subscriptionInfos,
+                    websites = profile.subscriptionWebsites,
+                )
+                if (resolved is SubscriptionConfig.SourceResolution.Resolved && resolved.links.isNotEmpty()) {
+                    val stamped = SubscriptionConfig.writeSourceLinks(existing, resolved.links)
+                    val candidate = stamped.toByteArray(Charsets.UTF_8)
+                    validateYaml(candidate, "配置")
+                    stampedBytes = candidate
+                }
+            }
+            if (stampedBytes != null) {
+                writeConfigAndProfiles(id, stampedBytes, profiles, null)
+            } else {
+                writeProfiles(profiles)
+            }
         }
         return updated
+    }
+
+    private fun readSubscriptionCacheState(id: String): SubscriptionConfig.CacheRead =
+        SubscriptionConfig.readCacheState(subscriptionCacheFile(id))
+
+    private fun listSubscriptionSources(profile: ConfigProfile): List<String> {
+        if (profile.type != TYPE_SUBSCRIPTION) return emptyList()
+        val file = profileFile(profile.id)
+        val embedded = if (file.isFile && file.length() <= MAX_CONFIG_BYTES) {
+            runCatching { SubscriptionConfig.readSourceLinks(file.readText(Charsets.UTF_8)) }.getOrNull()
+        } else null
+        if (!embedded.isNullOrEmpty()) return embedded
+        val cacheRead = readSubscriptionCacheState(profile.id)
+        return if (cacheRead.status == SubscriptionConfig.CacheStatus.VALID) {
+            cacheRead.sources.keys.toList()
+        } else emptyList()
     }
 
     @Synchronized
@@ -267,20 +346,50 @@ internal class ConfigStore(private val context: Context) {
         require(index >= 0) { "找不到订阅配置" }
         val profile = profiles[index]
         require(profile.type == TYPE_SUBSCRIPTION) { "这不是订阅配置" }
-        val cache = subscriptionCacheFile(id)
-        val cachedSources = if (cache.isFile) {
-            val json = JSONObject(cache.readText(Charsets.UTF_8))
-            json.keys().asSequence().associateWith { json.getString(it) }
-        } else emptyMap()
+        val rawUrl = profile.url ?: error("订阅链接不存在")
+        val profileLinks = SubscriptionConfig.links(rawUrl)
+        val cacheRead = readSubscriptionCacheState(id)
+        val existingContent = profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8)
+        val partialRefresh = url != null && profileLinks.size > 1
+        val resolvedSources = SubscriptionConfig.resolveSources(
+            existingContent,
+            cacheRead,
+            profileLinks,
+            infos = profile.subscriptionInfos,
+            websites = profile.subscriptionWebsites,
+        )
+        if (partialRefresh) {
+            if (cacheRead.status == SubscriptionConfig.CacheStatus.CORRUPTED ||
+                cacheRead.status == SubscriptionConfig.CacheStatus.READ_ERROR
+            ) {
+                error("订阅缓存已损坏或无法读取，无法单独更新单个机场；请先更新全部订阅以重建缓存，原配置已保留")
+            }
+            if (resolvedSources is SubscriptionConfig.SourceResolution.Ambiguous) {
+                error(resolvedSources.message)
+            }
+            val activeSources = (resolvedSources as SubscriptionConfig.SourceResolution.Resolved).links
+            val missingOtherCache = profileLinks.any { other ->
+                other != url && other in activeSources && !cacheRead.sources.containsKey(other)
+            }
+            if (missingOtherCache) {
+                error("其他机场缺少订阅缓存，无法单独更新此机场；请先更新全部订阅，原配置已保留")
+            }
+        }
+        val cachedSources = if (cacheRead.status == SubscriptionConfig.CacheStatus.VALID) {
+            cacheRead.sources
+        } else linkedMapOf()
+        val previousLinks = when (resolvedSources) {
+            is SubscriptionConfig.SourceResolution.Resolved -> resolvedSources.links
+            is SubscriptionConfig.SourceResolution.Ambiguous ->
+                SubscriptionConfig.readSourceLinks(existingContent).orEmpty()
+        }
         val download = downloadSubscription(
-            profile.url ?: error("订阅链接不存在"),
-            profileFile(id).takeIf(File::isFile)?.readText(Charsets.UTF_8),
+            rawUrl,
+            existingContent,
             url, cachedSources, profile.subscriptionInfos, resolveDomains = profile.subscriptionResolveDomains,
-            previousLinks = cachedSources.keys.toList().ifEmpty {
-                SubscriptionConfig.links(profile.url ?: error("订阅链接不存在"))
-            },
+            previousLinks = previousLinks,
             cachedWebsites = profile.subscriptionWebsites,
-            retainExistingNodes = cache.isFile && cachedSources.isEmpty(),
+            retainExistingNodes = cacheRead.status == SubscriptionConfig.CacheStatus.EMPTY,
         )
         val updated = profile.copy(updatedAt = System.currentTimeMillis(), subscriptionUserInfo = download.userInfo, subscriptionInfos = download.userInfos,
             subscriptionWebsites = download.websites)
@@ -494,7 +603,7 @@ internal class ConfigStore(private val context: Context) {
         val target = profileFile(id)
         val oldBytes = target.takeIf(File::isFile)?.readBytes()
         val cache = subscriptionCacheFile(id)
-        val oldCache = if (sources != null) cache.takeIf(File::isFile)?.readBytes() else null
+        val oldCache = if (sources != null && cache.exists()) cache.readBytes() else null
         val runtime = UnifiedProxy.runtimeFile(context, "runtime.yaml", preferences.transport != "vpn")
         val syncRuntime = preferences.activeConfigId == id && !UnifiedProxy.vpnActive && !UnifiedProxy.rootActive
         val oldRuntime = if (syncRuntime) runtime.takeIf(File::isFile)?.readBytes() else null
@@ -504,7 +613,12 @@ internal class ConfigStore(private val context: Context) {
                 val generated = UnifiedProxy.previewConfig(context, target).toByteArray(Charsets.UTF_8)
                 writeAtomically(runtime, generated)
             }
-            if (sources != null) writeAtomically(cache, JSONObject(sources).toString().toByteArray(Charsets.UTF_8))
+            if (sources != null) {
+                writeAtomically(
+                    cache,
+                    SubscriptionConfig.encodeSourcesJson(sources).toByteArray(Charsets.UTF_8),
+                )
+            }
             writeProfiles(profiles)
         } catch (error: Throwable) {
             if (sources != null) {

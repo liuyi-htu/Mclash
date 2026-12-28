@@ -176,7 +176,7 @@ void main() {
     final controller = AppearanceController(fileProvider: () async => file);
     addTearDown(controller.dispose);
     await controller.load();
-    expect(controller.style, InterfaceStyle.mclash);
+    expect(controller.style, InterfaceStyle.singlePage);
     expect(controller.translucentBars, isTrue);
     controller.preview(
         color: const Color(0xFF26745A),
@@ -195,13 +195,13 @@ void main() {
     expect(reopened.style, InterfaceStyle.mclash);
     expect(reopened.themeFor(Brightness.light).colorScheme.primary,
         const Color(0xFF26745A));
-    reopened.preview(style: InterfaceStyle.material);
+    reopened.preview(style: InterfaceStyle.singlePage);
     expect(reopened.themeFor(Brightness.light).colorScheme.primary,
         const Color(0xFF26745A));
     await reopened.setTranslucentBars(false);
     await reopened.setLanguage(InterfaceLanguage.english);
     await controller.load();
-    expect(controller.style, InterfaceStyle.material);
+    expect(controller.style, InterfaceStyle.singlePage);
     expect(controller.translucentBars, isFalse);
     expect(controller.language, InterfaceLanguage.english);
   });
@@ -251,7 +251,7 @@ void main() {
     addTearDown(controller.dispose);
     await controller.load();
     expect(controller.colorMode, ThemeColorMode.custom);
-    expect(controller.style, InterfaceStyle.mclash);
+    expect(controller.style, InterfaceStyle.singlePage);
     expect(controller.translucentBars, isTrue);
     controller.preview(colorMode: ThemeColorMode.system);
     await controller.save();
@@ -269,7 +269,7 @@ void main() {
       (tester) async {
     final controller = AppearanceController();
     addTearDown(controller.dispose);
-    controller.preview(style: InterfaceStyle.material);
+    controller.preview(style: InterfaceStyle.singlePage);
     final channel = AppearanceController.systemColorChannel;
     final messenger = tester.binding.defaultBinaryMessenger;
     int? accent = 0xFF34895E;
@@ -314,7 +314,7 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final controller = _RecordingController()
-      ..preview(style: InterfaceStyle.material);
+      ..preview(style: InterfaceStyle.singlePage);
     addTearDown(controller.dispose);
     await tester.pumpWidget(AppearanceScope(
         controller: controller,
@@ -414,14 +414,15 @@ void main() {
     await tester.tap(styleMenu);
     await tester.pumpAndSettle();
     final currentStyle = find.byKey(const ValueKey(InterfaceStyle.mclash));
-    expect(find.byKey(const ValueKey(InterfaceStyle.material)), findsOneWidget);
+    expect(
+        find.byKey(const ValueKey(InterfaceStyle.singlePage)), findsOneWidget);
     expect(
         find.descendant(
             of: currentStyle, matching: find.byIcon(Icons.check_rounded)),
         findsOneWidget);
-    await tester.tap(find.byKey(const ValueKey(InterfaceStyle.material)));
+    await tester.tap(find.byKey(const ValueKey(InterfaceStyle.singlePage)));
     await tester.pumpAndSettle();
-    expect(controller.savedStyle, InterfaceStyle.material);
+    expect(controller.savedStyle, InterfaceStyle.singlePage);
     expect(controller.themeMode, ThemeMode.dark);
 
     await tester.tap(colorEntry);
@@ -473,7 +474,7 @@ void main() {
     }
   });
 
-  testWidgets('Mclash and Material 3 share the page title size',
+  testWidgets('Mclash and SinglePage share the page title size rules',
       (tester) async {
     tester.view.physicalSize = const Size(390, 850);
     tester.view.devicePixelRatio = 1;
@@ -489,7 +490,7 @@ void main() {
       await tester.pumpAndSettle();
       final title =
           tester.widget<Text>(find.byKey(const ValueKey('pulse-page-title')));
-      expect(title.style!.fontSize, style == InterfaceStyle.material ? 22 : 23);
+      expect(title.style!.fontSize, 23);
     }
   });
 }

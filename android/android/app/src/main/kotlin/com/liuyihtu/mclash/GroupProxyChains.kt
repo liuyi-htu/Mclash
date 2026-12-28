@@ -66,7 +66,8 @@ private class GroupChainConfig(
                 "name" to "GLOBAL",
                 "type" to "select",
                 "proxies" to (listOf("DIRECT", "REJECT") +
-                    nodes.filterValues { it["type"] !in setOf("pass", "pass-rule") }.keys + groups.keys),
+                    nodes.filterValues { it["type"] !in setOf("pass", "pass-rule") }.keys +
+                    groups.keys),
             )
         }
         val effectiveNodes = nodes + addedNodes

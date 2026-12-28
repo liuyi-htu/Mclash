@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/shared/app_appearance.dart';
-import 'package:mclash/shared/add_action_button.dart';
 import 'package:mclash/shared/add_node_page.dart';
 import 'package:mclash/shared/dialog_typography.dart';
 import 'package:mclash/shared/management_style.dart';
@@ -62,14 +61,21 @@ void main() {
           ),
           child: child!,
         ),
-        home: AddNodePage(
-          nodes: const [],
-          onDelete: (_) async => [],
-          onSave: (_) async =>
-              throw const FormatException('节点链接无效，请检查协议、地址和端口后重新粘贴完整的节点链接。'),
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showAddNodeDialog(
+                context,
+                onSave: (_) async => throw const FormatException(
+                    '节点链接无效，请检查协议、地址和端口后重新粘贴完整的节点链接。'),
+                onManual: () {},
+              ),
+              child: const Text('打开'),
+            ),
+          ),
         ),
       ));
-      await tester.tap(find.byTooltip('添加节点'));
+      await tester.tap(find.text('打开'));
       await tester.pumpAndSettle();
       final dialog = tester.widget<AlertDialog>(find.byType(AlertDialog));
       expect(dialog.titleTextStyle!.fontSize, 18);
@@ -126,25 +132,27 @@ void main() {
     }
   });
 
-  testWidgets(
-      'node page adds through its floating button and refreshes its list',
+  testWidgets('add-node dialog validates errors and closes after saving',
       (tester) async {
+    String? savedLink;
     await tester.pumpWidget(MaterialApp(
-      home: AddNodePage(
-        nodes: const [],
-        onSave: (link) async {
-          if (link != 'valid') throw const FormatException('节点链接无效');
-          return ['新节点'];
-        },
-        onDelete: (name) async => [],
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAddNodeDialog(
+              context,
+              onSave: (link) async {
+                if (link != 'valid') throw const FormatException('节点链接无效');
+                savedLink = link;
+              },
+              onManual: () {},
+            ),
+            child: const Text('打开'),
+          ),
+        ),
       ),
     ));
-    expect(find.text('添加节点（0）'), findsOneWidget);
-    expect(find.byType(TextField), findsNothing);
-    final position = tester.getCenter(find.byType(AddActionButton));
-    expect(position.dx, greaterThan(700));
-    expect(position.dy, greaterThan(400));
-    await tester.tap(find.byTooltip('添加节点'));
+    await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'bad');
     await tester.tap(find.text('保存'));
@@ -154,12 +162,7 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('新节点'), findsOneWidget);
-    expect(find.text('添加节点（1）'), findsOneWidget);
-    await tester.tap(find.byTooltip('删除手动节点'));
-    await tester.pumpAndSettle();
-    expect(find.text('暂无手动节点'), findsOneWidget);
-    expect(find.text('添加节点（0）'), findsOneWidget);
+    expect(savedLink, 'valid');
     expect(tester.takeException(), isNull);
   });
 }

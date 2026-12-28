@@ -143,14 +143,24 @@ name: Custom
       'file fills editor and batch saves through existing node workflow',
       (tester) async {
     const snippet = '- {name: A, type: direct}\n- {name: B, type: dns}';
+    List<String> saved = const [];
     await tester.pumpWidget(MaterialApp(
-        home: AddNodePage(
-      nodes: const [],
-      onDelete: (_) async => [],
-      onReadFile: () async => snippet,
-      onSave: (value) async => savedManualNodeNames(addNodeLink(base, value)),
-    )));
-    await tester.tap(find.byTooltip('添加节点'));
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAddNodeDialog(
+              context,
+              onReadFile: () async => snippet,
+              onSave: (value) async {
+                saved = savedManualNodeNames(addNodeLink(base, value));
+              },
+            ),
+            child: const Text('打开'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('文件'));
     await tester.pumpAndSettle();
@@ -158,21 +168,26 @@ name: Custom
         snippet);
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
-    expect(find.text('添加节点（2）'), findsOneWidget);
-    expect(find.text('A'), findsOneWidget);
-    expect(find.text('B'), findsOneWidget);
+    expect(saved, ['A', 'B']);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets('cancelled file picker preserves pasted text', (tester) async {
     await tester.pumpWidget(MaterialApp(
-        home: AddNodePage(
-      nodes: const [],
-      onDelete: (_) async => [],
-      onSave: (_) async => [],
-      onReadFile: () async => null,
-    )));
-    await tester.tap(find.byTooltip('添加节点'));
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAddNodeDialog(
+              context,
+              onSave: (_) async {},
+              onReadFile: () async => null,
+            ),
+            child: const Text('打开'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'name: A\ntype: direct');
     await tester.tap(find.text('文件'));

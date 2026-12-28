@@ -27,6 +27,8 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - android/app/src/main/res/mipmap-xhdpi/ic_launcher.png
   fonts:
     - family: CountryFlags
       fonts:

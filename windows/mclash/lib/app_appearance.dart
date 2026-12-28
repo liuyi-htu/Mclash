@@ -10,7 +10,7 @@ import 'package:flutter/material.dart';
 
 enum ThemeColorMode { system, custom }
 
-enum InterfaceStyle { mclash, material }
+enum InterfaceStyle { mclash, singlePage }
 
 const _materialCardRadius = 20.0;
 
@@ -19,7 +19,7 @@ ThemeData buildPulseTheme(
   Brightness brightness, {
   Color? seedColor,
   bool systemColor = false,
-  InterfaceStyle style = InterfaceStyle.material,
+  InterfaceStyle style = InterfaceStyle.singlePage,
   bool translucentBars = false,
 }) {
   final dark = brightness == Brightness.dark;
@@ -63,16 +63,13 @@ ThemeData buildPulseTheme(
   );
   final base = ThemeData(
       useMaterial3: true,
-      extensions: [
-        InterfaceTheme(mclash: style == InterfaceStyle.mclash),
+      extensions: const [
+        InterfaceTheme(mclash: true),
       ],
       colorScheme: colors,
       fontFamily: fontFamily,
       fontFamilyFallback:
           Platform.isWindows ? const ['Microsoft YaHei UI'] : null);
-  if (style == InterfaceStyle.material) {
-    return base.copyWith(scaffoldBackgroundColor: colors.surface);
-  }
   return base.copyWith(
     scaffoldBackgroundColor: colors.surface,
     textTheme: base.textTheme.copyWith(
@@ -230,7 +227,7 @@ class AppearanceController extends ChangeNotifier {
   Color color = defaultColor;
   static const defaultColorMode = ThemeColorMode.system;
   ThemeColorMode colorMode = defaultColorMode;
-  static const defaultStyle = InterfaceStyle.mclash;
+  static const defaultStyle = InterfaceStyle.singlePage;
   static const defaultTranslucentBars = true;
   InterfaceStyle style = defaultStyle;
   Color? _systemColor;
@@ -260,8 +257,7 @@ class AppearanceController extends ChangeNotifier {
     final next = argb == null ? null : Color(argb);
     if (_systemColor == next) return;
     _systemColor = next;
-    if (colorMode == ThemeColorMode.system &&
-        style == InterfaceStyle.material) {
+    if (colorMode == ThemeColorMode.system) {
       notifyListeners();
     }
   }
@@ -459,8 +455,8 @@ class AppearanceTextScaler extends TextScaler {
 }
 
 const _interfaceStyles = {
-  InterfaceStyle.mclash: 'Mclash',
-  InterfaceStyle.material: 'Material',
+  InterfaceStyle.singlePage: 'Mclash',
+  InterfaceStyle.mclash: 'Mclash Pro',
 };
 
 const _displayModes = {
@@ -752,7 +748,7 @@ class _ThemeSettingsSheet extends StatelessWidget {
                 save();
               },
             ),
-            if (controller.style != InterfaceStyle.material) ...[
+            if (controller.style == InterfaceStyle.mclash)
               SwitchListTile.adaptive(
                 key: const ValueKey('floating-bottom-bar'),
                 contentPadding: EdgeInsets.zero,
@@ -772,26 +768,25 @@ class _ThemeSettingsSheet extends StatelessWidget {
                         }
                       },
               ),
-              SwitchListTile.adaptive(
-                key: const ValueKey('translucent-bars'),
-                contentPadding: EdgeInsets.zero,
-                title: const UiText('玻璃效果'),
-                value: controller.translucentBars,
-                onChanged: controller.savingTranslucentBars
-                    ? null
-                    : (value) async {
-                        try {
-                          await controller.setTranslucentBars(value);
-                        } catch (_) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
-                                    content: UiText('主题设置保存失败，请重试')));
-                          }
+            SwitchListTile.adaptive(
+              key: const ValueKey('translucent-bars'),
+              contentPadding: EdgeInsets.zero,
+              title: const UiText('玻璃效果'),
+              value: controller.translucentBars,
+              onChanged: controller.savingTranslucentBars
+                  ? null
+                  : (value) async {
+                      try {
+                        await controller.setTranslucentBars(value);
+                      } catch (_) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: UiText('主题设置保存失败，请重试')));
                         }
-                      },
-              ),
-            ],
+                      }
+                    },
+            ),
             const SizedBox(height: 12),
             const UiText('主题颜色'),
             const SizedBox(height: 6),
@@ -868,24 +863,30 @@ class SettingsCard extends StatelessWidget {
       required this.title,
       this.subtitle,
       this.onTap,
-      this.readOnly = false});
+      this.readOnly = false,
+      this.destructive = false});
   final IconData icon;
   final String title;
   final String? subtitle;
   final VoidCallback? onTap;
   final bool readOnly;
+  final bool destructive;
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final grouped =
         context.dependOnInheritedWidgetOfExactType<_PulseSettingsScope>() !=
             null;
+    final destructiveColor = destructive ? colors.error : null;
     if (InterfaceTheme.isStandard(context)) {
       final tile = ListTile(
-        leading: Icon(icon),
+        leading: Icon(icon, color: destructiveColor),
         title: UiText(title,
             maxLines: grouped ? 1 : null,
-            overflow: grouped ? TextOverflow.ellipsis : null),
+            overflow: grouped ? TextOverflow.ellipsis : null,
+            style: destructiveColor == null
+                ? null
+                : TextStyle(color: destructiveColor)),
         subtitle: subtitle == null
             ? null
             : UiText(subtitle!,
@@ -912,7 +913,10 @@ class SettingsCard extends StatelessWidget {
               Expanded(
                 child: UiText(title,
                     maxLines: grouped ? 1 : null,
-                    overflow: grouped ? TextOverflow.ellipsis : null),
+                    overflow: grouped ? TextOverflow.ellipsis : null,
+                    style: destructiveColor == null
+                        ? null
+                        : TextStyle(color: destructiveColor)),
               ),
               if (subtitle != null) ...[
                 const SizedBox(width: 10),

@@ -30,12 +30,14 @@ class ManualNodeDialog extends StatefulWidget {
     required this.host,
     required this.onSave,
     this.canEdit,
+    this.lockName = false,
   });
 
   final Map<String, dynamic>? original;
   final String host;
   final Future<void> Function(Map<String, dynamic>) onSave;
   final bool Function(BuildContext)? canEdit;
+  final bool lockName;
 
   @override
   State<ManualNodeDialog> createState() => _ManualNodeDialogState();
@@ -125,32 +127,44 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
     });
   }
 
+  static const _vmessCiphers = [
+    'auto',
+    'aes-128-gcm',
+    'chacha20-poly1305',
+    'none',
+    'zero',
+  ];
+
+  static const _ssCiphers = [
+    'aes-128-gcm',
+    'aes-256-gcm',
+    'chacha20-ietf-poly1305',
+    '2022-blake3-aes-128-gcm',
+    '2022-blake3-aes-256-gcm',
+    '2022-blake3-chacha20-poly1305',
+    'none',
+  ];
+
   List<String> get _connectionOrder => [
         'name',
         'server',
         'port',
         ...switch (_type) {
-          'vmess' => ['uuid', 'alterId', 'cipher', 'smux.enabled'],
-          'ss' => ['password', 'cipher', 'udp-over-tcp', 'smux.enabled'],
-          'socks5' || 'http' => ['username', 'password', 'headers'],
-          'vless' => ['uuid', 'flow', 'encryption', 'smux.enabled'],
-          'trojan' => ['password', 'smux.enabled'],
-          'hysteria2' => [
+          'vmess' => ['uuid', 'alterId', 'cipher'],
+          'vless' => ['uuid', 'flow', 'encryption'],
+          'trojan' => ['password'],
+          'ss' => ['password', 'cipher'],
+          'ssr' => [
               'password',
+              'cipher',
+              'protocol',
+              'protocol-param',
               'obfs',
-              'obfs-password',
-              'obfs-min-packet-size',
-              'obfs-max-packet-size',
-              'realm-opts.enable',
-              'realm-opts.server-url',
-              'realm-opts.token',
-              'realm-opts.realm-id',
-              'realm-opts.stun-servers',
-              'ports',
-              'hop-interval',
-              'up',
-              'down',
+              'obfs-param',
             ],
+          'socks5' || 'http' => ['username', 'password'],
+          'hysteria2' => ['password', 'obfs', 'obfs-password', 'up', 'down'],
+          'hysteria' => ['protocol', 'auth-str', 'obfs', 'up', 'down'],
           'tuic' => ['uuid', 'password', 'congestion-controller'],
           'wireguard' => [
               'private-key',
@@ -164,38 +178,100 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
             ],
           'anytls' => ['password'],
           'masque' => ['uri', 'private-key', 'public-key', 'ip', 'ipv6'],
+          'snell' => ['psk', 'version', 'obfs-opts.mode', 'obfs-opts.host'],
+          'shadowquic' => ['username', 'password', 'congestion-controller'],
+          'gost-relay' => ['username', 'password', 'ws'],
+          'ssh' => [
+              'username',
+              'password',
+              'private-key',
+              'private-key-passphrase',
+            ],
+          'mieru' => [
+              'port-range',
+              'transport',
+              'username',
+              'password',
+              'multiplexing',
+            ],
+          'sudoku' => ['key', 'aead-method', 'table-type'],
+          'trusttunnel' => ['username', 'password'],
+          'openvpn' => [
+              'proto',
+              'cipher',
+              'username',
+              'password',
+              'ca',
+              'cert',
+              'key',
+            ],
+          'tailscale' => ['hostname', 'auth-key', 'control-url', 'exit-node'],
+          'zerotier' => ['network', 'identity-secret', 'planet'],
+          'easytier' => [
+              'network-name',
+              'network-secret',
+              'hostname',
+              'ipv4',
+              'peers',
+            ],
           _ => <String>[],
         },
       ];
 
-  List<String> get _transportSecurityOrder => [
-        ...switch (_network) {
-          'http' => ['http-opts.headers.host', 'http-opts.path'],
-          'ws' => ['ws-opts.headers.host', 'ws-opts.path'],
-          'h2' => ['h2-opts.host', 'h2-opts.path'],
-          'grpc' => ['grpc-opts.grpc-service-name'],
-          'kcp' || 'mkcp' => [
-              'mkcp-opts.header',
-              'mkcp-opts.mtu',
-              'mkcp-opts.seed'
-            ],
-          'xhttp' => ['xhttp-opts.mode', 'xhttp-opts.host', 'xhttp-opts.path'],
-          _ => <String>[],
-        },
-        'tls',
-        'servername',
-        'sni',
-        'client-fingerprint',
-        'alpn',
-        'skip-cert-verify',
-        'ech-opts.enable',
-        'ech-opts.config',
-        'name-cert-verify',
-        'fingerprint',
-        'certificate',
-        'reality-opts.public-key',
-        'reality-opts.short-id',
-      ];
+  List<String> get _transportOrder => switch (_network) {
+        'http' => ['http-opts.headers.host', 'http-opts.path'],
+        'ws' => ['ws-opts.headers.host', 'ws-opts.path'],
+        'h2' => ['h2-opts.host', 'h2-opts.path'],
+        'grpc' => ['grpc-opts.grpc-service-name'],
+        'kcp' || 'mkcp' => [
+            'mkcp-opts.header',
+            'mkcp-opts.mtu',
+            'mkcp-opts.seed',
+          ],
+        'xhttp' => ['xhttp-opts.mode', 'xhttp-opts.host', 'xhttp-opts.path'],
+        _ => const <String>[],
+      };
+
+  bool _isTlsFlagEnabled(Map source) {
+    final drafted = _draft[jsonEncode(['tls'])];
+    if (drafted != null) return drafted == 'true';
+    return source['tls'] == true;
+  }
+
+  List<String> _securityOrder(String mode, Map source, List<_Field> fields) {
+    if (_usesSecuritySelector) {
+      return switch (mode) {
+        'tls' => [
+            'servername',
+            'sni',
+            'client-fingerprint',
+            'alpn',
+            'skip-cert-verify',
+          ],
+        'reality' => [
+            'servername',
+            'sni',
+            'client-fingerprint',
+            'reality-opts.public-key',
+            'reality-opts.short-id',
+          ],
+        _ => const <String>[],
+      };
+    }
+    final hasTlsFlag =
+        fields.any((field) => field.$1.length == 1 && field.$1.single == 'tls');
+    if (hasTlsFlag && !_isTlsFlagEnabled(source)) {
+      return const ['tls'];
+    }
+    return const [
+      'tls',
+      'servername',
+      'sni',
+      'client-fingerprint',
+      'alpn',
+      'skip-cert-verify',
+    ];
+  }
 
   List<_Field> _ordered(List<_Field> fields, List<String> paths) => [
         for (final path in paths)
@@ -420,6 +496,40 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
     };
     final decoration = managementFieldDecoration(context, label);
     final initial = _draft[id] ?? (value == null ? '' : _display(value, kind));
+    final cipherOptions = path.length == 1 && path.single == 'cipher'
+        ? switch (_type) {
+            'vmess' => _vmessCiphers,
+            'ss' => _ssCiphers,
+            _ => null,
+          }
+        : null;
+    if (cipherOptions != null) {
+      final options = <String>[
+        '',
+        ...cipherOptions,
+        if (initial.isNotEmpty && !cipherOptions.contains(initial)) initial,
+      ];
+      return DropdownButtonFormField<String>(
+        style: _dropdownStyle,
+        key: ValueKey('$id-$_type'),
+        // ignore: deprecated_member_use
+        value: initial,
+        decoration: decoration,
+        items: [
+          for (final option in options)
+            DropdownMenuItem(
+              value: option,
+              child: option.isEmpty ? const UiText('默认') : Text(option),
+            ),
+        ],
+        onChanged: enabled
+            ? (value) {
+                _draft[id] = value!;
+                if (path.length == 1 && path.single == 'tls') setState(() {});
+              }
+            : null,
+      );
+    }
     if (kind == _Kind.flag && ['', 'true', 'false'].contains(initial)) {
       return DropdownButtonFormField<String>(
         style: _dropdownStyle,
@@ -432,7 +542,12 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
           DropdownMenuItem(value: 'true', child: UiText('开启')),
           DropdownMenuItem(value: 'false', child: UiText('关闭')),
         ],
-        onChanged: enabled ? (value) => _draft[id] = value! : null,
+        onChanged: enabled
+            ? (value) {
+                _draft[id] = value!;
+                if (path.length == 1 && path.single == 'tls') setState(() {});
+              }
+            : null,
       );
     }
     final multiline = kind == _Kind.json ||
@@ -443,7 +558,8 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
       key: ValueKey(id),
       initialValue: locked && widget.host.isEmpty ? context.tr('未设置') : initial,
       enabled: enabled,
-      readOnly: locked,
+      readOnly: locked ||
+          (widget.lockName && path.length == 1 && path.first == 'name'),
       minLines: multiline ? 2 : 1,
       maxLines: multiline ? 5 : 1,
       obscureText: !multiline &&
@@ -468,14 +584,16 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
           if (protocolFields?.containsKey('udp') == true) 'udp': true
         };
     final fields = _fields(source).toList();
+    final activeSecurity = _security ?? _securityMode(source);
     final connection = _ordered(fields, _connectionOrder);
-    final transportAndSecurity = _ordered(fields, _transportSecurityOrder);
+    final transport = _ordered(fields, _transportOrder);
+    final security =
+        _ordered(fields, _securityOrder(activeSecurity, source, fields));
     final extras = _extraFields(source, fields).toList();
+    final primarySet = {...connection, ...transport, ...security};
     final advanced = [
       for (final field in fields)
-        if (!connection.contains(field) &&
-            !transportAndSecurity.contains(field))
-          field,
+        if (!primarySet.contains(field)) field,
       ...extras,
     ];
     final knownNetworks = manualNodeNetworks(_type);
@@ -510,7 +628,8 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
                   items: [
                     for (final type in {...manualNodeProtocols, _type})
                       DropdownMenuItem(
-                          value: type, child: Text(type.toUpperCase())),
+                          value: type,
+                          child: Text(manualNodeProtocolLabel(type))),
                   ],
                   onChanged: enabled && widget.original == null
                       ? (value) {
@@ -550,16 +669,14 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
                             })
                         : null,
                   )),
-                ...transportAndSecurity
-                    .where((field) => field.$1.first == _activeTransport)
-                    .map(input),
+                ...transport.map(input),
                 if (_usesSecuritySelector)
                   withFieldGap(
                     DropdownButtonFormField<String>(
                       style: _dropdownStyle,
                       key: ValueKey('security-$_type'),
                       // ignore: deprecated_member_use
-                      value: _security ?? _securityMode(source),
+                      value: activeSecurity,
                       decoration: managementFieldDecoration(context, '传输安全'),
                       items: [
                         if (_type != 'trojan')
@@ -575,31 +692,27 @@ class _ManualNodeDialogState extends State<ManualNodeDialog> {
                           : null,
                     ),
                   ),
-                ...transportAndSecurity
-                    .where((field) => field.$1.first != _activeTransport)
-                    .map(input),
-                if (advanced.isNotEmpty) ...[
-                  const Padding(
-                    padding: EdgeInsets.only(top: 20),
-                    child: UiText('Mihomo 专有及附加参数'),
-                  ),
-                  ...advanced.map(input),
-                ],
+                ...security.map(input),
                 ExpansionTile(
-                  key: ValueKey('additional-$_type'),
+                  key: ValueKey('advanced-$_type'),
                   tilePadding: EdgeInsets.zero,
-                  title: const UiText('其他 Mihomo 参数'),
+                  title: const UiText('高级参数'),
                   children: [
-                    TextFormField(
-                      initialValue: _additional,
-                      enabled: enabled,
-                      minLines: 2,
-                      maxLines: 6,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: managementFieldDecoration(context, 'JSON 对象'),
-                      onChanged: (value) => _additional = value,
+                    ...advanced.map(input),
+                    withFieldGap(
+                      TextFormField(
+                        initialValue: _additional,
+                        enabled: enabled,
+                        minLines: 2,
+                        maxLines: 6,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration:
+                            managementFieldDecoration(context, '其他 Mihomo 参数'),
+                        onChanged: (value) => _additional = value,
+                      ),
                     ),
+                    const SizedBox(height: 4),
                   ],
                 ),
                 if (_error != null)

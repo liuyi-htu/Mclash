@@ -50,21 +50,26 @@ void main() {
       (tester) async {
     var saves = 0;
     await tester.pumpWidget(MaterialApp(
-        home: AddNodePage(
-      nodes: const [],
-      onDelete: (_) async => [],
-      onSave: (_) async {
-        saves++;
-        return [];
-      },
-    )));
-    await tester.tap(find.byTooltip('添加节点'));
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showAddNodeDialog(
+              context,
+              onSave: (_) async {
+                saves++;
+              },
+            ),
+            child: const Text('打开'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.text('打开'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'unsaved');
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('添加节点（0）'), findsOneWidget);
     expect(saves, 0);
     expect(tester.takeException(), isNull);
   });

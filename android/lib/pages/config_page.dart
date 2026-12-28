@@ -1,3 +1,9 @@
+import 'dart:async';
+
+import '../shared/single_page_config.dart';
+import '../shared/single_page_categories.dart';
+import '../shared/single_page_screen.dart';
+import '../shared/manual_node_dialog.dart';
 import '../shared/interface_strings.dart';
 import '../shared/settings_sheet.dart';
 import '../shared/browser_loading_overlay.dart';
@@ -34,16 +40,18 @@ import '../services/native_proxy_service.dart';
 import '../shared/top_notice.dart';
 import 'config_editor_page.dart';
 
-enum _AddConfigAction { scan, clipboard, local, subscription }
+enum _AddConfigAction { node, scan, clipboard, local, subscription }
 
 class ConfigPage extends StatefulWidget {
   const ConfigPage(
       {super.key,
       required this.proxyRunning,
+      this.singlePageBuilder,
       this.scanCode,
       this.menuPreferences});
 
   final bool proxyRunning;
+  final Widget Function(SinglePageConfig)? singlePageBuilder;
   final ConfigMenuPreferences? menuPreferences;
   final Future<String?> Function(BuildContext context)? scanCode;
 
@@ -59,6 +67,21 @@ class _ConfigPageState extends State<ConfigPage> {
   bool _working = false;
   bool _readingConfig = false;
   bool _profilesExpanded = false;
+  List<List<String>> _singlePageNodes = const [];
+  Map<String, Map<String, dynamic>> _singlePageNodeDetails = const {};
+  Map<String, int> _singlePageDelays = const {};
+  Map<String, Set<String>> _singlePageGroupMembers = const {};
+  Map<String, String> _singlePageGroupTypes = const {};
+  int? _singlePageSourceCount;
+  bool get _singlePage => widget.singlePageBuilder != null;
+  ConfigProfile? get _activeProfile =>
+      _profiles.where((profile) => profile.active).firstOrNull;
+  ConfigProfile? _airportProfileIn(List<ConfigProfile> profiles) =>
+      profiles.where((profile) => profile.isSubscription).firstOrNull;
+  ConfigProfile? get _airportProfile => _airportProfileIn(_profiles);
+  ConfigProfile? get _singlePageProfile => _profiles
+      .where((profile) => profile.isSubscription && profile.exists)
+      .firstOrNull;
 
   @override
   void initState() {
@@ -70,16 +93,22 @@ class _ConfigPageState extends State<ConfigPage> {
   void didUpdateWidget(covariant ConfigPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.proxyRunning) _profilesExpanded = false;
+    if (_singlePage &&
+        (oldWidget.singlePageBuilder == null ||
+            (oldWidget.proxyRunning && !widget.proxyRunning))) {
+      if (oldWidget.singlePageBuilder == null ||
+          (_singlePageProfile != null && !_singlePageProfile!.active)) {
+        unawaited(_load());
+      }
+    }
   }
 
   Future<void> _load() async {
     try {
       final profiles = await _service.getConfigs();
       if (!mounted) return;
-      setState(() {
-        _profiles = profiles;
-        _loading = false;
-      });
+      await _setProfiles(profiles);
+      if (mounted) setState(() => _loading = false);
     } catch (error) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -87,10 +116,84 @@ class _ConfigPageState extends State<ConfigPage> {
     }
   }
 
+  Future<void> _setProfiles(List<ConfigProfile> profiles) async {
+    if (!mounted) return;
+    var nodes = const <List<String>>[];
+    var nodeDetails = const <String, Map<String, dynamic>>{};
+    var delays = const <String, int>{};
+    var groupMembers = const <String, Set<String>>{};
+    var groupTypes = const <String, String>{};
+    int? sourceCount;
+    if (_singlePage) {
+      var airport = profiles
+          .where((item) => item.isSubscription && item.exists)
+          .firstOrNull;
+      if (airport != null && !airport.active && !widget.proxyRunning) {
+        try {
+          await _service.selectConfig(airport.id);
+          profiles = await _service.getConfigs();
+          if (!mounted) return;
+          airport = profiles
+              .where((item) => item.isSubscription && item.exists)
+              .firstOrNull;
+        } catch (_) {}
+      }
+      if (airport != null) {
+        try {
+          final content = await _service.getConfigContent(airport.id);
+          final airportLinks = _airportLinks(airport);
+          nodes = singlePageNodeCategories(
+            content,
+            airportLinks.length,
+            profileLinks: airportLinks,
+            sourceLinks: airport.subscriptionSources,
+          );
+          sourceCount = singlePageSourceCount(
+            content,
+            airportLinks.length,
+            sourceLinks: airport.subscriptionSources,
+          );
+          nodeDetails = savedProxyNodeDetails(content);
+          groupMembers = singlePageGroupMembers(content);
+          groupTypes = singlePageGroupTypes(content);
+        } catch (error) {
+          if (mounted) _showError(error);
+        }
+        try {
+          delays = decodeSavedNodeDelays(await _service.getDelayResults());
+        } catch (_) {
+          delays = const {};
+        }
+      }
+    }
+    if (!mounted) return;
+    setState(() {
+      _profiles = profiles;
+      _singlePageNodes = nodes;
+      _singlePageNodeDetails = nodeDetails;
+      _singlePageDelays = delays;
+      _singlePageGroupMembers = groupMembers;
+      _singlePageGroupTypes = groupTypes;
+      _singlePageSourceCount = sourceCount;
+    });
+  }
+
   Future<void> _handleAdd(_AddConfigAction action) async {
     if (_loading || _working) return;
 
     switch (action) {
+      case _AddConfigAction.node:
+        if (_singlePage) {
+          final airport = _singlePageProfile;
+          if (airport == null) {
+            _showError('请先添加机场配置');
+            return;
+          }
+          await _addNode(airport);
+          return;
+        }
+        await _addNode(_activeProfile);
+        return;
       case _AddConfigAction.scan:
         await _importLink(() => (widget.scanCode ?? scanConfigCode)(context));
         return;
@@ -137,8 +240,12 @@ class _ConfigPageState extends State<ConfigPage> {
       final raw = await readLink();
       if (!mounted || raw == null || _working || !_ensureEditable()) return;
       final link = parseConfigQrValue(raw);
-      final current = _profiles.where((profile) => profile.active).firstOrNull;
       if (link.node case final node?) {
+        final current = _singlePage ? _singlePageProfile : _activeProfile;
+        if (_singlePage && current == null) {
+          _showError('请先添加机场配置');
+          return;
+        }
         setState(() => _working = true);
         try {
           final content = current == null
@@ -149,7 +256,8 @@ class _ConfigPageState extends State<ConfigPage> {
               ? await _service.createConfigContent(updated)
               : await _saveContent(id: current.id, content: updated);
           if (!mounted) return;
-          setState(() => _profiles = profiles);
+          await _setProfiles(profiles);
+          if (!mounted) return;
           if (!widget.proxyRunning) {
             showTopSnackBar(context, const SnackBar(content: UiText('节点已添加')));
           }
@@ -160,17 +268,18 @@ class _ConfigPageState extends State<ConfigPage> {
       }
 
       final url = link.subscription!;
-      if (current != null && _airportLinks(current).contains(url)) {
+      final subscription = _airportProfile;
+      if (subscription != null && _airportLinks(subscription).contains(url)) {
         throw const FormatException('订阅链接重复');
       }
       final name = link.name!;
       await _applyAirportChange(
-        () => current == null
+        () => subscription == null
             ? _service.addSubscription(
                 name: defaultSubscriptionProfileName,
                 url: url,
                 subscriptionNames: {url: name})
-            : _service.editSubscriptionAirport(current.id,
+            : _service.editSubscriptionAirport(subscription.id,
                 name: name, url: url),
         message: '机场已添加',
       );
@@ -184,7 +293,7 @@ class _ConfigPageState extends State<ConfigPage> {
       setState(() => _working = true);
       final profiles = await _service.importConfigs();
       if (!mounted) return;
-      setState(() => _profiles = profiles);
+      await _setProfiles(profiles);
     } catch (error) {
       if (!mounted) return;
       if (!error.toString().contains('未选择配置文件')) {
@@ -249,7 +358,7 @@ class _ConfigPageState extends State<ConfigPage> {
       setState(() => _working = true);
       final profiles = await _service.deleteConfig(profile.id);
       if (!mounted) return;
-      setState(() => _profiles = profiles);
+      await _setProfiles(profiles);
     } catch (error) {
       if (!mounted) return;
       _showError(error);
@@ -439,7 +548,7 @@ class _ConfigPageState extends State<ConfigPage> {
       final profiles = await _service.renameConfig(id: profile.id, name: name);
       _savedNotice();
       if (!mounted) return;
-      setState(() => _profiles = profiles);
+      await _setProfiles(profiles);
     } catch (error) {
       if (!mounted) return;
       _showError(error);
@@ -557,57 +666,165 @@ class _ConfigPageState extends State<ConfigPage> {
     }
   }
 
-  Future<void> _addNode(ConfigProfile profile) async {
+  Future<
+      ({
+        ConfigProfile? profile,
+        List<List<String>> nodes,
+        Map<String, Map<String, dynamic>> details,
+        Map<String, int> delays,
+        int sourceCount,
+      })> _loadProfileNodesData(String profileId) async {
+    final profiles = await _service.getConfigs();
+    final current = profiles
+        .where((item) => item.id == profileId && item.exists)
+        .firstOrNull;
+    if (current == null) {
+      return (
+        profile: null,
+        nodes: const <List<String>>[],
+        details: const <String, Map<String, dynamic>>{},
+        delays: const <String, int>{},
+        sourceCount: 0,
+      );
+    }
+    final content = await _service.getConfigContent(current.id);
+    final links = singlePageSubscriptionLinks(current.url);
+    Map<String, int> delays = const {};
+    try {
+      delays = decodeSavedNodeDelays(await _service.getDelayResults());
+    } catch (_) {
+      delays = const {};
+    }
+    return (
+      profile: current,
+      nodes: singlePageNodeCategories(
+        content,
+        links.length,
+        profileLinks: links,
+        sourceLinks: current.subscriptionSources,
+      ),
+      details: savedProxyNodeDetails(content),
+      delays: delays,
+      sourceCount: singlePageSourceCount(
+        content,
+        links.length,
+        sourceLinks: current.subscriptionSources,
+      ),
+    );
+  }
+
+  Future<void> _importLinkIntoProfile(
+    ConfigProfile profile,
+    Future<String?> Function() readLink,
+  ) async {
+    if (_working || !_ensureEditable()) return;
+    try {
+      final raw = await readLink();
+      if (!mounted || raw == null || _working || !_ensureEditable()) return;
+      final link = parseConfigQrValue(raw);
+      if (link.node case final node?) {
+        setState(() => _working = true);
+        try {
+          final content = await _service.getConfigContent(profile.id);
+          final updated = addNodeLink(content, node);
+          final profiles = await _saveContent(id: profile.id, content: updated);
+          if (!mounted) return;
+          await _setProfiles(profiles);
+          if (!mounted) return;
+          if (!widget.proxyRunning) {
+            showTopSnackBar(context, const SnackBar(content: UiText('节点已添加')));
+          }
+        } finally {
+          if (mounted) setState(() => _working = false);
+        }
+        return;
+      }
+      final url = link.subscription!;
+      if (!profile.isSubscription) {
+        _showError('当前为本地配置，请在配置页添加机场配置');
+        return;
+      }
+      final links = subscriptionLinks(profile.url ?? '');
+      if (links.contains(url)) {
+        _showError('订阅链接重复');
+        return;
+      }
+      final name = link.name ?? '机场 ${links.length + 1}';
+      await _applyAirportChange(
+        () => _service.editSubscriptionAirport(profile.id, name: name, url: url),
+        message: '机场已添加',
+      );
+    } catch (error) {
+      if (mounted) _showError(error);
+    }
+  }
+
+  Future<void> _manageNodes(ConfigProfile profile) async {
     if (!_ensureEditable()) return;
     try {
       setState(() {
         _working = true;
         _readingConfig = true;
       });
-      final content = await _service.getConfigContent(profile.id);
+      final initial = await _loadProfileNodesData(profile.id);
       if (!mounted) return;
       setState(() {
         _working = false;
         _readingConfig = false;
       });
+      if (initial.profile == null) return;
       await Navigator.of(context).push<void>(MaterialPageRoute(
-        builder: (_) => AddNodePage(
-          nodes: savedManualNodeNames(content),
-          onReadNode: (name) async {
-            final latest = await _service.getConfigContent(profile.id);
-            final host = readSubscriptionHost(latest);
-            final node = name == null ? null : readManualNode(latest, name);
-            return (
-              node,
-              host.isNotEmpty || node == null || !usesSubscriptionHost(node)
-                  ? host
-                  : transportHost(node) ?? ''
+        builder: (_) => _ProfileNodesPage(
+          initialProfile: initial.profile!,
+          initialNodes: initial.nodes,
+          initialDetails: initial.details,
+          initialDelays: initial.delays,
+          initialSourceCount: initial.sourceCount,
+          onReload: () => _loadProfileNodesData(profile.id),
+          onAddNodeLink: (current, link) async {
+            final latest = await _service.getConfigContent(current.id);
+            final updated = addNodeLink(latest, link);
+            await _saveContent(id: current.id, content: updated);
+          },
+          onAddManualNode: (pageContext, current) async {
+            final latest = await _service.getConfigContent(current.id);
+            if (!pageContext.mounted) return;
+            await showDialog<void>(
+              context: pageContext,
+              barrierDismissible: false,
+              builder: (_) => ManualNodeDialog(
+                original: null,
+                host: readSubscriptionHost(latest),
+                onSave: (node) async {
+                  final fresh = await _service.getConfigContent(current.id);
+                  final updated = saveManualNode(fresh, node);
+                  await _saveContent(id: current.id, content: updated);
+                },
+              ),
             );
           },
-          onSaveNode: (node, original) async {
-            final latest = await _service.getConfigContent(profile.id);
-            final updated = saveManualNode(latest, node, original: original);
-            await _saveContent(id: profile.id, content: updated);
-            return savedManualNodeNames(updated);
-          },
-          onReorder: (order) async {
-            final latest = await _service.getConfigContent(profile.id);
-            final updated = reorderManualNodes(latest, order);
-            await _saveContent(id: profile.id, content: updated);
-            return savedManualNodeNames(updated);
-          },
-          onDelete: (name) async {
-            final latest = await _service.getConfigContent(profile.id);
-            final updated = deleteManualNode(latest, name);
-            await _saveContent(id: profile.id, content: updated);
-            return savedManualNodeNames(updated);
-          },
-          onSave: (link) async {
-            final content = await _service.getConfigContent(profile.id);
-            final updated = addNodeLink(content, link);
-            await _saveContent(id: profile.id, content: updated);
-            return savedManualNodeNames(updated);
-          },
+          onScanImport: (pageContext, current) => _importLinkIntoProfile(
+            current,
+            () => (widget.scanCode ?? scanConfigCode)(pageContext),
+          ),
+          onClipboardImport: (current) => _importLinkIntoProfile(
+            current,
+            () async {
+              final text =
+                  (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+              if (text == null || text.trim().isEmpty) {
+                throw const FormatException('粘贴板没有可导入的文本');
+              }
+              return text;
+            },
+          ),
+          onAddAirport: (current) => _showAirportDialog(current),
+          onEditAirport: (current, link) =>
+              _showAirportDialog(current, link: link),
+          onUpdateAirport: (current, link) => _updateAirport(current, link),
+          onDeleteAirport: (current, link) => _removeAirport(current, link),
+          onNodeAction: (current, name, action) =>
+              _runNodeAction(current, name, action),
         ),
       ));
       if (mounted) await _load();
@@ -620,6 +837,65 @@ class _ConfigPageState extends State<ConfigPage> {
           _readingConfig = false;
         });
       }
+    }
+  }
+
+  Future<void> _addNode(ConfigProfile? profile) async {
+    if (!_ensureEditable()) return;
+    var id = profile?.id;
+    Future<String> readContent() {
+      final current = id;
+      return current == null
+          ? _service.getDefaultConfigContent()
+          : _service.getConfigContent(current);
+    }
+
+    Future<void> saveContent(String updated) async {
+      final current = id;
+      if (current != null) {
+        await _saveContent(id: current, content: updated);
+      } else {
+        final profiles = await _service.createConfigContent(updated);
+        id = profiles.firstWhere((profile) => profile.active).id;
+      }
+    }
+
+    Future<void> openManualDialog() async {
+      try {
+        final latest = await readContent();
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ManualNodeDialog(
+            original: null,
+            host: readSubscriptionHost(latest),
+            onSave: (node) async {
+              final fresh = await readContent();
+              final updated = saveManualNode(fresh, node);
+              await saveContent(updated);
+            },
+          ),
+        );
+        if (mounted) await _load();
+      } catch (error) {
+        if (mounted) _showError(error);
+      }
+    }
+
+    try {
+      await showAddNodeDialog(
+        context,
+        onSave: (link) async {
+          final content = await readContent();
+          final updated = addNodeLink(content, link);
+          await saveContent(updated);
+        },
+        onManual: () => unawaited(openManualDialog()),
+      );
+      if (mounted) await _load();
+    } catch (error) {
+      if (mounted) _showError(error);
     }
   }
 
@@ -661,7 +937,7 @@ class _ConfigPageState extends State<ConfigPage> {
   }
 
   Future<void> _returnToActions(ConfigProfile profile) async {
-    if (!mounted) return;
+    if (!mounted || _singlePage) return;
     for (final current in _profiles) {
       if (current.id == profile.id) {
         await _showActions(current);
@@ -682,7 +958,8 @@ class _ConfigPageState extends State<ConfigPage> {
           : await _service.getConfigContent(updatedProfileId);
       final profiles = await operation();
       if (!mounted) return;
-      setState(() => _profiles = profiles);
+      await _setProfiles(profiles);
+      if (!mounted) return;
       if (updatedProfileId != null && before != null) {
         final after = await _service.getConfigContent(updatedProfileId);
         if (!mounted) return;
@@ -886,17 +1163,7 @@ class _ConfigPageState extends State<ConfigPage> {
         return latestProfile();
       },
       onUpdate: (current, link) async {
-        final links = subscriptionLinks(current.url ?? '');
-        final name = context.subscriptionProviderLabel(
-          current,
-          link,
-          links.indexOf(link),
-        );
-        await _applyAirportChange(
-          () => _service.refreshSubscription(current.id, url: link),
-          updatedProfileId: current.id,
-          message: '“$name”已更新',
-        );
+        await _updateAirport(current, link);
         return latestProfile();
       },
       onDelete: (current, link) async {
@@ -908,6 +1175,20 @@ class _ConfigPageState extends State<ConfigPage> {
             () => _service.editSubscriptionAirport(current.id, order: order));
         return latestProfile();
       },
+    );
+  }
+
+  Future<void> _updateAirport(ConfigProfile profile, String link) {
+    final links = _airportLinks(profile);
+    final name = context.subscriptionProviderLabel(
+      profile,
+      link,
+      links.indexOf(link),
+    );
+    return _applyAirportChange(
+      () => _service.refreshSubscription(profile.id, url: link),
+      updatedProfileId: profile.id,
+      message: '“$name”已更新',
     );
   }
 
@@ -934,13 +1215,7 @@ class _ConfigPageState extends State<ConfigPage> {
       }
     }
     if (!mounted) return;
-    final actionsByName = ConfigMenuAction.values.asNameMap();
-    final editingActions = [
-      for (final name in orderedActions) ...[
-        if (actionsByName[name] case final action?) action,
-        if (name == 'groups') ConfigMenuAction.groupIcons,
-      ],
-    ]
+    final editingActions = _editingActions(orderedActions)
         .where((action) =>
             !hidden.contains(action) &&
             (action != ConfigMenuAction.host || profile.isSubscription))
@@ -1003,6 +1278,20 @@ class _ConfigPageState extends State<ConfigPage> {
     );
 
     if (!mounted) return;
+    await _runConfigAction(profile, action);
+  }
+
+  List<ConfigMenuAction> _editingActions(List<String> order) {
+    final byName = ConfigMenuAction.values.asNameMap();
+    return [
+      for (final name in order) ...[
+        if (byName[name] case final action?) action,
+        if (name == 'groups') ConfigMenuAction.groupIcons,
+      ],
+    ];
+  }
+
+  Future<void> _runConfigAction(ConfigProfile profile, String? action) async {
     switch (action) {
       case 'groupIcons':
         if (!_ensureEditable()) return;
@@ -1040,7 +1329,7 @@ class _ConfigPageState extends State<ConfigPage> {
         await _returnToActions(profile);
         return;
       case 'addNode':
-        await _addNode(profile);
+        await _manageNodes(profile);
         await _returnToActions(profile);
         return;
       case 'host':
@@ -1263,8 +1552,172 @@ class _ConfigPageState extends State<ConfigPage> {
     ]);
   }
 
+  Future<void> _runNodeAction(
+    ConfigProfile profile,
+    String name,
+    SinglePageNodeAction action,
+  ) async {
+    if (_working || !_ensureEditable()) return;
+    setState(() => _working = true);
+    Future<String> read() => _service.getConfigContent(profile.id);
+    Future<void> save(String content) async {
+      if (!_ensureEditable()) throw StateError('配置正在加载，请稍后再试');
+      await _saveContent(id: profile.id, content: content);
+      if (mounted) await _load();
+    }
+
+    try {
+      final content = await read();
+      if (!mounted) return;
+      final original = readSavedProxyNode(content, name);
+      final managed = profile.isSubscription &&
+          !readManualNodeNames(content).contains(name);
+      switch (action) {
+        case SinglePageNodeAction.edit:
+          final host = readSubscriptionHost(content);
+          await showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (_) => ManualNodeDialog(
+              original: original,
+              host: host.isEmpty && usesSubscriptionHost(original)
+                  ? transportHost(original) ?? ''
+                  : host,
+              lockName: managed,
+              onSave: (node) async => save(saveManualNode(
+                await read(),
+                node,
+                original: original,
+                allowConfigured: true,
+              )),
+            ),
+          );
+        case SinglePageNodeAction.share:
+          final link = manualNodeShareLink(original);
+          if (link == null) {
+            throw const FormatException('当前节点的参数无法用链接完整表示');
+          }
+          await Clipboard.setData(ClipboardData(text: link));
+          if (mounted) {
+            showTopSnackBar(
+                context, const SnackBar(content: UiText('节点链接已复制，包含节点连接信息')));
+          }
+        case SinglePageNodeAction.delete:
+          final confirmed = await showDialog<bool>(
+            context: context,
+            builder: (dialogContext) => DialogTypography(
+              child: AlertDialog(
+                title: const UiText('删除节点'),
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(name),
+                    if (managed) const UiText('更新机场时可能重新下载此节点。'),
+                  ],
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const UiText('取消'),
+                  ),
+                  DestructiveActionButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const UiText('删除'),
+                  ),
+                ],
+              ),
+            ),
+          );
+          if (mounted && confirmed == true) {
+            await save(deleteSavedProxyNode(await read(), name));
+          }
+      }
+    } catch (error) {
+      if (mounted) _showError(error);
+    } finally {
+      if (mounted) setState(() => _working = false);
+    }
+  }
+
+  Widget _buildSinglePage() {
+    final profile = _singlePageProfile;
+    final links = singlePageSubscriptionLinks(profile?.url);
+    final nodes = _singlePageNodes.length == links.length + 1
+        ? _singlePageNodes
+        : List.generate(links.length + 1, (_) => const <String>[]);
+    final editable = !_working && _ensureEditable();
+    return BrowserLoadingOverlay(
+      active: _working && !_readingConfig,
+      child: widget.singlePageBuilder!(SinglePageConfig(
+        profileId: profile?.id,
+        loading: _loading,
+        categories: [
+          SinglePageCategory(
+              index: 0, label: context.tr('自定义'), nodes: nodes.first),
+          if (profile != null)
+            for (var i = 0; i < links.length; i++)
+              SinglePageCategory(
+                index: i + 1,
+                label: context.subscriptionProviderLabel(profile, links[i], i),
+                nodes: nodes[i + 1],
+                subscription: true,
+                usage: profile.subscriptionInfoFor(links[i]),
+                subscriptionUrl: links[i],
+                website: profile.subscriptionWebsiteFor(links[i]),
+                onEdit: editable
+                    ? () => _showAirportDialog(profile, link: links[i])
+                    : null,
+                onUpdate:
+                    editable ? () => _updateAirport(profile, links[i]) : null,
+                onDelete:
+                    editable ? () => _removeAirport(profile, links[i]) : null,
+              ),
+        ],
+        addButton: _addButton(inToolbar: true),
+        nodeDetails: _singlePageNodeDetails,
+        delays: _singlePageDelays,
+        groupMembers: _singlePageGroupMembers,
+        groupTypes: _singlePageGroupTypes,
+        sourceCount: _singlePageSourceCount,
+        profilePicker: null,
+        management: [
+          if (profile != null)
+            for (final action in const [
+              ConfigMenuAction.host,
+              ConfigMenuAction.prependProxy,
+              ConfigMenuAction.groups,
+              ConfigMenuAction.rules,
+              ConfigMenuAction.runtime,
+            ])
+              Builder(
+                builder: (drawerContext) {
+                  final actionEnabled = !_working &&
+                      (action == ConfigMenuAction.runtime || _ensureEditable());
+                  return SettingsCard(
+                    icon: action.icon,
+                    title: action.label,
+                    onTap: actionEnabled
+                        ? () {
+                            Scaffold.of(drawerContext).closeDrawer();
+                            _runConfigAction(profile, action.name);
+                          }
+                        : null,
+                  );
+                },
+              ),
+        ],
+        onRefresh: _load,
+        onNodeAction: !editable || profile == null
+            ? null
+            : (name, action) => _runNodeAction(profile, name, action),
+      )),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_singlePage) return _buildSinglePage();
     return Scaffold(
       body: BrowserLoadingOverlay(
         active: _working && !_readingConfig,
@@ -1326,22 +1779,48 @@ class _ConfigPageState extends State<ConfigPage> {
               ),
       ),
       floatingActionButtonLocation: floatingActionLocation(context),
-      floatingActionButton: PopupMenuButton<_AddConfigAction>(
+      floatingActionButton: _addButton(),
+    );
+  }
+
+  Widget _addButton({bool inToolbar = false}) =>
+      PopupMenuButton<_AddConfigAction>(
         popUpAnimationStyle: AnimationStyle.noAnimation,
         elevation: 0,
         shadowColor: Colors.transparent,
-        borderRadius: InterfaceTheme.isStandard(context)
+        borderRadius: inToolbar || InterfaceTheme.isStandard(context)
             ? null
             : AddActionIcon.borderRadius,
+        padding: inToolbar ? EdgeInsets.zero : const EdgeInsets.all(8),
+        style: inToolbar
+            ? IconButton.styleFrom(
+                fixedSize: const Size(48, 48),
+                padding: EdgeInsets.zero,
+              )
+            : null,
+        iconSize: inToolbar ? 28 : null,
         enabled: !_working && !_loading,
         tooltip: context.tr('添加配置'),
         onSelected: _handleAdd,
-        offset: const Offset(0, -224),
+        offset: inToolbar ? Offset.zero : const Offset(0, -224),
         itemBuilder: (context) {
           final style = InterfaceTheme.isStandard(context)
               ? null
               : Theme.of(context).textTheme.bodyMedium;
           return [
+            if (inToolbar)
+              PopupMenuItem(
+                value: _AddConfigAction.node,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.add_link_rounded, size: 21),
+                    const SizedBox(width: 11),
+                    UiText('添加节点', style: style),
+                  ],
+                ),
+              ),
             PopupMenuItem(
               value: _AddConfigAction.scan,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1366,18 +1845,19 @@ class _ConfigPageState extends State<ConfigPage> {
                 ],
               ),
             ),
-            PopupMenuItem(
-              value: _AddConfigAction.local,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.file_open_outlined, size: 21),
-                  const SizedBox(width: 11),
-                  UiText('添加本地配置', style: style),
-                ],
+            if (!inToolbar)
+              PopupMenuItem(
+                value: _AddConfigAction.local,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.file_open_outlined, size: 21),
+                    const SizedBox(width: 11),
+                    UiText('添加本地配置', style: style),
+                  ],
+                ),
               ),
-            ),
             PopupMenuItem(
               value: _AddConfigAction.subscription,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1392,7 +1872,325 @@ class _ConfigPageState extends State<ConfigPage> {
             ),
           ];
         },
-        child: AddActionIcon(enabled: !_working && !_loading),
+        icon: inToolbar ? const Icon(Icons.add_rounded) : null,
+        child:
+            inToolbar ? null : AddActionIcon(enabled: !_working && !_loading),
+      );
+}
+
+class _ProfileNodesPage extends StatefulWidget {
+  const _ProfileNodesPage({
+    required this.initialProfile,
+    required this.initialNodes,
+    required this.initialDetails,
+    required this.initialDelays,
+    required this.initialSourceCount,
+    required this.onReload,
+    required this.onAddNodeLink,
+    required this.onAddManualNode,
+    required this.onScanImport,
+    required this.onClipboardImport,
+    required this.onAddAirport,
+    required this.onEditAirport,
+    required this.onUpdateAirport,
+    required this.onDeleteAirport,
+    required this.onNodeAction,
+  });
+
+  final ConfigProfile initialProfile;
+  final List<List<String>> initialNodes;
+  final Map<String, Map<String, dynamic>> initialDetails;
+  final Map<String, int> initialDelays;
+  final int initialSourceCount;
+  final Future<
+      ({
+        ConfigProfile? profile,
+        List<List<String>> nodes,
+        Map<String, Map<String, dynamic>> details,
+        Map<String, int> delays,
+        int sourceCount,
+      })> Function() onReload;
+  final Future<void> Function(ConfigProfile profile, String link) onAddNodeLink;
+  final Future<void> Function(BuildContext context, ConfigProfile profile)
+      onAddManualNode;
+  final Future<void> Function(BuildContext context, ConfigProfile profile)
+      onScanImport;
+  final Future<void> Function(ConfigProfile profile) onClipboardImport;
+  final Future<void> Function(ConfigProfile profile) onAddAirport;
+  final Future<void> Function(ConfigProfile profile, String link) onEditAirport;
+  final Future<void> Function(ConfigProfile profile, String link)
+      onUpdateAirport;
+  final Future<void> Function(ConfigProfile profile, String link)
+      onDeleteAirport;
+  final Future<void> Function(
+    ConfigProfile profile,
+    String name,
+    SinglePageNodeAction action,
+  ) onNodeAction;
+
+  @override
+  State<_ProfileNodesPage> createState() => _ProfileNodesPageState();
+}
+
+class _ProfileNodesPageState extends State<_ProfileNodesPage> {
+  late ConfigProfile _profile = widget.initialProfile;
+  late List<List<String>> _nodes = widget.initialNodes;
+  late Map<String, Map<String, dynamic>> _details = widget.initialDetails;
+  late Map<String, int> _delays = widget.initialDelays;
+  late int _sourceCount = widget.initialSourceCount;
+  var _activeIndex = 0;
+  var _busy = false;
+  var _showIp = false;
+
+  Future<void> _reload() async {
+    final data = await widget.onReload();
+    if (!mounted) return;
+    final nextProfile = data.profile;
+    if (nextProfile == null) {
+      Navigator.of(context).pop();
+      return;
+    }
+    setState(() {
+      _profile = nextProfile;
+      _nodes = data.nodes;
+      _details = data.details;
+      _delays = data.delays;
+      _sourceCount = data.sourceCount;
+      final maxIndex = data.nodes.isEmpty ? 0 : data.nodes.length - 1;
+      if (_activeIndex > maxIndex) _activeIndex = maxIndex;
+    });
+  }
+
+  Future<void> _runBusy(Future<void> Function() action) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      await action();
+      if (mounted) await _reload();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handleAddAction(_AddConfigAction action) async {
+    switch (action) {
+      case _AddConfigAction.node:
+        await showAddNodeDialog(
+          context,
+          onSave: (link) async {
+            await widget.onAddNodeLink(_profile, link);
+            if (mounted) await _reload();
+          },
+          onManual: () {
+            unawaited(_runBusy(() => widget.onAddManualNode(context, _profile)));
+          },
+        );
+      case _AddConfigAction.scan:
+        await _runBusy(() => widget.onScanImport(context, _profile));
+      case _AddConfigAction.clipboard:
+        await _runBusy(() => widget.onClipboardImport(_profile));
+      case _AddConfigAction.subscription:
+        await _runBusy(() => widget.onAddAirport(_profile));
+      case _AddConfigAction.local:
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final links = singlePageSubscriptionLinks(_profile.url);
+    final nodes = _nodes.length == links.length + 1
+        ? _nodes
+        : List.generate(links.length + 1, (_) => const <String>[]);
+    final categories = <SinglePageCategory>[
+      SinglePageCategory(
+        index: 0,
+        label: context.tr('自定义'),
+        nodes: nodes.first,
+      ),
+      for (var i = 0; i < links.length; i++)
+        SinglePageCategory(
+          index: i + 1,
+          label: context.subscriptionProviderLabel(_profile, links[i], i),
+          nodes: nodes[i + 1],
+          subscription: true,
+          usage: _profile.subscriptionInfoFor(links[i]),
+          subscriptionUrl: links[i],
+          website: _profile.subscriptionWebsiteFor(links[i]),
+          onEdit: _busy
+              ? null
+              : () => _runBusy(() => widget.onEditAirport(_profile, links[i])),
+          onUpdate: _busy
+              ? null
+              : () =>
+                  _runBusy(() => widget.onUpdateAirport(_profile, links[i])),
+          onDelete: _busy
+              ? null
+              : () =>
+                  _runBusy(() => widget.onDeleteAirport(_profile, links[i])),
+        ),
+    ];
+    final safeIndex = _activeIndex < categories.length ? _activeIndex : 0;
+    final glass = AppearanceScope.maybeOf(context)?.translucentBars ?? false;
+    final menuStyle = InterfaceTheme.isStandard(context)
+        ? null
+        : Theme.of(context).textTheme.bodyMedium;
+    final addButton = PopupMenuButton<_AddConfigAction>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        fixedSize: const Size(48, 48),
+        padding: EdgeInsets.zero,
+      ),
+      iconSize: 28,
+      enabled: !_busy,
+      tooltip: context.tr('添加节点'),
+      icon: const Icon(Icons.add_rounded),
+      onSelected: _handleAddAction,
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: _AddConfigAction.node,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.add_link_rounded, size: 21),
+              const SizedBox(width: 11),
+              UiText('添加节点', style: menuStyle),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: _AddConfigAction.scan,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.qr_code_scanner_rounded, size: 21),
+              const SizedBox(width: 11),
+              UiText('扫描二维码', style: menuStyle),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: _AddConfigAction.clipboard,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.content_paste_rounded, size: 21),
+              const SizedBox(width: 11),
+              UiText('从粘贴板导入', style: menuStyle),
+            ],
+          ),
+        ),
+        if (_profile.isSubscription)
+          PopupMenuItem(
+            value: _AddConfigAction.subscription,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.cloud_download_outlined, size: 21),
+                const SizedBox(width: 11),
+                UiText('添加机场配置', style: menuStyle),
+              ],
+            ),
+          ),
+      ],
+    );
+
+    final colors = Theme.of(context).colorScheme;
+    final moreButton = PopupMenuButton<bool>(
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      elevation: 0,
+      shadowColor: Colors.transparent,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        fixedSize: const Size(48, 48),
+        padding: EdgeInsets.zero,
+      ),
+      iconSize: 28,
+      tooltip: context.tr('更多操作'),
+      icon: const Icon(Icons.more_vert_rounded),
+      onSelected: (_) => setState(() => _showIp = !_showIp),
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: true,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              UiText('节点卡片显示 IP', style: menuStyle),
+              if (_showIp) ...[
+                const SizedBox(width: 10),
+                Icon(Icons.check_rounded, size: 18, color: colors.primary),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+
+    return BrowserLoadingOverlay(
+      active: _busy,
+      child: SinglePageScreen(
+        showDrawer: false,
+        showBottomBar: false,
+        config: SinglePageConfig(
+          profileId: _profile.id,
+          categories: categories,
+          addButton: addButton,
+          management: const [],
+          nodeDetails: _details,
+          delays: _delays,
+          onRefresh: _reload,
+        ),
+        actions: [moreButton],
+        activeIndex: safeIndex,
+        groupLabel: context.tr('节点管理'),
+        onCategory: (next) => setState(() => _activeIndex = next),
+        onRefresh: _reload,
+        nodeBuilder: (category, name) {
+          final displayName = category.subscription
+              ? singlePageNodeDisplayName(name, sourceCount: _sourceCount)
+              : name;
+          final savedDelay = _delays[name];
+          return Padding(
+            key: ValueKey('profile-node-$name'),
+            padding: const EdgeInsets.only(bottom: 6),
+            child: GlassSurface(
+              proxy: true,
+              selected: false,
+              glassFill: glass,
+              radius: 18,
+              showShadow: false,
+              child: ProxyNodeCardBody(
+                title: displayName,
+                nodeDetails: _details[name],
+                showEndpoint: _showIp,
+                delayText: savedDelay == null ? null : '$savedDelay ms',
+                delayColor: proxyNodeDelayColor(context, savedDelay),
+                selected: false,
+                compact: true,
+                onShare: _busy
+                    ? null
+                    : () => _runBusy(() => widget.onNodeAction(
+                        _profile, name, SinglePageNodeAction.share)),
+                onEdit: _busy
+                    ? null
+                    : () => _runBusy(() => widget.onNodeAction(
+                        _profile, name, SinglePageNodeAction.edit)),
+                onDelete: _busy
+                    ? null
+                    : () => _runBusy(() => widget.onNodeAction(
+                        _profile, name, SinglePageNodeAction.delete)),
+              ),
+            ),
+          );
+        },
       ),
     );
   }

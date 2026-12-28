@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/main.dart';
+import 'package:mclash/pages/home_page.dart';
+import 'package:mclash/shared/glass_bottom_bar.dart';
 import 'package:mclash/pages/proxy_panel_page.dart';
 import 'package:mclash/shared/app_appearance.dart';
 import 'package:mclash/shared/proxy_group_icon.dart';
@@ -20,6 +22,18 @@ class _Controller extends HttpOverrides {
   String savedDelays = '{}';
   int measuredDelay = 50;
   bool includeSiblingGroup = false;
+  bool singlePageFixture = false;
+
+  static const singlePageProfile = """
+# Mclash 手动节点: ["Node A"]
+proxies:
+- {name: Node A, type: http, server: a.example, port: 8080}
+- {name: Node B, type: http, server: b.example, port: 8080}
+- {name: Node C, type: http, server: c.example, port: 8080}
+proxy-groups:
+- {name: 🌍 国外, type: select, proxies: [Node A, Node B, Node C]}
+rules: [MATCH,DIRECT]
+""";
 
   @override
   HttpClient createHttpClient(SecurityContext? context) => _Client(this);
@@ -58,6 +72,13 @@ class _Controller extends HttpOverrides {
               'icon':
                   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGM4oRHwHwAFPAJA8rL+IgAAAABJRU5ErkJggg==',
             },
+          if (singlePageFixture) ...{
+            '🌍 国外': {
+              'type': 'Selector',
+              'now': 'Node A',
+              'all': ['Node A', 'Node B', 'Node C'],
+            },
+          },
           'Test group': {
             'type': 'Selector',
             if (configuredGroupIcon case final icon?) 'icon': icon,
@@ -162,6 +183,25 @@ void main() {
         'getUsageNoticeAccepted' => true,
         'getDeveloperModeEnabled' => false,
         'getConfigInfo' => <String, Object?>{'exists': true},
+        'getConfigs' => [
+            if (controller.singlePageFixture)
+              {
+                'id': 'example',
+                'name': 'Test airport',
+                'type': 'subscription',
+                'active': true,
+                'exists': true,
+                'url': 'https://airport.example/sub',
+                'subscriptionUserInfo':
+                    'upload=0; download=1024; total=4096; expire=0',
+              },
+          ],
+        'getConfigContent' => _Controller.singlePageProfile,
+        'prepareVpn' => true,
+        'start' => (() {
+            running = true;
+            return null;
+          })(),
         'getProxyStatus' => running ? 'running' : 'stopped',
         'isRunning' => running,
         'getDebugLoggingEnabled' => false,
@@ -182,9 +222,105 @@ void main() {
   });
 
   testWidgets(
+      'single page switches the real foreign selector and keeps node actions',
+      (tester) async {
+    controller.singlePageFixture = true;
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    addTearDown(appearance.dispose);
+    await tester.pumpWidget(AppearanceScope(
+      controller: appearance,
+      child: MaterialApp(
+        locale: const Locale('zh', 'CN'),
+        theme: appearance.themeFor(Brightness.light),
+        home: const HomePage(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.byType(PulseBottomBar), findsNothing);
+    expect(find.text('Node A'), findsOneWidget);
+    await tester.tap(find.byType(DrawerButton));
+    await tester.pumpAndSettle();
+    for (final label in ['修改 Host', '链式节点', '代理组管理', '规则管理', '查看当前运行配置']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.text('节点管理'), findsNothing);
+    expect(find.text('修改配置名称'), findsNothing);
+    final drawer = tester.state<ScaffoldState>(find.byType(Scaffold));
+    drawer.closeDrawer();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('添加配置'));
+    await tester.pumpAndSettle();
+    for (final label in ['添加节点', '扫描二维码', '从粘贴板导入', '添加机场配置']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.text('添加本地配置'), findsNothing);
+    Navigator.of(tester.element(find.text('添加节点'))).pop();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('single-page-category-1')));
+    await tester.pumpAndSettle();
+    expect(controller.writes, isEmpty);
+    expect(find.textContaining('剩余流量'), findsOneWidget);
+    expect(find.textContaining('到期时间'), findsOneWidget);
+    expect(find.byTooltip('更新机场'), findsOneWidget);
+    expect(find.text('Node A'), findsNothing);
+    await tester.tap(find.text('Node C'));
+    await tester.pumpAndSettle();
+    expect(controller.writes.last, {
+      'method': 'PUT',
+      'path': Uri(pathSegments: ['', 'proxies', '🌍 国外']).path,
+      'body': {'name': 'Node C'},
+    });
+    expect(find.text('50 ms'), findsOneWidget);
+
+    final row = find.byKey(const ValueKey('single-page-node-Node C'));
+    expect(find.descendant(of: row, matching: find.byTooltip('编辑')),
+        findsOneWidget);
+    expect(find.descendant(of: row, matching: find.byTooltip('复制节点链接')),
+        findsOneWidget);
+    expect(find.descendant(of: row, matching: find.byTooltip('删除')),
+        findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('single page applies an offline selection after startup',
+      (tester) async {
+    controller.singlePageFixture = true;
+    running = false;
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    addTearDown(appearance.dispose);
+    await tester.pumpWidget(AppearanceScope(
+      controller: appearance,
+      child: MaterialApp(
+        locale: const Locale('zh', 'CN'),
+        theme: appearance.themeFor(Brightness.light),
+        home: const HomePage(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('single-page-category-1')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Node C'));
+    await tester.pumpAndSettle();
+    expect(controller.writes, isEmpty);
+    await tester.tap(find.byKey(const ValueKey('single-page-service-toggle')));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(controller.writes.map((write) => write['body']), [
+      {'name': 'Node C'},
+    ]);
+    expect(find.text('运行中'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
       'traffic samples only the running visible home tab and pauses in background',
       (tester) async {
-    await tester.pumpWidget(const MclashApp());
+    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 2));
     expect(trafficReads, greaterThan(0));
@@ -223,7 +359,7 @@ void main() {
 
   testWidgets('a full page pauses home sampling and pop resumes one timer',
       (tester) async {
-    await tester.pumpWidget(const MclashApp());
+    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     final navigator =
         tester.state<NavigatorState>(find.byType(Navigator).first);
@@ -251,7 +387,7 @@ void main() {
 
   testWidgets('open panel follows an external stop and reconnect',
       (tester) async {
-    await tester.pumpWidget(const MclashApp());
+    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     await tester.tap(find.text('代理'));
     await tester.pumpAndSettle();
@@ -417,7 +553,7 @@ void main() {
 
   testWidgets('running proxy can switch global, direct and rule modes',
       (tester) async {
-    await tester.pumpWidget(const MclashApp());
+    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     for (final label in ['全局', '直连', '规则']) {
       await tester.tap(find.text(label).last);
@@ -446,7 +582,7 @@ void main() {
   testWidgets('startup fetches the hidden panel once per proxy run',
       (tester) async {
     running = false;
-    await tester.pumpWidget(const MclashApp());
+    await tester.pumpWidget(const MclashApp(initialStyle: InterfaceStyle.mclash));
     await tester.pumpAndSettle();
     expect(controller.proxyReads, 0);
     expect(find.byType(ProxyPanelPage), findsNothing);

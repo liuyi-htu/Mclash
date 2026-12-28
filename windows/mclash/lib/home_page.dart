@@ -189,6 +189,9 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         _startTimers();
         unawaited(_pollStatus());
       }
+      if (_status == ProxyStatus.running) {
+        unawaited(_loadProxyMode());
+      }
     }
   }
 
@@ -692,12 +695,14 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         onTap: _canEditSettings
                             ? _showMemoryProfileSettings
                             : null),
-                    ListTile(
-                      leading: const Icon(Icons.visibility_off_outlined),
-                      title: const UiText('隐藏'),
-                      subtitle: const UiText('首页、配置菜单项、面板'),
-                      onTap: () => _showHiddenSettings(sheetContext),
-                    ),
+                    if (AppearanceScope.maybeOf(context)?.style !=
+                        InterfaceStyle.singlePage)
+                      ListTile(
+                        leading: const Icon(Icons.visibility_off_outlined),
+                        title: const UiText('隐藏'),
+                        subtitle: const UiText('首页、配置菜单项、面板'),
+                        onTap: () => _showHiddenSettings(sheetContext),
+                      ),
                     ListTile(
                         leading: const Icon(Icons.article_outlined),
                         title: const UiText('调试日志'),
@@ -1405,6 +1410,146 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
         ProxyStatus.stopping => '正在停止',
       };
 
+  Widget _settingsPage(BuildContext context, {bool inDrawer = false}) {
+    final children = <Widget>[
+      const PulseSectionLabel('代理接管'),
+      PulseSettingsGroup(children: [
+        SettingsDropdown<NetworkMode>(
+          label: '代理模式',
+          value: _savedNetworkMode,
+          options: const {
+            NetworkMode.proxy: '系统代理',
+            NetworkMode.tun: 'TUN',
+          },
+          onSelected: _canEditSettings
+              ? (mode) => _switchRunMode(CoreType.mihomo, mode)
+              : null,
+        ),
+        _settingsSwitchRow(
+          context: context,
+          title: '绕过局域网',
+          value: _bypassLanEnabled,
+          onChanged: !_canEditSettings
+              ? null
+              : (enabled) => _changeSetting(() async {
+                    await _service.setBypassLanEnabled(enabled);
+                    if (_status == ProxyStatus.stopped) {
+                      await _service.syncSystemProxy();
+                    }
+                    if (mounted) {
+                      setState(() => _bypassLanEnabled = enabled);
+                    }
+                  }),
+        ),
+        _settingsSwitchRow(
+          context: context,
+          title: 'IPv6',
+          value: _ipv6Enabled,
+          onChanged: !_canEditSettings
+              ? null
+              : (enabled) => _changeSetting(() async {
+                    await _service.setIpv6Enabled(enabled);
+                    if (mounted) {
+                      setState(() => _ipv6Enabled = enabled);
+                    }
+                  }),
+        ),
+      ]),
+      const PulseSectionLabel('工具'),
+      PulseSettingsGroup(children: [
+        SettingsCard(
+            icon: Icons.network_check_rounded,
+            title: '网络测试',
+            onTap: _openNetworkTest),
+        _settingsSwitchRow(
+          context: context,
+          title: '开机自启',
+          value: _serviceAutoStartEnabled,
+          onChanged: !_canEditSettings
+              ? null
+              : (enabled) => _changeSetting(() async {
+                    await _service.setServiceAutoStartEnabled(enabled);
+                    if (mounted) {
+                      setState(() => _serviceAutoStartEnabled = enabled);
+                    }
+                  }),
+        ),
+        SettingsCard(
+            icon: Icons.system_update_alt_rounded,
+            title: '更新内核',
+            subtitle: 'Mihomo',
+            onTap: _showCoreUpdate),
+      ]),
+      const PulseSectionLabel('界面'),
+      PulseSettingsGroup(children: [
+        const AppearanceTile(),
+      ]),
+      const PulseSectionLabel('关于'),
+      PulseSettingsGroup(children: [
+        SettingsCard(
+            icon: Icons.developer_mode_rounded,
+            title: '开发者选项',
+            onTap: _showDeveloperSettings),
+        SettingsCard(
+            icon: Icons.info_outline_rounded,
+            title: '关于 Mclash',
+            onTap: _showAbout),
+      ]),
+    ];
+    if (inDrawer) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      );
+    }
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
+            PulseScrollingPage.topInsetOf(context),
+            MediaQuery.sizeOf(context).width < 380 ? 12 : 16,
+            18 + MediaQuery.paddingOf(context).bottom,
+          ),
+          sliver: SliverList.list(children: children),
+        ),
+        const PulseCollapseSlack(),
+      ],
+    );
+  }
+
+  bool _checkingSinglePageConfig = false;
+
+  Future<void> _toggleFromSinglePage(String? profileId) async {
+    if (_checkingSinglePageConfig) return;
+    if (_status == ProxyStatus.stopped) {
+      if (profileId == null) {
+        _showError('请先添加机场配置');
+        return;
+      }
+      setState(() => _checkingSinglePageConfig = true);
+      try {
+        final configs = await _service.getConfigs();
+        final airport = configs
+            .where((item) => item.id == profileId && item.isSubscription)
+            .firstOrNull;
+        if (airport != null && !airport.active) {
+          await _service.selectConfig(airport.id);
+        }
+        _config = await _service.getConfigInfo();
+      } catch (error) {
+        if (mounted) _showError(error);
+        return;
+      } finally {
+        if (mounted) setState(() => _checkingSinglePageConfig = false);
+      }
+    }
+    if (mounted) await _toggle();
+  }
+
   @override
   Widget build(BuildContext context) {
     final busy = _coreBusy.value ||
@@ -1415,6 +1560,28 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
     final serviceMode = _networkMode == NetworkMode.proxy ? '系统代理' : 'TUN';
     final dashboardBusy = busy || _changingProxyMode || _settingsBusy.value;
+    if (AppearanceScope.maybeOf(context)?.style == InterfaceStyle.singlePage) {
+      return ConfigPage(
+        proxyRunning: _status != ProxyStatus.stopped,
+        service: _service,
+        proxyStatus: _statusNotifier,
+        singlePageBuilder: (config) => ProxyPanelPage(
+          proxyRunning: running,
+          proxyMode: _proxyMode,
+          panelVisibilityPreferences: _panelVisibilityPreferences,
+          service: _service,
+          singlePage: config,
+          singlePageSettings: Builder(
+            builder: (context) => _settingsPage(context, inDrawer: true),
+          ),
+          singlePageStatus: _statusText,
+          onSinglePageToggle: dashboardBusy || !_canOperate
+              ? null
+              : () => _toggleFromSinglePage(config.profileId),
+        ),
+      );
+    }
+
     final tab = _selectedHomeTab;
     final memory = running ? _coreResources?.memoryBytes : null;
     final cpu = running ? _coreResources?.cpuPercent : null;
@@ -1428,179 +1595,75 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             mobileLayout: true,
             index: tab.index,
             onSelected: _selectHomeTab,
-            child: IndexedStack(
-              index: tab.index,
-              children: [
-                PulseScrollingPage(
-                  title: 'Mclash',
-                  child: PulseDashboard(
-                    running: running,
-                    busy: dashboardBusy,
-                    status: _statusText,
-                    version: _appVersion,
-                    showCoreResources: _showCoreResources,
-                    coreMemory: memory == null
-                        ? null
-                        : '${(memory / (1024 * 1024)).toStringAsFixed(1)} MB',
-                    coreCpu: cpu == null ? null : '${cpu.toStringAsFixed(1)}%',
-                    coreCpuPercent: cpu,
-                    detail: _statusError == null
-                        ? '$serviceMode · ${_config.fileName ?? '未选择配置'}'
-                        : '状态检测失败：$_statusError',
-                    download: _formatSpeed(_downloadBytesPerSecond),
-                    upload: _formatSpeed(_uploadBytesPerSecond),
-                    downloadTotal:
-                        _formatSpeed(_downloadBytesTotal).split('/').first,
-                    uploadTotal:
-                        _formatSpeed(_uploadBytesTotal).split('/').first,
-                    mode: _proxyMode,
-                    changingMode: _changingProxyMode,
-                    onToggle: _canOperate ? _toggle : null,
-                    onMode: _setProxyMode,
-                    onRefresh: _refresh,
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onHorizontalDragEnd: (details) {
+                final velocity = details.primaryVelocity ?? 0;
+                if (velocity.abs() < 180) return;
+                final forward = (velocity < 0) ==
+                    (Directionality.of(context) == TextDirection.ltr);
+                final nextNav = tab.index + (forward ? 1 : -1);
+                if (nextNav >= 0 && nextNav < _HomeTab.values.length) {
+                  _selectHomeTab(nextNav);
+                }
+              },
+              child: IndexedStack(
+                index: tab.index,
+                children: [
+                  PulseScrollingPage(
+                    title: 'Mclash',
+                    child: PulseDashboard(
+                      running: running,
+                      busy: dashboardBusy,
+                      status: _statusText,
+                      version: _appVersion,
+                      showCoreResources: _showCoreResources,
+                      coreMemory: memory == null
+                          ? null
+                          : '${(memory / (1024 * 1024)).toStringAsFixed(1)} MB',
+                      coreCpu: cpu == null ? null : '${cpu.toStringAsFixed(1)}%',
+                      coreCpuPercent: cpu,
+                      detail: _statusError == null
+                          ? '$serviceMode · ${_config.fileName ?? '未选择配置'}'
+                          : '状态检测失败：$_statusError',
+                      download: _formatSpeed(_downloadBytesPerSecond),
+                      upload: _formatSpeed(_uploadBytesPerSecond),
+                      downloadTotal:
+                          _formatSpeed(_downloadBytesTotal).split('/').first,
+                      uploadTotal:
+                          _formatSpeed(_uploadBytesTotal).split('/').first,
+                      mode: _proxyMode,
+                      changingMode: _changingProxyMode,
+                      onToggle: _canOperate ? _toggle : null,
+                      onMode: _setProxyMode,
+                      onRefresh: _refresh,
+                    ),
                   ),
-                ),
-                TickerMode(
-                  enabled: tab == _HomeTab.proxies,
-                  child: ProxyPanelPage(
-                    proxyRunning: running,
-                    proxyMode: _proxyMode,
-                    visible: tab == _HomeTab.proxies,
-                    panelVisibilityPreferences: _panelVisibilityPreferences,
-                    service: _service,
+                  TickerMode(
+                    enabled: tab == _HomeTab.proxies,
+                    child: ProxyPanelPage(
+                      proxyRunning: running,
+                      proxyMode: _proxyMode,
+                      visible: tab == _HomeTab.proxies,
+                      panelVisibilityPreferences: _panelVisibilityPreferences,
+                      service: _service,
+                    ),
                   ),
-                ),
-                PulseScrollingPage(
-                  title: '配置与订阅',
-                  child: ConfigPage(
-                    proxyRunning: _status != ProxyStatus.stopped,
-                    service: _service,
-                    proxyStatus: _statusNotifier,
-                    menuPreferences: _configMenuPreferences,
+                  PulseScrollingPage(
+                    title: '配置与订阅',
+                    child: ConfigPage(
+                      proxyRunning: _status != ProxyStatus.stopped,
+                      service: _service,
+                      proxyStatus: _statusNotifier,
+                      menuPreferences: _configMenuPreferences,
+                    ),
                   ),
-                ),
-                PulseScrollingPage(
-                  title: '设置',
-                  child: Builder(
-                      builder: (context) => CustomScrollView(
-                            slivers: [
-                              SliverPadding(
-                                padding: EdgeInsets.fromLTRB(
-                                    MediaQuery.sizeOf(context).width < 380
-                                        ? 12
-                                        : 16,
-                                    PulseScrollingPage.topInsetOf(context),
-                                    MediaQuery.sizeOf(context).width < 380
-                                        ? 12
-                                        : 16,
-                                    18 + MediaQuery.paddingOf(context).bottom),
-                                sliver: SliverList.list(children: [
-                                  const PulseSectionLabel('代理接管'),
-                                  PulseSettingsGroup(children: [
-                                    SettingsDropdown<NetworkMode>(
-                                      label: '代理模式',
-                                      value: _savedNetworkMode,
-                                      options: const {
-                                        NetworkMode.proxy: '系统代理',
-                                        NetworkMode.tun: 'TUN',
-                                      },
-                                      onSelected: _canEditSettings
-                                          ? (mode) => _switchRunMode(
-                                              CoreType.mihomo, mode)
-                                          : null,
-                                    ),
-                                    _settingsSwitchRow(
-                                      context: context,
-                                      title: '绕过局域网',
-                                      value: _bypassLanEnabled,
-                                      onChanged: !_canEditSettings
-                                          ? null
-                                          : (enabled) =>
-                                              _changeSetting(() async {
-                                                await _service
-                                                    .setBypassLanEnabled(
-                                                        enabled);
-                                                if (_status ==
-                                                    ProxyStatus.stopped) {
-                                                  await _service
-                                                      .syncSystemProxy();
-                                                }
-                                                if (mounted) {
-                                                  setState(() =>
-                                                      _bypassLanEnabled =
-                                                          enabled);
-                                                }
-                                              }),
-                                    ),
-                                    _settingsSwitchRow(
-                                      context: context,
-                                      title: 'IPv6',
-                                      value: _ipv6Enabled,
-                                      onChanged: !_canEditSettings
-                                          ? null
-                                          : (enabled) =>
-                                              _changeSetting(() async {
-                                                await _service
-                                                    .setIpv6Enabled(enabled);
-                                                if (mounted) {
-                                                  setState(() =>
-                                                      _ipv6Enabled = enabled);
-                                                }
-                                              }),
-                                    ),
-                                  ]),
-                                  const PulseSectionLabel('工具'),
-                                  PulseSettingsGroup(children: [
-                                    SettingsCard(
-                                        icon: Icons.network_check_rounded,
-                                        title: '网络测试',
-                                        onTap: _openNetworkTest),
-                                    _settingsSwitchRow(
-                                      context: context,
-                                      title: '开机自启',
-                                      value: _serviceAutoStartEnabled,
-                                      onChanged: !_canEditSettings
-                                          ? null
-                                          : (enabled) =>
-                                              _changeSetting(() async {
-                                                await _service
-                                                    .setServiceAutoStartEnabled(
-                                                        enabled);
-                                                if (mounted) {
-                                                  setState(() =>
-                                                      _serviceAutoStartEnabled =
-                                                          enabled);
-                                                }
-                                              }),
-                                    ),
-                                    SettingsCard(
-                                        icon: Icons.system_update_alt_rounded,
-                                        title: '更新内核',
-                                        subtitle: 'Mihomo',
-                                        onTap: _showCoreUpdate),
-                                  ]),
-                                  const PulseSectionLabel('界面'),
-                                  PulseSettingsGroup(children: [
-                                    const AppearanceTile(),
-                                  ]),
-                                  const PulseSectionLabel('关于'),
-                                  PulseSettingsGroup(children: [
-                                    SettingsCard(
-                                        icon: Icons.developer_mode_rounded,
-                                        title: '开发者选项',
-                                        onTap: _showDeveloperSettings),
-                                    SettingsCard(
-                                        icon: Icons.info_outline_rounded,
-                                        title: '关于 Mclash',
-                                        onTap: _showAbout),
-                                  ]),
-                                ]),
-                              ),
-                              const PulseCollapseSlack(),
-                            ],
-                          )),
-                ),
-              ],
+                  PulseScrollingPage(
+                    title: '设置',
+                    child: Builder(builder: (context) => _settingsPage(context)),
+                  ),
+                ],
+              ),
             ),
           ),
         ),

@@ -14,7 +14,9 @@ void main() {
 }
 
 class MclashApp extends StatefulWidget {
-  const MclashApp({super.key});
+  const MclashApp({super.key, this.initialStyle});
+
+  final InterfaceStyle? initialStyle;
 
   @override
   State<MclashApp> createState() => _MclashAppState();
@@ -33,7 +35,11 @@ class _MclashAppState extends State<MclashApp> with WidgetsBindingObserver {
       }
     });
     WidgetsBinding.instance.addObserver(this);
-    _appearance.load();
+    if (widget.initialStyle case final style?) {
+      _appearance.preview(style: style);
+    } else {
+      _appearance.load();
+    }
     _appearance.refreshSystemColor();
     _appearance.refreshSystemFontSupport();
   }

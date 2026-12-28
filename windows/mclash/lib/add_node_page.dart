@@ -1,44 +1,334 @@
 import 'interface_strings.dart';
-import 'manual_node_dialog.dart';
-import 'manual_node_edit.dart';
-import 'package:flutter/services.dart';
+import 'manual_node_edit.dart' show manualNodeProtocolLabel;
 import 'node_input_file.dart';
 import 'dialog_typography.dart';
 import 'proxy_edit_access.dart';
 import 'management_style.dart';
-import 'add_action_button.dart';
 import 'package:flutter/material.dart';
 
-class AddNodePage extends StatefulWidget {
-  const AddNodePage({
+class ProxyNodeCardBody extends StatelessWidget {
+  const ProxyNodeCardBody({
     super.key,
-    required this.nodes,
-    required this.onDelete,
-    required this.onSave,
-    this.onReorder,
-    this.onReadNode,
-    this.onSaveNode,
-    this.onReadFile = pickNodeInputFile,
+    required this.title,
+    this.subtitle,
+    this.nodeDetails,
+    this.showEndpoint = false,
+    this.delayText,
+    this.delayColor,
+    this.selected = false,
+    this.compact = false,
+    this.showShare = true,
+    this.onShare,
+    this.showEdit = true,
+    this.onEdit,
+    this.showDelete = true,
+    this.onDelete,
+    this.deleteTooltip = '删除',
   });
 
-  final Future<String?> Function() onReadFile;
-  final Future<(Map<String, dynamic>?, String)> Function(String? name)?
-      onReadNode;
-  final Future<List<String>> Function(
-      Map<String, dynamic> node, Map<String, dynamic>? original)? onSaveNode;
-  final List<String> nodes;
-  final Future<List<String>> Function(List<String> order)? onReorder;
-  final Future<List<String>> Function(String name) onDelete;
-  final Future<List<String>> Function(String link) onSave;
+  final String title;
+  final String? subtitle;
+  final Map<String, dynamic>? nodeDetails;
+  final bool showEndpoint;
+  final String? delayText;
+  final Color? delayColor;
+  final bool selected;
+  final bool compact;
+  final bool showShare;
+  final VoidCallback? onShare;
+  final bool showEdit;
+  final VoidCallback? onEdit;
+  final bool showDelete;
+  final VoidCallback? onDelete;
+  final String deleteTooltip;
 
   @override
-  State<AddNodePage> createState() => _AddNodePageState();
+  Widget build(BuildContext context) {
+    final endpoint = showEndpoint ? formatProxyNodeEndpoint(nodeDetails) : null;
+    final protocol = formatProxyNodeProtocol(nodeDetails);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final protocolColor =
+        dark ? const Color(0xFFFF8C2B) : const Color(0xFFD96B00);
+
+    Widget actionButton({
+      required String tooltip,
+      required IconData icon,
+      required VoidCallback? onPressed,
+      double size = 20,
+    }) =>
+        IconButton(
+          tooltip: context.tr(tooltip),
+          onPressed: onPressed,
+          icon: Icon(icon, size: compact ? size - 2 : size),
+          color: colors.onSurface,
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          constraints: BoxConstraints.tightFor(
+            width: compact ? 34 : 38,
+            height: compact ? 28 : 34,
+          ),
+        );
+
+    final protocolStyle = theme.textTheme.bodySmall?.copyWith(
+      fontSize: compact ? 12 : 13,
+      height: compact ? 1.25 : 1.35,
+      fontWeight: FontWeight.w500,
+      color: protocolColor,
+    );
+    final delayStyle = theme.textTheme.bodySmall?.copyWith(
+      fontSize: compact ? 12 : 13,
+      height: compact ? 1.25 : 1.35,
+      fontWeight: FontWeight.w500,
+      color: delayColor ?? colors.onSurfaceVariant,
+    );
+
+    return Padding(
+      padding: compact
+          ? const EdgeInsets.fromLTRB(14, 7, 6, 8)
+          : const EdgeInsets.fromLTRB(16, 10, 6, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontSize: compact ? 15 : 16,
+                    fontWeight: FontWeight.w500,
+                    height: compact ? 1.25 : 1.35,
+                    color: selected ? colors.primary : colors.onSurface,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (showShare)
+                    actionButton(
+                      tooltip: '复制节点链接',
+                      icon: Icons.share_rounded,
+                      onPressed: onShare,
+                    ),
+                  if (showEdit)
+                    actionButton(
+                      tooltip: '编辑',
+                      icon: Icons.edit_rounded,
+                      onPressed: onEdit,
+                    ),
+                  if (showDelete)
+                    actionButton(
+                      tooltip: deleteTooltip,
+                      icon: Icons.delete_forever_rounded,
+                      size: 21,
+                      onPressed: onDelete,
+                    ),
+                ],
+              ),
+            ],
+          ),
+          if (endpoint != null) ...[
+            SizedBox(height: compact ? 2 : 6),
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: Text(
+                endpoint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontSize: compact ? 12.5 : 13.5,
+                  height: compact ? 1.25 : 1.35,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+          if (protocol != null || subtitle != null || delayText != null) ...[
+            SizedBox(height: compact ? 4 : 8),
+            Padding(
+              padding: const EdgeInsets.only(right: 10),
+              child: subtitle != null
+                  ? LayoutBuilder(
+                      builder: (context, constraints) {
+                        final hasSides = protocol != null || delayText != null;
+                        final maxSubtitleWidth = constraints.hasBoundedWidth
+                            ? constraints.maxWidth * (hasSides ? 0.6 : 1.0)
+                            : double.infinity;
+                        return Row(
+                          children: [
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: protocol == null
+                                    ? const SizedBox.shrink()
+                                    : Text(
+                                        protocol,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: protocolStyle,
+                                      ),
+                              ),
+                            ),
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: maxSubtitleWidth,
+                              ),
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 6),
+                                child: Text(
+                                  subtitle!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontSize: compact ? 11.5 : 12.5,
+                                    height: compact ? 1.25 : 1.35,
+                                    color: colors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: delayText == null
+                                    ? const SizedBox.shrink()
+                                    : Text(
+                                        delayText!,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: delayStyle,
+                                      ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    )
+                  : Row(
+                      children: [
+                        Expanded(
+                          child: protocol == null
+                              ? const SizedBox.shrink()
+                              : Text(
+                                  protocol,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: protocolStyle,
+                                ),
+                        ),
+                        if (delayText != null) ...[
+                          const SizedBox(width: 12),
+                          Text(
+                            delayText!,
+                            maxLines: 1,
+                            style: delayStyle,
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
-class _AddNodePageState extends State<AddNodePage> {
+Color proxyNodeDelayColor(BuildContext context, int? delay) {
+  final theme = Theme.of(context);
+  final colors = theme.colorScheme;
+  final dark = theme.brightness == Brightness.dark;
+  if (delay == null) return colors.onSurfaceVariant;
+  if (delay <= 500) {
+    return dark ? const Color(0xFF28B978) : const Color(0xFF1F8F5C);
+  }
+  if (delay <= 1000) {
+    return dark ? const Color(0xFFE5A93B) : const Color(0xFFB78018);
+  }
+  return colors.error;
+}
+
+String? formatProxyNodeEndpoint(Map<String, dynamic>? node) {
+  if (node == null) return null;
+  var server = node['server']?.toString().trim() ?? '';
+  var port = node['port']?.toString().trim() ?? '';
+  if (port.isEmpty) {
+    port = (node['ports'] ?? node['port-range'])?.toString().trim() ?? '';
+  }
+  if (server.isEmpty && node['peers'] is List) {
+    for (final peer in node['peers'] as List) {
+      if (peer is Map) {
+        server = peer['server']?.toString().trim() ?? '';
+        port = peer['port']?.toString().trim() ?? '';
+        if (server.isNotEmpty) break;
+      }
+    }
+  }
+  if (server.isEmpty) return null;
+  if (port.isEmpty) return server;
+  return '$server : $port';
+}
+
+String? formatProxyNodeProtocol(Map<String, dynamic>? node) {
+  if (node == null) return null;
+  final type = node['type']?.toString().trim() ?? '';
+  if (type.isEmpty) return null;
+  final protocol = manualNodeProtocolLabel(type);
+  var network = node['network']?.toString().trim().toLowerCase() ?? '';
+  if (network == 'ws' &&
+      (node['ws-opts'] as Map?)?['v2ray-http-upgrade'] == true) {
+    network = 'httpupgrade';
+  }
+  if (network.isEmpty || network == 'tcp') return protocol;
+  return '$protocol / $network';
+}
+
+Future<void> showAddNodeDialog(
+  BuildContext context, {
+  required Future<void> Function(String link) onSave,
+  VoidCallback? onManual,
+  Future<String?> Function() onReadFile = pickNodeInputFile,
+}) =>
+    showDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      builder: (_) => ProxyEditAccess.inherit(
+        context,
+        (_) => _AddNodeDialog(
+          onSave: onSave,
+          onManual: onManual,
+          onReadFile: onReadFile,
+        ),
+      ),
+    );
+
+class _AddNodeDialog extends StatefulWidget {
+  const _AddNodeDialog({
+    required this.onSave,
+    required this.onManual,
+    required this.onReadFile,
+  });
+
+  final Future<void> Function(String link) onSave;
+  final VoidCallback? onManual;
+  final Future<String?> Function() onReadFile;
+
+  @override
+  State<_AddNodeDialog> createState() => _AddNodeDialogState();
+}
+
+class _AddNodeDialogState extends State<_AddNodeDialog> {
   final _controller = TextEditingController();
-  late List<String> _nodes = List<String>.from(widget.nodes);
-  bool _saving = false;
+  var _saving = false;
   String? _error;
 
   @override
@@ -47,338 +337,139 @@ class _AddNodePageState extends State<AddNodePage> {
     super.dispose();
   }
 
-  Future<void> _change(Future<List<String>> Function() action) async {
-    if (!ProxyEditAccess.allowed(context)) {
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final nodes = await action();
-      if (!mounted) return;
-      setState(() => _nodes = nodes);
-    } catch (failure) {
-      if (mounted) setState(() => _error = failure.toString());
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _showNodeEditor([String? name]) async {
-    final read = widget.onReadNode;
-    final save = widget.onSaveNode;
-    if (read == null || save == null || _saving) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    try {
-      final (original, host) = await read(name);
-      if (!mounted) return;
-      setState(() => _saving = false);
-      await showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => ProxyEditAccess.inherit(
-            context,
-            (_) => ManualNodeDialog(
-                  original: original,
-                  canEdit: ProxyEditAccess.allowed,
-                  host: host,
-                  onSave: (node) async {
-                    final nodes = await save(node, original);
-                    if (mounted) setState(() => _nodes = nodes);
-                  },
-                )),
-      );
-    } on FormatException catch (failure) {
-      if (mounted) setState(() => _error = failure.message);
-    } catch (_) {
-      if (mounted) setState(() => _error = '无法读取节点');
-    } finally {
-      if (mounted && _saving) setState(() => _saving = false);
-    }
-  }
-
-  Future<void> _shareNode(String name) async {
-    if (_saving || widget.onReadNode == null) return;
-    setState(() => _error = null);
-    try {
-      final (node, _) = await widget.onReadNode!(name);
-      if (!mounted || node == null) return;
-      final link = manualNodeShareLink(node);
-      if (link == null) {
-        setState(() => _error = '当前节点的参数无法用链接完整表示');
-        return;
-      }
-      await Clipboard.setData(ClipboardData(text: link));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: UiText('节点链接已复制，包含节点连接信息')),
-        );
-      }
-    } catch (_) {
-      if (mounted) setState(() => _error = '无法复制节点链接');
-    }
-  }
-
-  Future<void> _add() async {
-    _controller.clear();
-    String? error;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: true,
-      builder: (_) => ProxyEditAccess.inherit(
-          context,
-          (context) => StatefulBuilder(
-                builder: (context, update) => PopScope(
-                  canPop: !_saving,
-                  child: DialogTypography(
-                      child: AlertDialog(
-                    alignment: Alignment.center,
-                    insetPadding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 24),
-                    title: const UiText('添加节点'),
-                    titleTextStyle: pulseDialogTitleStyle(context),
-                    contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
-                    scrollable: true,
-                    actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                    content: SizedBox(
-                      width: 400,
-                      child: TextField(
-                        controller: _controller,
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodyMedium
-                            ?.copyWith(fontSize: 14, height: 1.45),
-                        enabled: ProxyEditAccess.allowed(context) && !_saving,
-                        minLines: 1,
-                        maxLines: 6,
-                        decoration: managementFieldDecoration(
-                                context, '节点链接或 Mihomo YAML')
-                            .copyWith(
-                                errorText: context.trOptional(error),
-                                errorMaxLines: 8,
-                                errorStyle: Theme.of(context)
-                                    .textTheme
-                                    .bodySmall
-                                    ?.copyWith(
-                                        fontSize: 12,
-                                        height: 1.45,
-                                        color: Theme.of(context)
-                                            .colorScheme
-                                            .error)),
-                      ),
+  @override
+  Widget build(BuildContext context) {
+    final allowed = ProxyEditAccess.allowed(context);
+    return PopScope(
+      canPop: !_saving,
+      child: DialogTypography(
+        child: AlertDialog(
+          alignment: Alignment.center,
+          insetPadding:
+              const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+          title: const UiText('添加节点'),
+          titleTextStyle: pulseDialogTitleStyle(context),
+          contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 12),
+          scrollable: true,
+          actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          content: SizedBox(
+            width: 400,
+            child: TextField(
+              controller: _controller,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(fontSize: 14, height: 1.45),
+              enabled: allowed && !_saving,
+              minLines: 1,
+              maxLines: 6,
+              decoration:
+                  managementFieldDecoration(context, '节点链接或 Mihomo YAML')
+                      .copyWith(
+                errorText: context.trOptional(_error),
+                errorMaxLines: 8,
+                errorStyle: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: 12,
+                      height: 1.45,
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                    actions: [
-                      TextButtonTheme(
-                        data: TextButtonThemeData(
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(0, 44),
-                            padding: const EdgeInsets.symmetric(horizontal: 2),
-                            textStyle: Theme.of(context)
-                                .textTheme
-                                .labelLarge
-                                ?.copyWith(
-                                  fontSize: 14,
-                                  height: 1.45,
-                                  fontWeight: FontWeight.normal,
-                                ),
-                          ),
-                        ),
-                        child: Row(
-                          children: <Widget>[
-                            TextButton(
-                              onPressed: widget.onSaveNode == null ||
-                                      widget.onReadNode == null ||
-                                      _saving ||
-                                      !ProxyEditAccess.allowed(context)
-                                  ? null
-                                  : () {
-                                      Navigator.of(context).pop();
-                                      _showNodeEditor();
-                                    },
-                              child: const UiText('手动'),
-                            ),
-                            TextButton(
-                              onPressed:
-                                  _saving || !ProxyEditAccess.allowed(context)
-                                      ? null
-                                      : () async {
-                                          setState(() => _saving = true);
-                                          update(() => error = null);
-                                          try {
-                                            final content =
-                                                await widget.onReadFile();
-                                            if (!context.mounted) return;
-                                            if (content != null) {
-                                              _controller.text = content;
-                                            }
-                                          } catch (_) {
-                                            if (context.mounted) {
-                                              update(() => error =
-                                                  '无法读取节点文件，请选择 UTF-8 编码的 YAML 文件（最多 8 MiB）');
-                                            }
-                                          } finally {
-                                            if (mounted) {
-                                              setState(() => _saving = false);
-                                            }
-                                            if (context.mounted) update(() {});
-                                          }
-                                        },
-                              child: const UiText('文件'),
-                            ),
-                            TextButton(
-                              onPressed: _saving
-                                  ? null
-                                  : () => Navigator.of(context).pop(),
-                              child: const UiText('取消'),
-                            ),
-                            FilledButton(
-                                style: FilledButton.styleFrom(
-                                    minimumSize: const Size(0, 44),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 2),
-                                    textStyle: Theme.of(context)
-                                        .textTheme
-                                        .labelLarge
-                                        ?.copyWith(
-                                            fontSize: 14,
-                                            height: 1.45,
-                                            fontWeight: FontWeight.normal)),
-                                onPressed: !ProxyEditAccess.allowed(context) ||
-                                        _saving
-                                    ? null
-                                    : () async {
-                                        setState(() => _saving = true);
-                                        update(() => error = null);
-                                        try {
-                                          final nodes = await widget
-                                              .onSave(_controller.text.trim());
-                                          if (!mounted) return;
-                                          setState(() {
-                                            _nodes = nodes;
-                                            _saving = false;
-                                          });
-                                          if (context.mounted) {
-                                            Navigator.of(context).pop();
-                                          }
-                                        } catch (failure) {
-                                          if (mounted) {
-                                            setState(() => _saving = false);
-                                          }
-                                          if (context.mounted) {
-                                            update(() =>
-                                                error = failure.toString());
-                                          }
-                                        }
-                                      },
-                                child: const UiText('保存')),
-                          ].map((button) => Expanded(child: button)).toList(),
-                        ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButtonTheme(
+              data: TextButtonThemeData(
+                style: TextButton.styleFrom(
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        fontSize: 14,
+                        height: 1.45,
+                        fontWeight: FontWeight.normal,
                       ),
-                    ],
-                  )),
                 ),
-              )),
+              ),
+              child: Row(
+                children: <Widget>[
+                  TextButton(
+                    onPressed: widget.onManual == null || _saving || !allowed
+                        ? null
+                        : () {
+                            Navigator.of(context).pop();
+                            widget.onManual!();
+                          },
+                    child: const UiText('手动'),
+                  ),
+                  TextButton(
+                    onPressed: _saving || !allowed
+                        ? null
+                        : () async {
+                            setState(() {
+                              _saving = true;
+                              _error = null;
+                            });
+                            try {
+                              final content = await widget.onReadFile();
+                              if (!mounted) return;
+                              if (content != null) {
+                                _controller.text = content;
+                              }
+                            } catch (_) {
+                              if (mounted) {
+                                _error =
+                                    '无法读取节点文件，请选择 UTF-8 编码的 YAML 文件（最多 8 MiB）';
+                              }
+                            } finally {
+                              if (mounted) setState(() => _saving = false);
+                            }
+                          },
+                    child: const UiText('文件'),
+                  ),
+                  TextButton(
+                    onPressed:
+                        _saving ? null : () => Navigator.of(context).pop(),
+                    child: const UiText('取消'),
+                  ),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 2),
+                      textStyle:
+                          Theme.of(context).textTheme.labelLarge?.copyWith(
+                                fontSize: 14,
+                                height: 1.45,
+                                fontWeight: FontWeight.normal,
+                              ),
+                    ),
+                    onPressed: _saving || !allowed
+                        ? null
+                        : () async {
+                            setState(() {
+                              _saving = true;
+                              _error = null;
+                            });
+                            try {
+                              await widget.onSave(_controller.text.trim());
+                              if (!context.mounted) return;
+                              setState(() => _saving = false);
+                              Navigator.of(context).pop();
+                            } catch (failure) {
+                              if (mounted) {
+                                setState(() {
+                                  _saving = false;
+                                  _error = failure.toString();
+                                });
+                              }
+                            }
+                          },
+                    child: const UiText('保存'),
+                  ),
+                ].map((button) => Expanded(child: button)).toList(),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-        canPop: !_saving,
-        child: Scaffold(
-          appBar: AppBar(title: UiText('添加节点（${_nodes.length}）')),
-          floatingActionButtonLocation: managementAddButtonLocation(context),
-          floatingActionButton: AddActionButton(
-              tooltip: '添加节点',
-              onPressed:
-                  !ProxyEditAccess.allowed(context) || _saving ? null : _add),
-          body: ManagementBody(
-            loading: _saving,
-            child: Column(children: [
-              if (_error != null)
-                UiText(_error!,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
-              if (_nodes.isEmpty) const UiText('暂无手动节点'),
-              Expanded(
-                  child: ReorderableListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 168),
-                buildDefaultDragHandles: false,
-                // Keep compatibility with Flutter 3.32 CI.
-                // ignore: deprecated_member_use
-                onReorder: (oldIndex, newIndex) {
-                  if (_saving ||
-                      widget.onReorder == null ||
-                      !ProxyEditAccess.allowed(context)) {
-                    return;
-                  }
-                  if (newIndex > oldIndex) newIndex--;
-                  if (oldIndex == newIndex) return;
-                  final order = [..._nodes];
-                  order.insert(newIndex, order.removeAt(oldIndex));
-                  _change(() => widget.onReorder!(order));
-                },
-                children: [
-                  for (var i = 0; i < _nodes.length; i++)
-                    ManagementCard(
-                      key: ValueKey(_nodes[i]),
-                      child: ListTile(
-                        title: Text(_nodes[i]),
-                        trailing:
-                            Row(mainAxisSize: MainAxisSize.min, children: [
-                          if (widget.onReadNode != null)
-                            PopupMenuButton<String>(
-                              tooltip: context.tr('节点操作'),
-                              enabled: !_saving,
-                              onSelected: (action) {
-                                if (action == 'edit') {
-                                  _showNodeEditor(_nodes[i]);
-                                } else {
-                                  _shareNode(_nodes[i]);
-                                }
-                              },
-                              itemBuilder: (context) => [
-                                if (widget.onSaveNode != null)
-                                  PopupMenuItem(
-                                    value: 'edit',
-                                    enabled: ProxyEditAccess.allowed(context),
-                                    child: const UiText('编辑'),
-                                  ),
-                                const PopupMenuItem(
-                                  value: 'share',
-                                  child: UiText('复制节点链接'),
-                                ),
-                              ],
-                            ),
-                          ManagementDeleteButton(
-                            tooltip: '删除手动节点',
-                            onPressed: _saving ||
-                                    !ProxyEditAccess.allowed(context)
-                                ? null
-                                : () =>
-                                    _change(() => widget.onDelete(_nodes[i])),
-                          ),
-                          ReorderableDragStartListener(
-                            index: i,
-                            enabled: !_saving &&
-                                widget.onReorder != null &&
-                                ProxyEditAccess.allowed(context),
-                            child: const SizedBox(
-                                width: 48,
-                                height: 48,
-                                child: Icon(Icons.drag_handle)),
-                          ),
-                        ]),
-                      ),
-                    ),
-                ],
-              )),
-            ]),
-          ),
-        ),
-      );
 }

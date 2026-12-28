@@ -9,7 +9,7 @@ import 'dialog_typography.dart';
 import 'settings_sheet.dart';
 
 enum ConfigMenuAction {
-  addNode('添加节点', Icons.add_link),
+  addNode('节点管理', Icons.add_link),
   host('修改 Host', Icons.dns_outlined),
   prependProxy('链式节点', Icons.link),
   groups('代理组管理', Icons.account_tree_outlined),
@@ -29,14 +29,17 @@ enum ConfigMenuAction {
   static const defaultHidden = {host, prependProxy, groupIcons, dns};
 }
 
-class ConfigMenuPreferences {
+class ConfigMenuPreferences extends ChangeNotifier {
   ConfigMenuPreferences({Future<File?> Function()? fileProvider})
       : _fileProvider =
             fileProvider ?? (() => appPreferenceFile('config-menu.json'));
 
   final Future<File?> Function() _fileProvider;
+  Set<ConfigMenuAction> _current = ConfigMenuAction.defaultHidden;
   Future<Set<ConfigMenuAction>>? _loaded;
   Future<void> _writes = Future.value();
+
+  Set<ConfigMenuAction> get current => _current;
 
   Future<Set<ConfigMenuAction>> load() => _loaded ??= _read();
 
@@ -46,14 +49,19 @@ class ConfigMenuPreferences {
       if (file != null && await file.exists()) {
         final hidden = jsonDecode(await file.readAsString());
         if (hidden is List) {
-          return Set.unmodifiable(ConfigMenuAction.values
+          final parsed = Set.unmodifiable(ConfigMenuAction.values
               .where((action) => hidden.contains(action.name)));
+          _current = parsed;
+          notifyListeners();
+          return parsed;
         }
       }
     } on Exception {
       // Use the default menu when preferences are unavailable.
     }
-    return ConfigMenuAction.defaultHidden;
+    _current = ConfigMenuAction.defaultHidden;
+    notifyListeners();
+    return _current;
   }
 
   Future<void> save(Set<ConfigMenuAction> hidden) {
@@ -74,7 +82,9 @@ class ConfigMenuPreferences {
       } finally {
         if (await temporary.exists()) await temporary.delete();
       }
+      _current = snapshot;
       _loaded = Future.value(snapshot);
+      notifyListeners();
     });
     _writes = write.catchError((Object _) {});
     return write;

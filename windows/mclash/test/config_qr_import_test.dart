@@ -130,11 +130,11 @@ void main() {
       operation: 'create'
     ),
     (
-      name: 'adds an airport to an active local config',
+      name: 'adds an airport when only a local config exists',
       raw: _airport,
       hasConfig: true,
       existing: false,
-      operation: 'attach'
+      operation: 'add'
     ),
     (
       name: 'creates a config for an airport',
@@ -224,7 +224,11 @@ void main() {
         } else {
           final (operation, id, value) = service.changes.single;
           expect(operation, scenario.operation);
-          expect(id, scenario.hasConfig ? 'active' : null);
+          expect(
+              id,
+              scenario.operation == 'add'
+                  ? null
+                  : (scenario.hasConfig ? 'active' : null));
           expect(value, scenario.raw == _node ? contains('Scanned') : _airport);
         }
         await tester.pump(const Duration(seconds: 7));
