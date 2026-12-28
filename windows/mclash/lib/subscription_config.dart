@@ -168,8 +168,11 @@ List<_DisambiguatedAssignment> _allocateUniqueNames(
 bool _hasModernSuperscriptMultiPrefix(String name) {
   final caret = name.indexOf('^');
   if (caret <= 0) return false;
-  final digits =
-      name.substring(0, caret).split('').map(_superscriptDigits.indexOf).toList();
+  final digits = name
+      .substring(0, caret)
+      .split('')
+      .map(_superscriptDigits.indexOf)
+      .toList();
   if (digits.isEmpty || digits.any((d) => d < 0)) return false;
   final number = int.tryParse(digits.join());
   return number != null && number >= 2;
@@ -216,7 +219,8 @@ SubscriptionSourceResolution resolveSubscriptionSources(
   bool matchesCount(int count) {
     if (count <= 0) return false;
     if (count == 1) return true;
-    return nonManual.every((name) => subscriptionNodeOrigin(name, count) != null);
+    return nonManual
+        .every((name) => subscriptionNodeOrigin(name, count) != null);
   }
 
   final embedded = readSubscriptionSourceLinks(clean);
@@ -252,8 +256,8 @@ SubscriptionSourceResolution resolveSubscriptionSources(
       return SubscriptionSourceResolution.resolved(profileLinks);
     }
     final probeCount = profileLinks.length > 99 ? profileLinks.length : 99;
-    final anyPrefixed =
-        nonManual.any((name) => subscriptionNodeOrigin(name, probeCount) != null);
+    final anyPrefixed = nonManual
+        .any((name) => subscriptionNodeOrigin(name, probeCount) != null);
     if (!anyPrefixed) {
       final known = <String>{
         for (final k in infos.keys)
@@ -488,7 +492,8 @@ String reorderAirportConfig(
       List.generate(nextLinks.length, (_) => <Map<String, dynamic>>[]);
   for (final raw in nodes) {
     if (raw is! Map) continue;
-    final plain = Map<String, dynamic>.from(_plainSubscriptionValue(raw) as Map);
+    final plain =
+        Map<String, dynamic>.from(_plainSubscriptionValue(raw) as Map);
     final name = plain['name'] as String?;
     if (name == null) continue;
     final upstream = plain['dialer-proxy'];
@@ -691,7 +696,8 @@ String buildSubscriptionConfig(String template, String subscription,
         raw['type'] is! String) {
       throw const FormatException('订阅节点缺少名称或类型');
     }
-    final plain = Map<String, dynamic>.from(_plainSubscriptionValue(raw) as Map);
+    final plain =
+        Map<String, dynamic>.from(_plainSubscriptionValue(raw) as Map);
     final name = plain['name'] as String;
     downloadedMaps.add(plain);
     origins.add(sourceCount <= 1

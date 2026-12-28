@@ -1351,8 +1351,7 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         throw ArgumentError('Configuration cannot be empty.');
       }
       _profilePath(id);
-      final runtime =
-          await _runtimeConfigForCurrentMode(content);
+      final runtime = await _runtimeConfigForCurrentMode(content);
       await _validateSavedConfig(runtime);
       final state = await _readSettings();
       final profile = File(_profilePath(id));
@@ -2120,7 +2119,8 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         _stateMap(state, 'profileSubscriptionWebsites')[id] as Map? ??
             const {});
     if (convertingLocal) {
-      await _saveProfile(id, markLocalNodes(await getConfigContent(id)), changes,
+      await _saveProfile(
+          id, markLocalNodes(await getConfigContent(id)), changes,
           sources: const {}, requireRegistered: true);
     } else if (order != null && next.join('\n') != links.join('\n')) {
       await _requireConfigEditable();

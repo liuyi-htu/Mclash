@@ -811,7 +811,8 @@ class _ConfigPageState extends State<ConfigPage> {
       }
       final name = link.name ?? '机场 ${links.length + 1}';
       await _applyAirportChange(
-        () => _service.editSubscriptionAirport(profile.id, name: name, url: url),
+        () =>
+            _service.editSubscriptionAirport(profile.id, name: name, url: url),
         message: '机场已添加',
       );
     } catch (error) {
@@ -1976,13 +1977,14 @@ class _ProfileNodesPage extends StatefulWidget {
   final Map<String, int> initialDelays;
   final int initialSourceCount;
   final Future<
-      ({
-        ConfigProfile? profile,
-        List<List<String>> nodes,
-        Map<String, Map<String, dynamic>> details,
-        Map<String, int> delays,
-        int sourceCount,
-      })> Function() onReload;
+          ({
+            ConfigProfile? profile,
+            List<List<String>> nodes,
+            Map<String, Map<String, dynamic>> details,
+            Map<String, int> delays,
+            int sourceCount,
+          })>
+      Function() onReload;
   final Future<void> Function(ConfigProfile profile, String link) onAddNodeLink;
   final Future<void> Function(BuildContext context, ConfigProfile profile)
       onAddManualNode;
@@ -2055,7 +2057,8 @@ class _ProfileNodesPageState extends State<_ProfileNodesPage> {
             if (mounted) await _reload();
           },
           onManual: () {
-            unawaited(_runBusy(() => widget.onAddManualNode(context, _profile)));
+            unawaited(
+                _runBusy(() => widget.onAddManualNode(context, _profile)));
           },
         );
       case _AddConfigAction.scan:
