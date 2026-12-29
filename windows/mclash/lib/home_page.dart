@@ -1,5 +1,6 @@
 import 'client_memory.dart';
 import 'outbound_route.dart';
+import 'single_page_config.dart';
 import 'interface_strings.dart';
 import 'config_menu_settings.dart';
 import 'settings_sheet.dart';
@@ -61,6 +62,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   late final ProxyPlatformService _service =
       widget.service ?? NativeProxyService.instance;
   NetworkSpeedTestController? _networkSpeedTest;
+  final _sharedExits = SharedExitController();
 
   final _statusNotifier = ValueNotifier(ProxyStatus.checking);
   ProxyStatus get _status => _statusNotifier.value;
@@ -159,6 +161,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           proxyRunning: _status == ProxyStatus.running,
           service: _service,
           speedTest: speedTest,
+          sharedExits: _sharedExits,
         ),
       ),
     );
@@ -270,6 +273,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   void dispose() {
     RemoteIconCache.instance.detach(_resolveIconPort);
     _networkSpeedTest?.dispose();
+    _sharedExits.dispose();
     _homeVisibilityPreferences.removeListener(_onHomeVisibilityChanged);
     WidgetsBinding.instance.removeObserver(this);
     _stopTimers();
@@ -1606,6 +1610,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           proxyMode: _proxyMode,
           panelVisibilityPreferences: _panelVisibilityPreferences,
           singlePageMenuPreferences: _singlePageMenuPreferences,
+          sharedExits: _sharedExits,
           service: _service,
           singlePage: config,
           singlePageSettings: Builder(
@@ -1685,6 +1690,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       visible: tab == _HomeTab.proxies,
                       panelVisibilityPreferences: _panelVisibilityPreferences,
                       singlePageMenuPreferences: _singlePageMenuPreferences,
+                      sharedExits: _sharedExits,
                       service: _service,
                     ),
                   ),

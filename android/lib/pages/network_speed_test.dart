@@ -490,26 +490,150 @@ Future<String> _readNetworkText(
   }
 }
 
-_IpInfo? _parseDomesticSpeedExit(String body) {
-  final data = (jsonDecode(body) as Map)['data'] as Map;
-  final location = (data['location'] as List)
-      .whereType<String>()
-      .where((value) => value.isNotEmpty)
-      .toList(growable: false);
-  final ip = data['ip'] as String;
-  if (InternetAddress.tryParse(ip) == null) return null;
-  final country = location.firstOrNull;
+String? _cleanLocationValue(dynamic value) {
+  final text = value?.toString().trim();
+  return text == null || text.isEmpty ? null : text;
+}
+
+String? _domesticCountryCode({
+  String? rawCode,
+  String? country,
+  String? region,
+}) {
+  final normalized = rawCode?.trim().toUpperCase();
+  if (normalized != null &&
+      normalized.length == 2 &&
+      RegExp(r'^[A-Z]{2}$').hasMatch(normalized) &&
+      normalized != 'CN') {
+    return normalized;
+  }
+  String? fromName(String? text) {
+    if (text == null || text.isEmpty) return null;
+    for (final entry in _countryNamesZh.entries) {
+      if (entry.value == text) return entry.key;
+    }
+    if (text.contains('香港')) return 'HK';
+    if (text.contains('澳门')) return 'MO';
+    if (text.contains('台湾')) return 'TW';
+    for (final entry in _countryNamesZh.entries) {
+      if (text.contains(entry.value)) return entry.key;
+    }
+    return null;
+  }
+
+  final byRegion = region != null &&
+          (region.contains('香港') ||
+              region.contains('澳门') ||
+              region.contains('台湾'))
+      ? fromName(region)
+      : null;
+  if (byRegion != null) return byRegion;
+  if (normalized == 'CN') return 'CN';
+  return fromName(country);
+}
+
+_IpInfo? _parseBaiduDomesticExit(String body) {
+  final map = jsonDecode(body);
+  if (map is! Map) return null;
+  final code = map['code'];
+  if (code is String && code.toLowerCase() != 'success') return null;
+  final data = map['data'];
+  if (data is! Map) return null;
+  final ip = _cleanLocationValue(map['ip']) ?? _cleanLocationValue(data['ip']);
+  if (ip == null || InternetAddress.tryParse(ip) == null) return null;
+  final country = _cleanLocationValue(data['country']);
+  final region = _cleanLocationValue(data['prov']);
+  final city = _cleanLocationValue(data['city']) ?? region;
   return _IpInfo(
     ip: ip,
     country: country,
-    countryCode: _countryNamesZh.entries
-        .where((entry) => entry.value == country)
-        .firstOrNull
-        ?.key,
-    region: location.elementAtOrNull(1),
-    city: location.elementAtOrNull(2) ?? location.elementAtOrNull(1),
+    countryCode: _domesticCountryCode(
+      rawCode: _cleanLocationValue(data['area_code']),
+      country: country,
+      region: region,
+    ),
+    region: region,
+    city: city,
+    isp: _cleanLocationValue(data['isp']),
+    timezone: _cleanLocationValue(data['timezone']),
+    source: 'baidubce',
+  );
+}
+
+_IpInfo? _parseBilibiliDomesticExit(String body) {
+  final map = jsonDecode(body);
+  if (map is! Map) return null;
+  if (map['code'] != null && map['code'] != 0) return null;
+  final data = map['data'];
+  if (data is! Map) return null;
+  final ip =
+      _cleanLocationValue(data['addr']) ?? _cleanLocationValue(data['ip']);
+  if (ip == null || InternetAddress.tryParse(ip) == null) return null;
+  final country = _cleanLocationValue(data['country']);
+  final region = _cleanLocationValue(data['province']) ??
+      _cleanLocationValue(data['region']);
+  final city = _cleanLocationValue(data['city']) ?? region;
+  return _IpInfo(
+    ip: ip,
+    country: country,
+    countryCode: _domesticCountryCode(country: country, region: region),
+    region: region,
+    city: city,
+    isp: _cleanLocationValue(data['isp']),
+    source: 'bilibili',
+  );
+}
+
+_IpInfo? _parseDomesticSpeedExit(String body) {
+  final map = jsonDecode(body);
+  if (map is! Map) return null;
+  final data = map['data'];
+  if (data is! Map) return null;
+  final rawLocation = data['location'];
+  if (rawLocation is! List) return null;
+  final location = rawLocation
+      .whereType<String>()
+      .where((value) => value.isNotEmpty)
+      .toList(growable: false);
+  final ip = _cleanLocationValue(data['ip']);
+  if (ip == null || InternetAddress.tryParse(ip) == null) return null;
+  final country = location.firstOrNull;
+  final region = location.elementAtOrNull(1);
+  return _IpInfo(
+    ip: ip,
+    country: country,
+    countryCode: _domesticCountryCode(country: country, region: region),
+    region: region,
+    city: location.elementAtOrNull(2) ?? region,
     source: 'ipip.net',
   );
+}
+
+Future<_IpInfo?> _lookupDomesticExitInfo(
+  Future<String> Function(String, {required int timeout}) getText, {
+  int timeout = 4,
+}) async {
+  const providers = <(String, _IpInfo? Function(String))>[
+    (
+      'https://qifu-api.baidubce.com/ip/local/geo/v1/district',
+      _parseBaiduDomesticExit,
+    ),
+    (
+      'https://api.live.bilibili.com/xlive/web-room/v1/index/getIpInfo',
+      _parseBilibiliDomesticExit,
+    ),
+    (
+      'https://myip.ipip.net/json',
+      _parseDomesticSpeedExit,
+    ),
+  ];
+  for (final (url, parse) in providers) {
+    try {
+      final info = parse(await getText(url, timeout: timeout));
+      if (info != null) return info;
+    } catch (_) {}
+  }
+  return null;
 }
 
 Future<_IpInfo?> _probeSpeedExit(
@@ -560,15 +684,7 @@ Future<_IpInfo?> _probeSpeedExit(
         verifyResponse: verify,
       );
 
-  Future<_IpInfo?> domestic() async {
-    try {
-      return _parseDomesticSpeedExit(
-        await getText('https://myip.ipip.net/json', timeout: 3),
-      );
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<_IpInfo?> domestic() => _lookupDomesticExitInfo(getText, timeout: 3);
 
   if (path?.firstOrNull == 'DIRECT') {
     final info = await domestic();
@@ -581,6 +697,17 @@ Future<_IpInfo?> _probeSpeedExit(
   return path?.firstOrNull == 'DIRECT' ? null : domestic();
 }
 
+SinglePageExitInfo? _toSinglePageExit(_IpInfo info, int latencyMs) {
+  if (InternetAddress.tryParse(info.ip) == null) return null;
+  return SinglePageExitInfo(
+    latencyMs: latencyMs,
+    flag: info.flag,
+    locationZh: info.localizedLocation(english: false, showFlag: false),
+    locationEn: info.localizedLocation(english: true, showFlag: false),
+    ip: info.ip,
+  );
+}
+
 Future<({SinglePageExitInfo? domestic, SinglePageExitInfo? general})>
     probeSinglePageExits(
         {required OutboundRoute route, HttpClient? client}) async {
@@ -588,16 +715,6 @@ Future<({SinglePageExitInfo? domestic, SinglePageExitInfo? general})>
   final owned = client == null;
   final http = route.bind(
       client ?? (HttpClient()..connectionTimeout = const Duration(seconds: 5)));
-  SinglePageExitInfo? toExit(_IpInfo info, int latencyMs) {
-    if (InternetAddress.tryParse(info.ip) == null) return null;
-    return SinglePageExitInfo(
-      latencyMs: latencyMs,
-      flag: info.flag,
-      locationZh: info.localizedLocation(english: false, showFlag: false),
-      locationEn: info.localizedLocation(english: true, showFlag: false),
-      ip: info.ip,
-    );
-  }
 
   SinglePageExitInfo? domestic;
   SinglePageExitInfo? general;
@@ -605,15 +722,16 @@ Future<({SinglePageExitInfo? domestic, SinglePageExitInfo? general})>
     await Future.wait([
       () async {
         try {
-          final watch = Stopwatch()..start();
-          final text = await _readNetworkText(
-            http,
-            'https://myip.ipip.net/json',
-            timeout: 4,
+          var latencyMs = 0;
+          final info = await _lookupDomesticExitInfo(
+            (url, {required timeout}) async {
+              final watch = Stopwatch()..start();
+              final body = await _readNetworkText(http, url, timeout: timeout);
+              latencyMs = watch.elapsedMilliseconds;
+              return body;
+            },
           );
-          watch.stop();
-          final info = _parseDomesticSpeedExit(text);
-          if (info != null) domestic = toExit(info, watch.elapsedMilliseconds);
+          if (info != null) domestic = _toSinglePageExit(info, latencyMs);
         } catch (_) {}
       }(),
       () async {
@@ -625,7 +743,7 @@ Future<({SinglePageExitInfo? domestic, SinglePageExitInfo? general})>
             latencyMs = watch.elapsedMilliseconds;
             return body;
           });
-          general = toExit(info, latencyMs);
+          general = _toSinglePageExit(info, latencyMs);
         } catch (_) {}
       }(),
     ]);

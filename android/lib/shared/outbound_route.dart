@@ -13,6 +13,12 @@ class OutboundRoute {
   final CoreConnectionSettings? connection;
   final Future<ProxyStatus> Function()? _confirmStopped;
   bool get active => _confirmStopped == null;
+  String? get exitCacheKey {
+    final port = connection?.mixedPort;
+    if (port != null) return 'proxy:$port';
+    return active ? null : 'direct';
+  }
+
   static const _timeout = Duration(seconds: 5);
 
   static Future<OutboundRoute> resolve(NativeProxyService service,

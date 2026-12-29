@@ -7,8 +7,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mclash/shared/interface_strings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
+import 'package:mclash/core/core_connection_settings.dart';
+import 'package:mclash/core/models.dart';
 import 'package:mclash/pages/network_test_page.dart';
 import 'package:mclash/services/native_proxy_service.dart';
+import 'package:mclash/shared/outbound_route.dart';
 
 void main() {
   testWidgets(
@@ -189,7 +192,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('2001:db8::$lookup'), findsOneWidget);
           expect(find.text('中国 北京'), findsOneWidget);
-          expect(calls, {'myip.ipip.net': lookup, 'ipwho.is': lookup});
+          expect(calls, {'qifu-api.baidubce.com': lookup, 'ipwho.is': lookup});
         }
 
         await openNetworkPage();
@@ -218,6 +221,52 @@ void main() {
       },
       createHttpClient: (_) => _ExitClient(calls),
     );
+  });
+
+  test('domestic exit lookup falls back from baidubce to bilibili and ipip.net',
+      () async {
+    final route = await OutboundRoute.read(
+      () async => ProxyStatus.running,
+      () async => const CoreConnectionSettings(),
+    );
+
+    final callsBilibili = <String, int>{};
+    final bilibiliExits = await probeSinglePageExits(
+      route: route,
+      client: _ExitClient(
+        callsBilibili,
+        failHosts: const {'qifu-api.baidubce.com'},
+      ),
+    );
+    expect(bilibiliExits.domestic?.ip, '198.51.100.1');
+    expect(bilibiliExits.domestic?.flag, '🇨🇳');
+    expect(bilibiliExits.domestic?.locationZh, '中国 上海');
+    expect(callsBilibili, {
+      'qifu-api.baidubce.com': 1,
+      'api.live.bilibili.com': 1,
+      'ipwho.is': 1,
+    });
+
+    final callsIpip = <String, int>{};
+    final ipipExits = await probeSinglePageExits(
+      route: route,
+      client: _ExitClient(
+        callsIpip,
+        failHosts: const {
+          'qifu-api.baidubce.com',
+          'api.live.bilibili.com',
+        },
+      ),
+    );
+    expect(ipipExits.domestic?.ip, '192.0.2.1');
+    expect(ipipExits.domestic?.flag, '🇨🇳');
+    expect(ipipExits.domestic?.locationZh, '中国 北京');
+    expect(callsIpip, {
+      'qifu-api.baidubce.com': 1,
+      'api.live.bilibili.com': 1,
+      'myip.ipip.net': 1,
+      'ipwho.is': 1,
+    });
   });
 
   testWidgets('history shows verified geography and leading rate arrows',
@@ -397,10 +446,11 @@ class _SpeedTestBridge {
 }
 
 class _ExitClient extends Fake implements HttpClient {
-  _ExitClient(this.calls, {this.riskScore});
+  _ExitClient(this.calls, {this.riskScore, this.failHosts = const {}});
 
   final Map<String, int> calls;
   final int Function()? riskScore;
+  final Set<String> failHosts;
 
   @override
   Duration? connectionTimeout;
@@ -419,7 +469,29 @@ class _ExitClient extends Fake implements HttpClient {
   Future<HttpClientRequest> getUrl(Uri url) async {
     final count =
         calls.update(url.host, (value) => value + 1, ifAbsent: () => 1);
+    if (failHosts.contains(url.host)) {
+      throw const HttpException('simulated failure');
+    }
     final body = switch (url.host) {
+      'qifu-api.baidubce.com' => {
+          'code': 'Success',
+          'ip': '192.0.2.$count',
+          'data': {
+            'country': '中国',
+            'prov': '北京',
+            'city': '北京',
+            'area_code': 'CN',
+          }
+        },
+      'api.live.bilibili.com' => {
+          'code': 0,
+          'data': {
+            'addr': '198.51.100.$count',
+            'country': '中国',
+            'province': '上海',
+            'city': '上海',
+          }
+        },
       'myip.ipip.net' => {
           'data': {
             'ip': '192.0.2.$count',
