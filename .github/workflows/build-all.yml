@@ -380,15 +380,12 @@ jobs:
           source_file="android/dist/Mclash-android-arm64-v8a-release.apk"
           output_file="$CLIENT_DIR/dist/Mclash-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk"
           mv "$source_file" "$output_file"
-          (cd "$CLIENT_DIR/dist" && sha256sum "$(basename "$output_file")" > "$(basename "$output_file").sha256")
 
       - name: Upload Android artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Mclash-android-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}
-          path: |
-            android/dist/Mclash-android-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-arm64-v8a.apk
-            android/dist/Mclash-android-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-arm64-v8a.apk.sha256
+          path: android/dist/Mclash-android-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-arm64-v8a.apk
           if-no-files-found: error
 
   windows:
@@ -440,7 +437,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: ./windows/scripts/build-windows.ps1
 
-      - name: Create Windows checksum
+      - name: Verify Windows installer
         shell: powershell
         run: |
           $name = "Mclash-Windows-Setup-$env:APP_VERSION+$env:BUILD_NUMBER-x64.exe"
@@ -448,16 +445,12 @@ jobs:
           if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) {
             throw "Windows installer was not generated: $installer"
           }
-          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $name" | Set-Content -LiteralPath "$installer.sha256" -Encoding ascii
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: Mclash-windows-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}
-          path: |
-            windows/installer/Output/Mclash-Windows-Setup-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-x64.exe
-            windows/installer/Output/Mclash-Windows-Setup-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-x64.exe.sha256
+          path: windows/installer/Output/Mclash-Windows-Setup-${{ needs.validate.outputs.version }}+${{ needs.validate.outputs.build_number }}-x64.exe
           if-no-files-found: error
 
   release:
@@ -496,15 +489,13 @@ jobs:
           path: release-assets
           merge-multiple: true
 
-      - name: Validate release assets
+      - name: Validate release assets and generate checksums
         shell: bash
         run: |
           set -euo pipefail
           expected=(
             "Mclash-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk"
-            "Mclash-android-${APP_VERSION}+${BUILD_NUMBER}-arm64-v8a.apk.sha256"
             "Mclash-Windows-Setup-${APP_VERSION}+${BUILD_NUMBER}-x64.exe"
-            "Mclash-Windows-Setup-${APP_VERSION}+${BUILD_NUMBER}-x64.exe.sha256"
           )
           for name in "${expected[@]}"; do
             [[ -s "release-assets/$name" ]] || {
@@ -512,6 +503,16 @@ jobs:
               exit 1
             }
           done
+          rm -f release-assets/SHA256SUMS.txt
+          (
+            cd release-assets
+            sha256sum -- "${expected[@]}" | LC_ALL=C sort -k2 > SHA256SUMS.txt
+            sha256sum -c SHA256SUMS.txt
+          )
+          [[ -s release-assets/SHA256SUMS.txt ]] || {
+            echo "Missing or empty release asset: SHA256SUMS.txt" >&2
+            exit 1
+          }
 
       - name: Publish release
         shell: bash
