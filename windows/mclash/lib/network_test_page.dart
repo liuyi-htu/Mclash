@@ -34,19 +34,19 @@ class NetworkTestPage extends StatefulWidget {
     this.proxyRunning = false,
     this.service,
     this.speedTest,
+    this.sharedExits,
   });
 
   final bool proxyRunning;
   final ProxyPlatformService? service;
   final NetworkSpeedTestController? speedTest;
+  final SharedExitController? sharedExits;
 
   @override
   State<NetworkTestPage> createState() => _NetworkTestPageState();
 }
 
 enum _NetworkTab { connectivity, speed, ip }
-
-typedef _SpeedExit = ({_IpInfo info, int latencyMs});
 
 class _ConnectivityGroup {
   const _ConnectivityGroup(this.title, this.items);
@@ -449,10 +449,11 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
   // IP state
   _IpInfo? _ipInfo;
   bool _loadingIp = false;
-  _SpeedExit? _domesticExit;
-  _SpeedExit? _generalExit;
-  final _revealedExitIps = <_SpeedExit>{};
+  SinglePageExitInfo? _domesticExit;
+  SinglePageExitInfo? _generalExit;
+  final _revealedExitSlots = <String>{};
   HttpClient? _exitLookupClient;
+  int _exitLookupGeneration = 0;
   String? _ipError;
   int _ipGeneration = 0;
 
@@ -486,11 +487,67 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     if (mounted && _tab == _NetworkTab.speed) setState(() {});
   }
 
+  void _onSharedExitsChanged() => _syncFromSharedExits();
+
+  void _syncFromSharedExits({bool notify = true}) {
+    final shared = widget.sharedExits;
+    if (shared == null) return;
+    final routeKey = _route.exitCacheKey;
+    final matches = routeKey == null
+        ? (shared.hasExits &&
+            (widget.proxyRunning
+                ? (shared.routeKey?.startsWith('proxy:') ?? false)
+                : shared.routeKey == 'direct'))
+        : shared.matchesRoute(routeKey);
+    if (matches) {
+      final domesticChanged = _domesticExit?.ip != shared.domestic?.ip;
+      final generalChanged = _generalExit?.ip != shared.general?.ip;
+      void apply() {
+        _domesticExit = shared.domestic;
+        _generalExit = shared.general;
+        if (domesticChanged) _revealedExitSlots.remove('domestic');
+        if (generalChanged) _revealedExitSlots.remove('general');
+      }
+
+      if (notify && mounted) {
+        setState(apply);
+      } else {
+        apply();
+      }
+    } else if (!shared.hasExits && !shared.refreshing) {
+      if (_domesticExit != null || _generalExit != null) {
+        void clearLocal() {
+          _domesticExit = null;
+          _generalExit = null;
+          _revealedExitSlots.clear();
+        }
+
+        if (notify && mounted) {
+          setState(clearLocal);
+        } else {
+          clearLocal();
+        }
+      }
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _speed.addListener(_onSpeedChanged);
+    widget.sharedExits?.addListener(_onSharedExitsChanged);
+    _syncFromSharedExits(notify: false);
     unawaited(_resolveProxyPort());
+  }
+
+  @override
+  void didUpdateWidget(covariant NetworkTestPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.sharedExits != widget.sharedExits) {
+      oldWidget.sharedExits?.removeListener(_onSharedExitsChanged);
+      widget.sharedExits?.addListener(_onSharedExitsChanged);
+      _syncFromSharedExits();
+    }
   }
 
   @override
@@ -498,7 +555,9 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     _disposed = true;
     _checkGeneration++;
     _ipGeneration++;
+    _exitLookupGeneration++;
     _speed.removeListener(_onSpeedChanged);
+    widget.sharedExits?.removeListener(_onSharedExitsChanged);
     if (_ownsSpeedTest) {
       _speed.dispose();
     } else {
@@ -506,7 +565,11 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     }
     _abortActiveRequests();
     _client.close(force: true);
-    _exitLookupClient?.close(force: true);
+    if (_exitLookupClient != null) {
+      _exitLookupClient!.close(force: true);
+      _exitLookupClient = null;
+      widget.sharedExits?.setRefreshing(false);
+    }
     _controllerClient.close(force: true);
     super.dispose();
   }
@@ -596,45 +659,13 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
 
   Future<({String code, String? city})?> _fetchDomesticCountryCode() async {
     try {
-      final text = await _getText(
-        'https://myip.ipip.net/json',
-        timeout: 4,
+      final info = await _lookupDomesticExitInfo(
+        (url, {required timeout}) => _getText(url, timeout: timeout),
       );
-      final map = jsonDecode(text);
-      if (map is Map && map['data'] is Map) {
-        final loc = (map['data'] as Map)['location'];
-        if (loc is List && loc.isNotEmpty) {
-          final country = loc.first.toString();
-          String? code;
-          if (country.contains('中国')) {
-            code = 'CN';
-          } else if (country.contains('香港')) {
-            code = 'HK';
-          } else if (country.contains('台湾')) {
-            code = 'TW';
-          } else if (country.contains('韩国')) {
-            code = 'KR';
-          } else if (country.contains('日本')) {
-            code = 'JP';
-          } else if (country.contains('新加坡')) {
-            code = 'SG';
-          } else if (country.contains('美国')) {
-            code = 'US';
-          }
-          if (code != null) {
-            String? city;
-            if (code == 'CN') {
-              final rawCity = loc.length > 2 ? loc[2]?.toString().trim() : null;
-              final rawProv = loc.length > 1 ? loc[1]?.toString().trim() : null;
-              if (rawCity != null && rawCity.isNotEmpty) {
-                city = rawCity;
-              } else if (rawProv != null && rawProv.isNotEmpty) {
-                city = rawProv;
-              }
-            }
-            return (code: code, city: city);
-          }
-        }
+      final code = info?.countryCode?.trim().toUpperCase();
+      if (code != null && code.length == 2) {
+        final city = code == 'CN' ? (info?.city ?? info?.region) : null;
+        return (code: code, city: city);
       }
     } catch (_) {}
     return null;
@@ -971,40 +1002,88 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     );
   }
 
-  Future<void> _loadSpeedExits() async {
-    _exitLookupClient?.close(force: true);
+  Future<void> _loadSpeedExits({bool force = false}) async {
+    final generation = ++_exitLookupGeneration;
+    if (_exitLookupClient != null) {
+      _exitLookupClient!.close(force: true);
+      _exitLookupClient = null;
+      widget.sharedExits?.setRefreshing(false);
+    }
+    final shared = widget.sharedExits;
+    await _resolveProxyPort();
+    if (!mounted || generation != _exitLookupGeneration) return;
+    final routeKey = _route.exitCacheKey;
+    if (!force && shared != null && routeKey != null) {
+      if (shared.matchesRoute(routeKey)) {
+        _syncFromSharedExits();
+        return;
+      }
+      if (shared.refreshing && shared.canDelegateRefresh(routeKey)) {
+        await shared.waitForRefresh();
+        if (!mounted || generation != _exitLookupGeneration) return;
+        if (shared.matchesRoute(routeKey)) {
+          _syncFromSharedExits();
+          return;
+        }
+      }
+    }
+
+    if (shared != null &&
+        routeKey != null &&
+        shared.canDelegateRefresh(routeKey)) {
+      setState(() {
+        if (force) {
+          _domesticExit = null;
+          _generalExit = null;
+        }
+        _revealedExitSlots.clear();
+      });
+      final handled = await shared.refresh(routeKey: routeKey, clear: force);
+      if (!mounted || generation != _exitLookupGeneration) return;
+      if (handled) {
+        _syncFromSharedExits();
+        return;
+      }
+    }
+
     late final OutboundClient client;
     final raw = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     _exitLookupClient = raw;
     setState(() {
       _domesticExit = null;
       _generalExit = null;
-      _revealedExitIps.clear();
+      _revealedExitSlots.clear();
     });
-    Future<_SpeedExit?> domestic() async {
+    if (shared != null) {
+      if (force) shared.clear();
+      shared.setRefreshing(true);
+    }
+    Future<SinglePageExitInfo?> domestic() async {
       try {
-        final watch = Stopwatch()..start();
-        final text = await _readNetworkText(
-            client, 'https://myip.ipip.net/json',
-            timeout: 4);
-        watch.stop();
-        final info = _parseDomesticSpeedExit(text);
-        return info == null
-            ? null
-            : (info: info, latencyMs: watch.elapsedMilliseconds);
+        var latencyMs = 0;
+        final info = await _lookupDomesticExitInfo(
+          (url, {required timeout}) async {
+            final watch = Stopwatch()..start();
+            final body = await _readNetworkText(client, url, timeout: timeout);
+            latencyMs = watch.elapsedMilliseconds;
+            return body;
+          },
+        );
+        return info == null ? null : _toSinglePageExit(info, latencyMs);
       } catch (_) {
         return null;
       }
     }
 
     try {
-      await _resolveProxyPort();
-      if (!mounted || _exitLookupClient != raw) return;
       // The domestic and general probes both follow the active routing rules.
       client = _route.bind(raw);
+      SinglePageExitInfo? nextDomestic;
+      SinglePageExitInfo? nextGeneral;
       var generalLatencyMs = 0;
       await Future.wait([
         domestic().then((result) {
+          nextDomestic = result;
           if (mounted && _exitLookupClient == raw) {
             setState(() => _domesticExit = result);
           }
@@ -1015,18 +1094,34 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
           generalLatencyMs = watch.elapsedMilliseconds;
           return body;
         }).then<void>((info) {
-          if (mounted &&
-              _exitLookupClient == raw &&
-              InternetAddress.tryParse(info.ip) != null) {
-            setState(() {
-              _generalExit = (info: info, latencyMs: generalLatencyMs);
-            });
+          final exit = _toSinglePageExit(info, generalLatencyMs);
+          if (exit != null) {
+            nextGeneral = exit;
+            if (mounted && _exitLookupClient == raw) {
+              setState(() => _generalExit = exit);
+            }
           }
         }, onError: (Object _) {}),
       ]);
+      if (mounted && _exitLookupClient == raw && shared != null) {
+        if (routeKey != null) {
+          shared.update(
+            domestic: nextDomestic,
+            general: nextGeneral,
+            routeKey: routeKey,
+            cardDelayApplied: false,
+            refreshing: false,
+          );
+        } else {
+          shared.setRefreshing(false);
+        }
+      }
     } finally {
       raw.close(force: true);
-      if (_exitLookupClient == raw) _exitLookupClient = null;
+      if (_exitLookupClient == raw) {
+        _exitLookupClient = null;
+        shared?.setRefreshing(false);
+      }
     }
   }
 
@@ -1047,7 +1142,7 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
           _speed._speedPhase = '待测';
           _scrollOffset = 0;
         });
-        await _loadSpeedExits();
+        await _loadSpeedExits(force: true);
       case _NetworkTab.ip:
         setState(() => _ipInfo = null);
         await _refreshIpInfo();
@@ -1058,8 +1153,12 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     if (_tab == tab) return;
     if (_tab == _NetworkTab.speed) {
       _speed._leaveForeground();
-      _exitLookupClient?.close(force: true);
-      _exitLookupClient = null;
+      _exitLookupGeneration++;
+      if (_exitLookupClient != null) {
+        _exitLookupClient!.close(force: true);
+        _exitLookupClient = null;
+        widget.sharedExits?.setRefreshing(false);
+      }
     }
     setState(() {
       _tab = tab;
@@ -1358,7 +1457,10 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
       color: colors.onSurfaceVariant,
       fontFeatures: const [ui.FontFeature.tabularFigures()],
     );
-    final exits = [_domesticExit, _generalExit].nonNulls;
+    final exits = <(String, SinglePageExitInfo)>[
+      if (_domesticExit case final domestic?) ('domestic', domestic),
+      if (_generalExit case final general?) ('general', general),
+    ];
     final actionLabel = _speed._testingSpeed ? '停止测速' : '开始测速';
     final transferredBytes = _speed._rxBytes + _speed._txBytes;
     final downloadOnly = _speed._directDownloadUri != null;
@@ -1592,14 +1694,14 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
                           horizontal: 14, vertical: 10),
                       child: Column(
                         children: [
-                          for (final exit in exits)
+                          for (final (slot, exit) in exits)
                             _SpeedExitRow(
                               exit: exit,
-                              showIp: _revealedExitIps.contains(exit),
+                              showIp: _revealedExitSlots.contains(slot),
                               style: caption,
                               onTap: () => setState(() {
-                                if (!_revealedExitIps.remove(exit)) {
-                                  _revealedExitIps.add(exit);
+                                if (!_revealedExitSlots.remove(slot)) {
+                                  _revealedExitSlots.add(slot);
                                 }
                               }),
                             ),
@@ -1795,24 +1897,20 @@ class _SpeedExitRow extends StatelessWidget {
     required this.onTap,
   });
 
-  final _SpeedExit exit;
+  final SinglePageExitInfo exit;
   final bool showIp;
   final TextStyle? style;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final info = exit.info;
-    final location = context.tr(info.localizedLocation(
-      english: context.usesEnglish,
-      showFlag: false,
-    ));
+    final location = exit.localizedLocation(context);
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        if (info.flag.isNotEmpty) ...[
+        if (exit.flag.isNotEmpty) ...[
           Text(
-            info.flag,
+            exit.flag,
             style: style?.copyWith(fontFamily: 'CountryFlags', fontSize: 16),
           ),
           const SizedBox(width: 6),
@@ -1826,7 +1924,7 @@ class _SpeedExitRow extends StatelessWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
                 child: Text(
-                  showIp ? info.ip : location,
+                  showIp ? exit.ip : location,
                   textAlign: TextAlign.center,
                   style: style?.copyWith(
                     color: Theme.of(context).colorScheme.primary,

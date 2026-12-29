@@ -44,6 +44,7 @@ class ProxyPanelPage extends StatefulWidget {
     this.visible = true,
     this.panelVisibilityPreferences,
     this.singlePageMenuPreferences,
+    this.sharedExits,
     this.singlePage,
     this.singlePageSettings,
     this.singlePageStatus = '未启动',
@@ -61,6 +62,7 @@ class ProxyPanelPage extends StatefulWidget {
   final bool visible;
   final PanelVisibilityPreferences? panelVisibilityPreferences;
   final SinglePageMenuPreferences? singlePageMenuPreferences;
+  final SharedExitController? sharedExits;
   final ProxyPlatformService? service;
 
   @override
@@ -98,6 +100,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     ..findProxy = (_) => 'DIRECT';
 
   var _loading = false;
+  Future<void>? _loadProxiesFuture;
   var _singlePageIndex = 0;
   String _singlePageSelectedGroup = foreignGroup;
   var _localSinglePageFilteredOnly = false;
@@ -173,9 +176,55 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     unawaited(widget.panelVisibilityPreferences?.load());
     widget.singlePageMenuPreferences?.addListener(_onSinglePageMenuChanged);
     unawaited(widget.singlePageMenuPreferences?.load());
+    widget.sharedExits?.addListener(_onSharedExitsChanged);
+    _syncSinglePageExitDelegate();
     if (widget.proxyRunning) {
       unawaited(_loadProxies());
-      if (widget.singlePage != null) unawaited(_refreshSinglePageExits());
+      if (widget.singlePage != null) {
+        final shared = widget.sharedExits;
+        if (shared != null &&
+            shared.hasExits &&
+            (shared.routeKey?.startsWith('proxy:') ?? false)) {
+          if (shared.cardDelayApplied) {
+            _singlePageDomesticExit = shared.domestic;
+            _singlePageGeneralExit = shared.general;
+          } else {
+            unawaited(_refreshSinglePageExits(reuseSharedLocations: true));
+          }
+        } else {
+          unawaited(_refreshSinglePageExits());
+        }
+      }
+    }
+  }
+
+  void _syncSinglePageExitDelegate([SharedExitController? target]) {
+    final controller = target ?? widget.sharedExits;
+    if (controller == null) return;
+    if (widget.proxyRunning && widget.singlePage != null) {
+      controller.attachRefreshDelegate(_handleSharedExitRefresh);
+    } else {
+      controller.detachRefreshDelegate(_handleSharedExitRefresh);
+    }
+  }
+
+  Future<void> _handleSharedExitRefresh({bool clear = false}) =>
+      _refreshSinglePageExits(clear: clear);
+
+  void _onSharedExitsChanged() {
+    if (!mounted || widget.singlePage == null || _refreshingSinglePageExits) {
+      return;
+    }
+    final shared = widget.sharedExits;
+    if (shared == null) return;
+    if (shared.hasExits && (shared.routeKey?.startsWith('proxy:') ?? false)) {
+      if (_singlePageDomesticExit != shared.domestic ||
+          _singlePageGeneralExit != shared.general) {
+        setState(() {
+          _singlePageDomesticExit = shared.domestic;
+          _singlePageGeneralExit = shared.general;
+        });
+      }
     }
   }
 
@@ -291,6 +340,12 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       widget.singlePageMenuPreferences?.addListener(_onSinglePageMenuChanged);
       unawaited(widget.singlePageMenuPreferences?.load());
     }
+    if (oldWidget.sharedExits != widget.sharedExits) {
+      oldWidget.sharedExits?.removeListener(_onSharedExitsChanged);
+      oldWidget.sharedExits?.detachRefreshDelegate(_handleSharedExitRefresh);
+      widget.sharedExits?.addListener(_onSharedExitsChanged);
+    }
+    _syncSinglePageExitDelegate();
     final profileChanged =
         oldWidget.singlePage?.profileId != widget.singlePage?.profileId;
     if ((oldWidget.visible && !widget.visible) ||
@@ -309,6 +364,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
         _connectionGeneration++;
         _selectingSinglePage = false;
         _loading = false;
+        _loadProxiesFuture = null;
         _groups = const [];
         _providerByNode.clear();
         _proxyDetails.clear();
@@ -331,7 +387,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     }
     if (oldWidget.proxyRunning == widget.proxyRunning) {
       if (profileChanged || oldWidget.proxyMode != widget.proxyMode) {
-        _scheduleSinglePageExitRefresh(delay: _singlePageExitSwitchDelay);
+        if (widget.singlePage != null) {
+          _scheduleSinglePageExitRefresh(delay: _singlePageExitSwitchDelay);
+        } else {
+          widget.sharedExits?.clear();
+        }
       }
       return;
     }
@@ -339,6 +399,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     _connectionSignal.value++;
     _initializedSinglePageSelection = false;
     _selectingSinglePage = false;
+    widget.sharedExits?.clear();
     if (widget.proxyRunning) {
       unawaited(_loadProxies());
       if (widget.singlePage != null) unawaited(_refreshSinglePageExits());
@@ -355,6 +416,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       _refreshOnResume = false;
       _cancelSinglePageExitLookup(clear: true);
       _loading = false;
+      _loadProxiesFuture = null;
     }
   }
 
@@ -364,6 +426,8 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     widget.panelVisibilityPreferences
         ?.removeListener(_onPanelVisibilityChanged);
     widget.singlePageMenuPreferences?.removeListener(_onSinglePageMenuChanged);
+    widget.sharedExits?.removeListener(_onSharedExitsChanged);
+    widget.sharedExits?.detachRefreshDelegate(_handleSharedExitRefresh);
     if (_saveTimer?.isActive == true) {
       _saveTimer?.cancel();
       unawaited(_saveDelayResults());
@@ -386,6 +450,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     if (clear) {
       _singlePageDomesticExit = null;
       _singlePageGeneralExit = null;
+      widget.sharedExits?.clear();
+    } else {
+      widget.sharedExits?.setRefreshing(false);
     }
   }
 
@@ -408,7 +475,67 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     });
   }
 
-  Future<void> _refreshSinglePageExits() async {
+  String? _singlePageExitTargetNode(String groupName) {
+    if (_singlePageDirect) return 'DIRECT';
+    final targetGroup = _groupNamed(_singlePageGlobal ? 'GLOBAL' : groupName);
+    final selected = targetGroup?.now ?? '';
+    if (selected.isEmpty) return null;
+    final key = _effectiveNodeName(selected);
+    return key.isEmpty ? null : key;
+  }
+
+  int? _singlePageCardDelayMs(String groupName) {
+    final key = _singlePageExitTargetNode(groupName);
+    if (key == null) return null;
+    final live = _delaysByNode[key];
+    if (live != null && live.ms != null && live.ms! > 0) {
+      return live.ms;
+    }
+    if (live == null || !live.failed) {
+      final config = widget.singlePage;
+      if (config != null) {
+        final targetGroup =
+            _groupNamed(_singlePageGlobal ? 'GLOBAL' : groupName);
+        final selected = targetGroup?.now ?? '';
+        final saved = config.delays[key] ??
+            (selected.isEmpty ? null : config.delays[selected]);
+        if (saved != null && saved > 0) return saved;
+      }
+    }
+    return null;
+  }
+
+  SinglePageExitInfo _applyCardDelay(
+    SinglePageExitInfo exit,
+    String groupName, {
+    BuildContext? colorContext,
+  }) {
+    final ms = _singlePageCardDelayMs(groupName) ?? exit.latencyMs;
+    return exit.copyWith(
+      latencyMs: ms,
+      latencyColor:
+          colorContext == null ? null : proxyNodeDelayColor(colorContext, ms),
+    );
+  }
+
+  void _syncSharedExitLatencies() {
+    final shared = widget.sharedExits;
+    if (shared == null || !shared.hasExits || widget.singlePage == null) return;
+    if (_refreshingSinglePageExits) return;
+    shared.updateLatencies(
+      domesticMs: _singlePageDomesticExit == null
+          ? null
+          : _singlePageCardDelayMs(domesticGroup),
+      generalMs: _singlePageGeneralExit == null
+          ? null
+          : _singlePageCardDelayMs(foreignGroup),
+    );
+  }
+
+  Future<void> _refreshSinglePageExits({
+    bool clear = false,
+    bool reuseSharedLocations = false,
+  }) async {
     _singlePageExitTimer?.cancel();
     _singlePageExitTimer = null;
     if (!mounted || !widget.proxyRunning || widget.singlePage == null) return;
@@ -417,26 +544,107 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       return;
     }
     final generation = ++_singlePageExitGeneration;
+    final connectionGeneration = _connectionGeneration;
     _singlePageExitClient?.close(force: true);
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
     _singlePageExitClient = client;
-    setState(() => _refreshingSinglePageExits = true);
+    setState(() {
+      if (clear) {
+        _singlePageDomesticExit = null;
+        _singlePageGeneralExit = null;
+      }
+      _refreshingSinglePageExits = true;
+    });
+    if (clear) {
+      widget.sharedExits?.clear();
+    }
+    widget.sharedExits?.setRefreshing(true);
     try {
       final route = await OutboundRoute.resolve(_service, requireProxy: true);
-      if (!mounted || generation != _singlePageExitGeneration) return;
-      final result = await probeSinglePageExits(
-        route: route,
-        client: client,
-      );
-      if (!mounted || generation != _singlePageExitGeneration) return;
+      if (!mounted ||
+          generation != _singlePageExitGeneration ||
+          connectionGeneration != _connectionGeneration) {
+        return;
+      }
+      final routeKey = route.exitCacheKey;
+      final shared = widget.sharedExits;
+      final ({
+        SinglePageExitInfo? domestic,
+        SinglePageExitInfo? general
+      }) result;
+      if (reuseSharedLocations &&
+          shared != null &&
+          routeKey != null &&
+          shared.matchesRoute(routeKey)) {
+        result = (domestic: shared.domestic, general: shared.general);
+      } else {
+        result = await probeSinglePageExits(
+          route: route,
+          client: client,
+        );
+      }
+      if (!mounted ||
+          generation != _singlePageExitGeneration ||
+          connectionGeneration != _connectionGeneration) {
+        return;
+      }
+
+      if (result.domestic != null || result.general != null) {
+        if (_groups.isEmpty) {
+          await _loadProxies();
+          if (!mounted ||
+              generation != _singlePageExitGeneration ||
+              connectionGeneration != _connectionGeneration) {
+            return;
+          }
+        }
+        final targetNodes = <String>{};
+        if (result.domestic != null) {
+          final target = _singlePageExitTargetNode(domesticGroup);
+          if (target != null) targetNodes.add(target);
+        }
+        if (result.general != null) {
+          final target = _singlePageExitTargetNode(foreignGroup);
+          if (target != null) targetNodes.add(target);
+        }
+        if (targetNodes.isNotEmpty) {
+          await Future.wait([
+            for (final node in targetNodes) _testNodeDelay(node, force: true),
+          ]);
+          if (!mounted ||
+              generation != _singlePageExitGeneration ||
+              connectionGeneration != _connectionGeneration) {
+            return;
+          }
+        }
+      }
+
+      final domestic = result.domestic == null
+          ? null
+          : _applyCardDelay(result.domestic!, domesticGroup);
+      final general = result.general == null
+          ? null
+          : _applyCardDelay(result.general!, foreignGroup);
       setState(() {
-        _singlePageDomesticExit = result.domestic;
-        _singlePageGeneralExit = result.general;
+        _singlePageDomesticExit = domestic;
+        _singlePageGeneralExit = general;
         _refreshingSinglePageExits = false;
       });
+      if (routeKey != null) {
+        shared?.update(
+          domestic: domestic,
+          general: general,
+          routeKey: routeKey,
+          cardDelayApplied: true,
+          refreshing: false,
+        );
+      } else {
+        shared?.setRefreshing(false);
+      }
     } catch (_) {
       if (mounted && generation == _singlePageExitGeneration) {
         setState(() => _refreshingSinglePageExits = false);
+        widget.sharedExits?.setRefreshing(false);
       }
     } finally {
       client.close(force: true);
@@ -444,7 +652,20 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     }
   }
 
-  Future<void> _loadProxies() async {
+  Future<void> _loadProxies() {
+    if (!mounted || !widget.proxyRunning) return Future<void>.value();
+    final existing = _loadProxiesFuture;
+    if (existing != null) return existing;
+    final future = _runLoadProxies();
+    _loadProxiesFuture = future;
+    return future.whenComplete(() {
+      if (identical(_loadProxiesFuture, future)) {
+        _loadProxiesFuture = null;
+      }
+    });
+  }
+
+  Future<void> _runLoadProxies() async {
     if (!mounted || !widget.proxyRunning || _loading) return;
     final generation = _connectionGeneration;
     final requestedMode = widget.proxyMode;
@@ -639,6 +860,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
           generation == _connectionGeneration &&
           delayGeneration == _delayGeneration) {
         setState(() => _testingGroupDelay = false);
+        _syncSharedExitLatencies();
         _saveTimer?.cancel();
         unawaited(_saveDelayResults());
       }
@@ -771,6 +993,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
           generation == _connectionGeneration &&
           delayGeneration == _delayGeneration) {
         setState(() {});
+        _syncSharedExitLatencies();
         _scheduleSaveDelayResults();
       }
     }
@@ -899,6 +1122,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       await _putProxySelection(group.name, node);
 
       if (!mounted || generation != _connectionGeneration) return;
+      widget.sharedExits?.clear();
       await _testNodeDelay(node);
       onChanged?.call();
     } catch (error) {
@@ -1328,6 +1552,12 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
           ? (_liveProxyMode ?? widget.proxyMode)
           : widget.proxyMode) ==
       'global';
+
+  bool get _singlePageDirect =>
+      (widget.proxyRunning
+          ? (_liveProxyMode ?? widget.proxyMode)
+          : widget.proxyMode) ==
+      'direct';
 
   List<String> _singlePageGroupNames(SinglePageConfig config) {
     if (widget.proxyRunning && !_loading && _groups.isNotEmpty) {
@@ -1821,35 +2051,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
           ? '此分类在当前运行配置中无可用节点'
           : null;
     }
-    SinglePageExitInfo withCardDelay(
-      SinglePageExitInfo exit,
-      String groupName,
-    ) {
-      final targetGroup = _groupNamed(_singlePageGlobal ? 'GLOBAL' : groupName);
-      final selected = targetGroup?.now ?? '';
-      int? cardDelay;
-      if (selected.isNotEmpty) {
-        final live = _delaysByNode[_effectiveNodeName(selected)];
-        if (live != null && live.ms != null && live.ms! > 0) {
-          cardDelay = live.ms;
-        } else if (live == null || !live.failed) {
-          final saved = config.delays[_effectiveNodeName(selected)] ??
-              config.delays[selected];
-          if (saved != null && saved > 0) cardDelay = saved;
-        }
-      }
-      final ms = cardDelay ?? exit.latencyMs;
-      return exit.copyWith(
-        latencyMs: ms,
-        latencyColor: proxyNodeDelayColor(context, ms),
-      );
-    }
-
     final exits = <SinglePageExitInfo>[
       if (_singlePageDomesticExit case final domestic?)
-        withCardDelay(domestic, domesticGroup),
+        _applyCardDelay(domestic, domesticGroup, colorContext: context),
       if (_singlePageGeneralExit case final general?)
-        withCardDelay(general, foreignGroup),
+        _applyCardDelay(general, foreignGroup, colorContext: context),
     ];
     final menuTextStyle = Theme.of(context).textTheme.bodyMedium;
     final colors = Theme.of(context).colorScheme;
@@ -1992,14 +2198,16 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       categoryExtraCounts: directAvailable ? const {0: 1} : const {},
       exits: exits,
       refreshingExits: _refreshingSinglePageExits,
-      onRefreshExits: _refreshSinglePageExits,
+      onRefreshExits: () => _refreshSinglePageExits(clear: true),
       onRefresh: () async {
         if (_selectingSinglePage) return;
         await config.onRefresh();
         if (!mounted) return;
         _initializedSinglePageSelection = false;
         await _loadProxies();
-        if (widget.proxyRunning) unawaited(_refreshSinglePageExits());
+        if (widget.proxyRunning) {
+          unawaited(_refreshSinglePageExits(clear: true));
+        }
       },
       actions: singlePageActions,
       progress: progress,

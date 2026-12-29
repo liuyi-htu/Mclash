@@ -1,5 +1,6 @@
 import '../shared/client_memory.dart';
 import '../shared/outbound_route.dart';
+import '../shared/single_page_config.dart';
 import '../shared/interface_strings.dart';
 import '../shared/config_menu_settings.dart';
 import '../shared/settings_sheet.dart';
@@ -46,6 +47,7 @@ class _HomePageState extends State<HomePage>
   final _homeVisibilityPreferences = HomeVisibilityPreferences();
   final _panelVisibilityPreferences = PanelVisibilityPreferences();
   final _singlePageMenuPreferences = SinglePageMenuPreferences();
+  final _sharedExits = SharedExitController();
   static const _emptyTraffic =
       (rxBytes: 0, txBytes: 0, download: 0.0, upload: 0.0);
   final _traffic = ValueNotifier(_emptyTraffic);
@@ -153,6 +155,7 @@ class _HomePageState extends State<HomePage>
     _homeVisibilityPreferences.dispose();
     _panelVisibilityPreferences.dispose();
     _singlePageMenuPreferences.dispose();
+    _sharedExits.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -557,6 +560,7 @@ class _HomePageState extends State<HomePage>
         builder: (_) => NetworkTestPage(
           proxyRunning: _status != ProxyStatus.stopped,
           speedTest: speedTest,
+          sharedExits: _sharedExits,
         ),
       ),
     );
@@ -1766,6 +1770,7 @@ class _HomePageState extends State<HomePage>
           proxyMode: _proxyMode,
           panelVisibilityPreferences: _panelVisibilityPreferences,
           singlePageMenuPreferences: _singlePageMenuPreferences,
+          sharedExits: _sharedExits,
           singlePage: config,
           singlePageSettings: _settingsPage(inDrawer: true),
           singlePageStatus: _statusText,
@@ -1874,6 +1879,7 @@ class _HomePageState extends State<HomePage>
                   visible: tab == 3,
                   panelVisibilityPreferences: _panelVisibilityPreferences,
                   singlePageMenuPreferences: _singlePageMenuPreferences,
+                  sharedExits: _sharedExits,
                 ),
               ),
             ],
