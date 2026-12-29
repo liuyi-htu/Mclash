@@ -98,5 +98,16 @@ unzip -t "$APK" >/dev/null
 
 DEST="$OUTPUT_DIR/Mclash-android-$ABI-$BUILD_MODE.apk"
 cp "$APK" "$DEST"
-sha256sum "$DEST" > "$DEST.sha256"
+DEST_NAME=$(basename "$DEST")
+SUMS_FILE="$OUTPUT_DIR/SHA256SUMS.txt"
+SUMS_TMP="$SUMS_FILE.tmp.$$"
+(
+  cd "$OUTPUT_DIR"
+  if [ -f SHA256SUMS.txt ]; then
+    awk -v target="$DEST_NAME" 'NF >= 2 { name = $0; sub(/^[0-9a-fA-F]{64}[ \t]+\*?/, "", name); if (name != target) print }' SHA256SUMS.txt
+  fi
+  sha256sum -- "$DEST_NAME"
+) | LC_ALL=C sort -k2 > "$SUMS_TMP"
+mv "$SUMS_TMP" "$SUMS_FILE"
 echo "构建完成：$DEST"
+echo "校验文件：$SUMS_FILE"
