@@ -1,8 +1,8 @@
 import 'interface_strings.dart';
 import 'dialog_typography.dart';
 import 'proxy_edit_access.dart';
+import 'management_panel.dart';
 import 'management_style.dart';
-import 'add_action_button.dart';
 import 'package:flutter/material.dart';
 import 'proxy_chain.dart';
 import 'proxy_chain_dialog.dart';
@@ -23,6 +23,7 @@ class ProxyChainPage extends StatefulWidget {
 
 class _ProxyChainPageState extends State<ProxyChainPage> {
   late String _content = widget.content;
+  int _activeIndex = 0;
   bool _saving = false;
   String? _error;
 
@@ -48,6 +49,7 @@ class _ProxyChainPageState extends State<ProxyChainPage> {
       onSave: (current, other) => _save(setProxyChainSet(
           _content, chainId, other,
           prepend: true, targets: current)),
+      onDelete: id == null ? null : () => _delete(chainId),
     );
   }
 
@@ -67,7 +69,7 @@ class _ProxyChainPageState extends State<ProxyChainPage> {
     }
   }
 
-  Future<void> _delete(String id) async {
+  Future<bool> _delete(String id) async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => ProxyEditAccess.inherit(
@@ -84,82 +86,133 @@ class _ProxyChainPageState extends State<ProxyChainPage> {
                 ],
               ))),
     );
-    if (confirmed != true || !mounted) return;
-    try {
-      await _save(setProxyChainSet(_content, id, const [],
-          prepend: true, targets: const []));
-    } catch (failure) {
-      if (mounted) setState(() => _error = failure.toString());
-    }
+    if (confirmed != true || !mounted) return false;
+    await _save(setProxyChainSet(_content, id, const [],
+        prepend: true, targets: const []));
+    return true;
   }
 
   @override
   Widget build(BuildContext context) {
     final editable = ProxyEditAccess.allowed(context);
+    final colors = Theme.of(context).colorScheme;
     final existing = readProxyChainSets(_content)
         .entries
-        .where((entry) => (entry.value['front'] ?? []).isNotEmpty);
+        .where((entry) => (entry.value['front'] ?? []).isNotEmpty)
+        .toList();
+    final safeIndex =
+        existing.isEmpty ? 0 : _activeIndex.clamp(0, existing.length - 1);
+    final selected = existing.isEmpty ? null : existing[safeIndex];
+    final front = selected?.value['front'] ?? const <String>[];
+    final targets = selected?.value['frontTargets'] ?? const <String>[];
     return PopScope(
       canPop: !_saving,
-      child: Scaffold(
-        appBar: AppBar(title: const UiText('链式节点')),
-        floatingActionButtonLocation: managementAddButtonLocation(context),
-        floatingActionButton: AddActionButton(
-          tooltip: '新增链式节点',
-          onPressed: !editable || _saving ? null : () => _edit(),
-        ),
-        body: ManagementBody(
-            loading: _saving,
-            child: Column(
-              children: [
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: UiText(_error!,
-                        style: TextStyle(
-                            color: Theme.of(context).colorScheme.error)),
-                  ),
-                Expanded(
-                  child: ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 168),
-                    children: [
-                      for (final entry in existing)
-                        ManagementCard(
-                            compact: true,
-                            child: ListTile(
-                              minTileHeight: 64,
-                              title: UiText('链式节点 ${entry.key}'),
-                              subtitle: ScrollConfiguration(
-                                behavior: ScrollConfiguration.of(context)
-                                    .copyWith(scrollbars: false),
-                                child: SingleChildScrollView(
-                                  scrollDirection: Axis.horizontal,
-                                  child: UiText(
-                                      '前置节点：${entry.value['front']!.join(' → ')}    作用节点：${(entry.value['frontTargets'] ?? []).join('、')}',
-                                      maxLines: 1,
-                                      softWrap: false),
-                                ),
-                              ),
-                              trailing: ManagementDeleteButton(
-                                tooltip: '删除链式节点',
-                                onPressed: !editable || _saving
-                                    ? null
-                                    : () => _delete(entry.key),
-                              ),
-                              enabled: editable && !_saving,
-                              onTap: editable ? () => _edit(entry.key) : null,
-                            )),
-                      if (existing.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.all(24),
-                          child: UiText('暂无链式节点，点击右下角加号添加。'),
-                        ),
-                    ],
+      child: ManagementPanelShell(
+        title: '链式节点',
+        loading: _saving,
+        error: _error,
+        activeIndex: safeIndex,
+        onSelect: (index) => setState(() => _activeIndex = index),
+        pills: [
+          for (final entry in existing)
+            ManagementPillItem(
+              label: '${context.tr('链式节点')} ${entry.key}',
+              count: (entry.value['front']?.length ?? 0) +
+                  (entry.value['frontTargets']?.length ?? 0),
+            ),
+        ],
+        actions: [
+          ManagementToolbarButton(
+            tooltip: '新增链式节点',
+            icon: Icons.add_rounded,
+            onPressed: !editable || _saving ? null : () => _edit(),
+          ),
+        ],
+        bodyBuilder: (context, topInset, bottomInset) {
+          if (selected == null) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(24, topInset, 24, bottomInset),
+              child: Center(
+                child: UiText(
+                  '暂无链式节点，点击右上角“＋”添加。',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              ),
+            );
+          }
+          return ListView(
+            padding: EdgeInsets.fromLTRB(16, topInset, 16, bottomInset),
+            children: [
+              ManagementGlassCard(
+                title: '${context.tr('链式节点')} ${selected.key}',
+                tag: '${context.tr('前置节点')} ${front.length}',
+                trailingText: '${context.tr('作用节点')} ${targets.length}',
+                trailing: IconButton(
+                  tooltip: context.tr('编辑'),
+                  onPressed:
+                      !editable || _saving ? null : () => _edit(selected.key),
+                  icon: const Icon(Icons.edit_rounded, size: 19),
+                  color: colors.onSurface,
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 28,
                   ),
                 ),
+                onTap: !editable || _saving ? null : () => _edit(selected.key),
+                subtitleWidget: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context)
+                      .copyWith(scrollbars: false),
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Text(
+                      '${front.join(' → ')}${targets.isEmpty ? '' : '  ·  ${context.tr('作用节点')} ${targets.length}'}',
+                      maxLines: 1,
+                      softWrap: false,
+                    ),
+                  ),
+                ),
+              ),
+              const ManagementSectionTitle('前置节点'),
+              for (var i = 0; i < front.length; i++)
+                ManagementGlassCard(
+                  title: front[i],
+                  tag: '${context.tr('前置')} ${i + 1}',
+                  trailingText: _hopLabel(context, i),
+                  onTap:
+                      !editable || _saving ? null : () => _edit(selected.key),
+                ),
+              if (targets.isNotEmpty) ...[
+                const ManagementSectionTitle('作用节点'),
+                for (final target in targets)
+                  ManagementGlassCard(
+                    title: target,
+                    tag: context.tr('作用对象'),
+                    onTap:
+                        !editable || _saving ? null : () => _edit(selected.key),
+                  ),
               ],
-            )),
+            ],
+          );
+        },
       ),
     );
   }
+}
+
+String _hopLabel(BuildContext context, int index) {
+  final n = index + 1;
+  if (context.usesEnglish) return 'Hop $n';
+  const digits = ['零', '一', '二', '三', '四', '五', '六', '七', '八', '九'];
+  if (n < 10) return '第${digits[n]}跳';
+  if (n == 10) return '第十跳';
+  if (n < 20) return '第十${digits[n % 10]}跳';
+  if (n < 100) {
+    final tens = digits[n ~/ 10];
+    final ones = n % 10 == 0 ? '' : digits[n % 10];
+    return '第$tens十$ones跳';
+  }
+  return '第$n跳';
 }

@@ -1377,19 +1377,21 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
       _profilePath(id);
       final runtime = await _runtimeConfigForCurrentMode(content);
       await _validateSavedConfig(runtime);
-      final state = await _readSettings();
-      final profile = File(_profilePath(id));
-      final oldContent = await profile.readAsString();
-      await _requireConfigEditable();
-      await _replaceConfig(profile, content);
-      try {
-        if (state['activeProfile'] == id && !await _runtimeIsActive()) {
-          await _replaceConfig(File(_configPath), runtime);
+      await _serializeFileWrite(() async {
+        final state = await _readSettings();
+        final profile = File(_profilePath(id));
+        final oldContent = await profile.readAsString();
+        await _requireConfigEditable();
+        await _replaceConfigUnlocked(profile, content);
+        try {
+          if (state['activeProfile'] == id && !await _runtimeIsActive()) {
+            await _replaceConfigUnlocked(File(_configPath), runtime);
+          }
+        } catch (_) {
+          await _replaceConfigUnlocked(profile, oldContent);
+          rethrow;
         }
-      } catch (_) {
-        await _replaceConfig(profile, oldContent);
-        rethrow;
-      }
+      });
       return getConfigs();
     } finally {
       _configWrites--;
@@ -1453,17 +1455,15 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   Future<void> _replaceConfig(File target, String content) =>
-      _serializeFileWrite(() async {
-        content = normalizeYamlPaths(normalizeSubscriptionHostComment(content));
-        final temporary = _nextTempFile(target.path);
-        try {
-          await temporary.writeAsString(content, flush: true);
-          if (await target.exists()) await target.copy('${target.path}.bak');
-          await temporary.rename(target.path);
-        } finally {
-          if (await temporary.exists()) await temporary.delete();
-        }
-      });
+      _serializeFileWrite(() => _replaceConfigUnlocked(target, content));
+
+  Future<void> _replaceConfigUnlocked(File target, String content) =>
+      _replaceRawBytes(
+        target,
+        utf8.encode(
+          normalizeYamlPaths(normalizeSubscriptionHostComment(content)),
+        ),
+      );
 
   @override
   Future<List<ConfigProfile>> renameConfig({
@@ -1906,77 +1906,89 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     return const <String>[];
   }
 
-  Future<void> _replaceRawBytes(File target, List<int> bytes) =>
-      _serializeFileWrite(() async {
-        final temporary = _nextTempFile(target.path);
-        try {
-          await temporary.writeAsBytes(bytes, flush: true);
-          if (await target.exists()) await target.copy('${target.path}.bak');
-          await temporary.rename(target.path);
-        } finally {
-          if (await temporary.exists()) await temporary.delete();
-        }
-      });
+  Future<void> _replaceRawBytes(File target, List<int> bytes) async {
+    final temporary = _nextTempFile(target.path);
+    try {
+      await temporary.writeAsBytes(bytes, flush: true);
+      if (await target.exists()) await target.copy('${target.path}.bak');
+      await temporary.rename(target.path);
+    } finally {
+      if (await temporary.exists()) await temporary.delete();
+    }
+  }
 
   Future<void> _saveSubscription(String id, _SubscriptionDownload download,
-          Map<String, dynamic> changes, {bool creating = false}) =>
+          Map<String, dynamic> changes,
+          {bool creating = false,
+          ({String url, String? content})? refreshBase}) =>
       _saveProfile(id, download.content, changes,
-          sources: download.sources, requireRegistered: !creating);
+          sources: download.sources,
+          requireRegistered: !creating,
+          refreshBase: refreshBase);
 
   Future<void> _saveProfile(
       String id, String content, Map<String, dynamic> changes,
-      {Map<String, String>? sources, bool requireRegistered = false}) async {
+      {Map<String, String>? sources,
+      bool requireRegistered = false,
+      ({String url, String? content})? refreshBase}) async {
     _configWrites++;
     try {
-      final state = await _readSettings();
-      final profile = File(_profilePath(id));
-      if (requireRegistered &&
-          state['activeProfile'] != id &&
-          !_stateMap(state, 'profileNames').containsKey(id) &&
-          !_stateMap(state, 'profileTypes').containsKey(id)) {
-        throw StateError('配置已删除，无法保存订阅更新');
-      }
-      final cacheFile = _subscriptionCache(id);
-      final yamlFiles = <File, String>{
-        profile: content,
-        if ((changes['activeProfile'] ?? state['activeProfile']) == id &&
-            !await _runtimeIsActive())
-          File(_configPath): await _runtimeConfigForCurrentMode(content),
-      };
-      final allFiles = <File>[
-        ...yamlFiles.keys,
-        if (sources != null) cacheFile,
-      ];
-      final previousBytes = <File, Uint8List?>{};
-      for (final file in allFiles) {
-        try {
-          previousBytes[file] = await file.readAsBytes();
-        } on PathNotFoundException {
-          // Only a genuinely absent file may be deleted during rollback.
-          previousBytes[file] = null;
+      await _serializeFileWrite(() async {
+        final state = await _readSettings();
+        final profile = File(_profilePath(id));
+        if (requireRegistered &&
+            state['activeProfile'] != id &&
+            !_stateMap(state, 'profileNames').containsKey(id) &&
+            !_stateMap(state, 'profileTypes').containsKey(id)) {
+          throw StateError('配置已删除，无法保存订阅更新');
         }
-      }
-      await _requireConfigEditable();
-      await _ensureDirectories();
-      try {
-        for (final entry in yamlFiles.entries) {
-          await _replaceConfig(entry.key, entry.value);
+        if (refreshBase != null &&
+            (_stateMap(state, 'profileUrls')[id] != refreshBase.url ||
+                await _subscriptionContent(id) != refreshBase.content)) {
+          throw StateError('配置已变化，请重新更新订阅');
         }
-        if (sources != null) {
-          await _replaceRawBytes(cacheFile, utf8.encode(jsonEncode(sources)));
-        }
-        await _writeSettings({...state, ...changes});
-      } catch (_) {
-        for (final entry in previousBytes.entries) {
-          if (entry.value == null) {
-            if (await entry.key.exists()) await entry.key.delete();
-          } else {
-            await _replaceRawBytes(entry.key, entry.value!);
+        final cacheFile = _subscriptionCache(id);
+        final yamlFiles = <File, String>{
+          profile: content,
+          if ((changes['activeProfile'] ?? state['activeProfile']) == id &&
+              !await _runtimeIsActive())
+            File(_configPath): await _runtimeConfigForCurrentMode(content),
+        };
+        final allFiles = <File>[
+          ...yamlFiles.keys,
+          if (sources != null) cacheFile,
+        ];
+        final previousBytes = <File, Uint8List?>{};
+        for (final file in allFiles) {
+          try {
+            previousBytes[file] = await file.readAsBytes();
+          } on PathNotFoundException {
+            // Only a genuinely absent file may be deleted during rollback.
+            previousBytes[file] = null;
           }
         }
-        await _writeSettings(state);
-        rethrow;
-      }
+        await _requireConfigEditable();
+        await _ensureDirectories();
+        try {
+          for (final entry in yamlFiles.entries) {
+            await _replaceConfigUnlocked(entry.key, entry.value);
+          }
+          if (sources != null) {
+            await _replaceRawBytes(cacheFile, utf8.encode(jsonEncode(sources)));
+          }
+          await _writeSettings({...state, ...changes});
+        } catch (_) {
+          for (final entry in previousBytes.entries) {
+            if (entry.value == null) {
+              if (await entry.key.exists()) await entry.key.delete();
+            } else {
+              await _replaceRawBytes(entry.key, entry.value!);
+            }
+          }
+          await _writeSettings(state);
+          rethrow;
+        }
+      });
     } finally {
       _configWrites--;
     }
@@ -2313,7 +2325,10 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             ..[id] = download.subscriptionWebsites,
       'profileSubscriptionInfo': _stateMap(latest, 'profileSubscriptionInfo')
         ..[id] = download.subscriptionUserInfo
-    });
+    }, refreshBase: (
+      url: storedUrl,
+      content: existingContent
+    ));
     return getConfigs();
   }
 }

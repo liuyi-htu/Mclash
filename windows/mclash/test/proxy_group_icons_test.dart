@@ -242,11 +242,6 @@ sub-rules: {child: ['MATCH,旧组']}
     await tester.pumpAndSettle();
     expect(find.text('配置 A'), findsNothing);
     expect(find.text('国内'), findsOneWidget);
-    expect(
-        tester
-            .widget<ListTile>(find.widgetWithText(ListTile, '国内'))
-            .minTileHeight,
-        64);
     await tester.tap(find.byTooltip('新增图标'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(DropdownButtonFormField<String>));
@@ -267,12 +262,12 @@ sub-rules: {child: ['MATCH,旧组']}
     expect(readProxyGroupIcons(configs['A']!)['国外'],
         'https://example.test/foreign.png');
     expect(configs['B'], source);
-    final toggle = find.descendant(
-        of: find.widgetWithText(ListTile, '国外'), matching: find.byType(Switch));
+    final foreignCard = find.byKey(const ValueKey('group-icon-国外'));
+    final toggle =
+        find.descendant(of: foreignCard, matching: find.byType(Switch));
     expect(tester.widget<Switch>(toggle).value, isTrue);
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(tester.widget<Switch>(toggle).value, isFalse);
     expect(readProxyGroupIconSettings(configs['A']!)['国外'], (
       source: 'https://example.test/foreign.png',
       position: GroupIconPosition.right,
@@ -280,6 +275,9 @@ sub-rules: {child: ['MATCH,旧组']}
     ));
     await tester.pump(const Duration(seconds: 6));
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('management-pill-1')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Switch>(toggle).value, isFalse);
     await tester.tap(find.text('国外'));
     await tester.pumpAndSettle();
     expect(

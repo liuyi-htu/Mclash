@@ -108,6 +108,7 @@ class _HomePageState extends State<HomePage>
   bool _toggling = false;
   int _transitionGeneration = 0;
   int _selectedHomeTab = 0;
+  bool _singlePageStyle = false;
 
   final _memory = ClientMemory();
 
@@ -132,11 +133,7 @@ class _HomePageState extends State<HomePage>
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _showUsageNoticeIfNeeded();
       unawaited(_loadAppVersion());
-      await _loadDeveloperMode();
-      await _loadRecentsVisibility();
-      await _loadVpnTunnelSettings();
-      await _loadAndroidProxySettings();
-      await _homeVisibilityPreferences.load();
+      await _loadStartupSettings();
       await _refresh();
       _startTrafficUpdates();
     });
@@ -163,6 +160,8 @@ class _HomePageState extends State<HomePage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _singlePageStyle =
+        AppearanceScope.maybeOf(context)?.style == InterfaceStyle.singlePage;
     final route = ModalRoute.of(context);
     if (route is PageRoute<dynamic> && route != _observedRoute) {
       vpnRouteObserver.unsubscribe(this);
@@ -244,10 +243,15 @@ class _HomePageState extends State<HomePage>
     _trafficChecking = true;
     try {
       unawaited(_pollStatus());
-      if (_selectedHomeTab != 0 || _status != ProxyStatus.running) return;
+      if (_singlePageStyle ||
+          _selectedHomeTab != 0 ||
+          _status != ProxyStatus.running) {
+        return;
+      }
       final generation = _transitionGeneration;
       final stats = await _service.getTrafficStats();
       if (!_canPoll ||
+          _singlePageStyle ||
           _selectedHomeTab != 0 ||
           _status != ProxyStatus.running ||
           generation != _transitionGeneration) {
@@ -282,6 +286,7 @@ class _HomePageState extends State<HomePage>
         try {
           final resources = await _service.getCoreResourceStats();
           if (_canPoll &&
+              !_singlePageStyle &&
               _selectedHomeTab == 0 &&
               _status == ProxyStatus.running &&
               generation == _transitionGeneration &&
@@ -331,25 +336,75 @@ class _HomePageState extends State<HomePage>
     return '${percent.toStringAsFixed(1)}%';
   }
 
-  Future<void> _loadDeveloperMode() async {
-    try {
-      final enabled = await _service.getDeveloperModeEnabled();
-      if (mounted) setState(() => _developerModeEnabled = enabled);
-    } catch (_) {
-      // Developer options remain hidden if the native preference is unavailable.
-    }
-  }
+  Future<void> _loadStartupSettings() async {
+    bool? developerMode;
+    bool? hideFromRecents;
+    VpnTunnelSettings? vpnTunnelSettings;
+    AndroidProxySettings? androidProxySettings;
+    bool? bootAutoStart;
+    final errors = <Object>[];
 
-  Future<void> _loadRecentsVisibility() async {
-    try {
-      final hidden = await _service.getHideFromRecents();
-      if (!mounted) return;
+    await Future.wait([
+      () async {
+        try {
+          developerMode = await _service.getDeveloperModeEnabled();
+        } catch (_) {
+          // Developer options remain hidden if the native preference is unavailable.
+        }
+      }(),
+      () async {
+        try {
+          hideFromRecents = await _service.getHideFromRecents();
+        } catch (error) {
+          errors.add(error);
+        }
+      }(),
+      () async {
+        try {
+          vpnTunnelSettings = await _service.getVpnTunnelSettings();
+        } catch (error) {
+          if (error is! MissingPluginException) errors.add(error);
+        }
+      }(),
+      () async {
+        try {
+          final settings = await _service.getAndroidProxySettings();
+          final bootEnabled = await _service.getBootAutoStartEnabled();
+          androidProxySettings = settings;
+          bootAutoStart = bootEnabled;
+        } catch (error) {
+          if (error is! MissingPluginException) errors.add(error);
+        }
+      }(),
+      _homeVisibilityPreferences.load(),
+    ]);
+
+    if (!mounted) return;
+    final hasStateChange = developerMode != null ||
+        hideFromRecents != null ||
+        vpnTunnelSettings != null ||
+        androidProxySettings != null;
+    if (hasStateChange) {
       setState(() {
-        _hideFromRecents = hidden;
-        _recentsLoaded = true;
+        if (developerMode case final enabled?) {
+          _developerModeEnabled = enabled;
+        }
+        if (hideFromRecents case final hidden?) {
+          _hideFromRecents = hidden;
+          _recentsLoaded = true;
+        }
+        if (vpnTunnelSettings case final settings?) {
+          _vpnTunnelSettings = settings;
+        }
+        if (androidProxySettings case final settings?) {
+          _androidProxySettings = settings;
+          _androidSettingsLoaded = true;
+          _bootAutoStart = bootAutoStart ?? _bootAutoStart;
+        }
       });
-    } catch (error) {
-      if (mounted) _showError(error);
+    }
+    for (final error in errors) {
+      _showError(error);
     }
   }
 
@@ -1045,21 +1100,6 @@ class _HomePageState extends State<HomePage>
     );
   }
 
-  Future<void> _loadAndroidProxySettings() async {
-    try {
-      final settings = await _service.getAndroidProxySettings();
-      final bootEnabled = await _service.getBootAutoStartEnabled();
-      if (!mounted) return;
-      setState(() {
-        _androidProxySettings = settings;
-        _androidSettingsLoaded = true;
-        _bootAutoStart = bootEnabled;
-      });
-    } catch (error) {
-      if (mounted && error is! MissingPluginException) _showError(error);
-    }
-  }
-
   Future<void> _saveAndroidProxySettings({
     AndroidProxyTransport? transport,
     bool? bypassLan,
@@ -1097,15 +1137,6 @@ class _HomePageState extends State<HomePage>
       if (mounted) _showError(error);
     } finally {
       if (mounted) setState(() => _savingBootAutoStart = false);
-    }
-  }
-
-  Future<void> _loadVpnTunnelSettings() async {
-    try {
-      final settings = await _service.getVpnTunnelSettings();
-      if (mounted) setState(() => _vpnTunnelSettings = settings);
-    } catch (error) {
-      if (mounted && error is! MissingPluginException) _showError(error);
     }
   }
 

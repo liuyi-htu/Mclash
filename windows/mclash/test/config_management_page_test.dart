@@ -4,10 +4,28 @@ import 'package:mclash/proxy_edit_access.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/config_management_page.dart';
 import 'package:mclash/config_management.dart';
+import 'package:mclash/management_panel.dart';
 import 'package:mclash/rule_provider_management.dart';
 import 'package:mclash/subscription_filter.dart';
 import 'package:yaml/yaml.dart';
 import 'config_management_test.dart' show source;
+
+Future<void> _selectPill(WidgetTester tester, int index) async {
+  final pill = find.byKey(ValueKey('management-pill-$index'));
+  await tester.ensureVisible(pill);
+  await tester.pumpAndSettle();
+  await tester.tap(pill);
+  await tester.pumpAndSettle();
+}
+
+void _expectPillCount(String label, int count) {
+  final pill = find.ancestor(
+    of: find.text(label),
+    matching: find.byType(InkWell),
+  );
+  expect(
+      find.descendant(of: pill, matching: find.text('$count')), findsOneWidget);
+}
 
 void main() {
   testWidgets('group sorting follows live Windows edit access', (tester) async {
@@ -23,6 +41,8 @@ void main() {
                 onSave: (value) async {
                   saves++;
                 }))));
+    await tester.pumpAndSettle();
+    await _selectPill(tester, 2);
     status.value = ProxyStatus.running;
     await tester.pump();
     expect(
@@ -67,6 +87,8 @@ void main() {
             onSave: (value) async {
               saved = value;
             })));
+    await tester.pumpAndSettle();
+    await _selectPill(tester, 2);
     expect(find.byIcon(Icons.drag_handle), findsNWidgets(3));
     final first = tester.getCenter(find.byIcon(Icons.drag_handle).first);
     final gesture = await tester
@@ -87,6 +109,7 @@ void main() {
             content: saved!,
             mode: ConfigManagementMode.groups,
             onSave: (value) async {})));
+    await _selectPill(tester, 2);
     expect(tester.getTopLeft(find.text('链路')).dy,
         lessThan(tester.getTopLeft(find.text('🚀 国内')).dy));
     expect(find.byType(Switch), findsNWidgets(3));
@@ -101,6 +124,7 @@ void main() {
             onSave: (value) async {
               throw StateError('保存失败');
             })));
+    await _selectPill(tester, 2);
     tester
         .widget<ReorderableListView>(find.byType(ReorderableListView))
         // Use the same callback as the page for older Flutter compatibility.
@@ -123,21 +147,27 @@ void main() {
             content: content,
             mode: ConfigManagementMode.groups,
             onSave: (value) async {})));
-    expect(find.text('5 个代理组 · 2 个启用'), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(5));
+    final totalGroups = 2 + optionalDefaultGroupNames.length;
+    _expectPillCount('已启用', 2);
+    _expectPillCount('已停用', optionalDefaultGroupNames.length);
+    _expectPillCount('全部', totalGroups);
+    await _selectPill(tester, 2);
     for (var index = 0; index < 2; index++) {
       final toggle = tester.widget<Switch>(find.byType(Switch).at(index));
       expect(toggle.value, isTrue);
       expect(toggle.onChanged, isNull);
     }
-    for (var index = 2; index < 5; index++) {
-      final toggle = tester.widget<Switch>(find.byType(Switch).at(index));
-      expect(toggle.value, isFalse);
-      expect(toggle.onChanged, isNotNull);
-    }
+    await _selectPill(tester, 1);
     expect(find.text('🧠 AI 服务'), findsOneWidget);
     expect(find.text(youtubeGroup), findsOneWidget);
     expect(find.text(telegramGroup), findsOneWidget);
+    final ytToggle = tester.widget<Switch>(find.descendant(
+      of: find.widgetWithText(ManagementGlassCard, youtubeGroup),
+      matching: find.byType(Switch),
+    ));
+    expect(ytToggle.value, isFalse);
+    expect(ytToggle.onChanged, isNotNull);
+    await _selectPill(tester, 0);
     for (final name in ['🚀 国内', '🌍 国外']) {
       await tester.tap(find.text(name));
       await tester.pumpAndSettle();
@@ -167,6 +197,12 @@ void main() {
         ));
 
     await openGroups();
+    await _selectPill(tester, 2);
+    await Scrollable.ensureVisible(
+      tester.element(find.text(youtubeGroup)),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text(youtubeGroup));
     await tester.pumpAndSettle();
     final regex = find.widgetWithText(TextField, '正则表达式');
@@ -180,20 +216,28 @@ void main() {
         configGroups(content)
             .singleWhere((group) => group['name'] == youtubeGroup)['proxies'],
         ['🚀 国内']);
-    final youtube = find.ancestor(
-      of: find.text(youtubeGroup),
-      matching: find.byType(ListTile),
-    );
+    final youtube = find.widgetWithText(ManagementGlassCard, youtubeGroup);
     final toggle = find.descendant(of: youtube, matching: find.byType(Switch));
     final dragHandle =
         find.descendant(of: youtube, matching: find.byIcon(Icons.drag_handle));
     expect(
         tester.getCenter(toggle).dx, lessThan(tester.getCenter(dragHandle).dx));
 
+    await Scrollable.ensureVisible(
+      tester.element(toggle),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(toggle);
     await tester.pumpAndSettle();
-    expect(find.text('5 个代理组 · 3 个启用'), findsOneWidget);
+    _expectPillCount('已启用', 3);
+    _expectPillCount('全部', 2 + optionalDefaultGroupNames.length);
     expect(tester.widget<Switch>(toggle).value, isTrue);
+    await Scrollable.ensureVisible(
+      tester.element(find.text(telegramGroup)),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text(telegramGroup));
     await tester.pumpAndSettle();
     final nameField = find.widgetWithText(TextField, '名称');
@@ -202,6 +246,11 @@ void main() {
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
     expect(find.text(telegramGroup), findsNothing);
+    await Scrollable.ensureVisible(
+      tester.element(find.text('Telegram')),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Telegram'));
     await tester.pumpAndSettle();
     expect(tester.getCenter(find.text('删除')).dx,
@@ -213,12 +262,22 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await openGroups();
-    expect(find.text('4 个代理组 · 3 个启用'), findsOneWidget);
+    _expectPillCount('已启用', 3);
+    _expectPillCount('全部', 1 + optionalDefaultGroupNames.length);
+    await _selectPill(tester, 2);
     expect(find.text('Telegram'), findsNothing);
-    expect(tester.widget<Switch>(toggle).value, isTrue);
+    expect(
+        tester
+            .widget<Switch>(find.descendant(
+              of: find.widgetWithText(ManagementGlassCard, youtubeGroup),
+              matching: find.byType(Switch),
+            ))
+            .value,
+        isTrue);
   });
 
-  testWidgets('group reset sits under the list and requires confirmation',
+  testWidgets(
+      'group reset opens from the actions menu and requires confirmation',
       (tester) async {
     final content = source.replaceFirst('example.org,自选', 'example.org,DIRECT');
     final template = addMissingDefaultConfigGroups(
@@ -232,20 +291,22 @@ void main() {
         onSave: (value) async => saved = value,
       ),
     ));
-    final reset = find.text('恢复默认代理组');
-    expect(tester.getCenter(reset).dy,
-        greaterThan(tester.getCenter(find.text('自选')).dy));
-    await tester.tap(reset);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复默认代理组'));
     await tester.pumpAndSettle();
     expect(find.text('恢复默认代理组？'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(saved, isNull);
-    await tester.tap(reset);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复默认代理组'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('恢复'));
     await tester.pumpAndSettle();
-    expect(find.text('5 个代理组 · 2 个启用'), findsOneWidget);
+    _expectPillCount('已启用', 2);
+    _expectPillCount('全部', 2 + optionalDefaultGroupNames.length);
     expect(configRules(saved!), configRules(content));
   });
 
@@ -259,10 +320,8 @@ void main() {
             onSave: (value) async {
               saved = value;
             })));
-    final summary = find.text('2 个代理组 · 2 个启用');
-    expect(tester.widget<Text>(summary).textAlign, TextAlign.center);
-    expect(tester.getCenter(summary).dx,
-        tester.getCenter(find.byType(Scaffold)).dx);
+    _expectPillCount('已启用', 2);
+    _expectPillCount('全部', 2);
     await tester.tap(find.byTooltip('新增代理组'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '新建');
@@ -271,7 +330,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(configGroups(saved!).last['proxies'], ['北京', 'JP']);
     expect(readSubscriptionFilters(saved!)['新建'], '');
-    expect(find.text('3 个代理组 · 3 个启用'), findsOneWidget);
+    _expectPillCount('已启用', 3);
+    _expectPillCount('全部', 3);
     expect(find.text('新建'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -308,11 +368,10 @@ void main() {
               onSave: (content) async => saved = content),
         );
     await tester.pumpWidget(page());
-    final summary = find.text('3 条规则 · 3 条启用 · 自上而下匹配');
-    expect(tester.widget<Text>(summary).textAlign, TextAlign.center);
-    expect(tester.getCenter(summary).dx,
-        tester.getCenter(find.byType(Scaffold)).dx);
-    expect(find.byType(Card), findsNWidgets(3));
+    await _selectPill(tester, 2);
+    _expectPillCount('已启用', 3);
+    _expectPillCount('全部', 3);
+    expect(find.byType(ManagementGlassCard), findsNWidgets(3));
     expect(tester.getCenter(find.byType(Switch).first).dx,
         lessThan(tester.getCenter(find.byIcon(Icons.drag_handle).first).dx));
     expect(tester.widget<Switch>(find.byType(Switch).last).onChanged, isNull);
@@ -321,12 +380,13 @@ void main() {
     expect(effectiveConfigRules(saved),
         ['DOMAIN-SUFFIX,one.example,DIRECT', 'MATCH,DIRECT']);
 
-    expect(find.text('3 条规则 · 2 条启用 · 自上而下匹配'), findsOneWidget);
-    final active =
-        DefaultTextStyle.of(tester.element(find.text('one.example')));
+    _expectPillCount('已启用', 2);
+    _expectPillCount('已停用', 1);
+    _expectPillCount('全部', 3);
+    final active = tester.widget<Text>(find.text('one.example'));
     final inactive = tester.widget<Text>(find.text('two.example'));
     expect(inactive.style?.color, isNotNull);
-    expect(inactive.style?.color, isNot(active.style.color));
+    expect(inactive.style?.color, isNot(active.style?.color));
     await tester.tap(find.text('two.example'));
     await tester.pumpAndSettle();
     final cancel = tester.getCenter(find.text('取消'));
@@ -356,6 +416,7 @@ void main() {
 
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(page());
+    await _selectPill(tester, 2);
     expect(tester.widget<Switch>(find.byType(Switch).first).value, isFalse);
     await tester.tap(find.byType(Switch).first);
     await tester.pumpAndSettle();
@@ -404,23 +465,27 @@ rules:
           ),
         );
     await show(ConfigManagementMode.rules);
+    await _selectPill(tester, 2);
     expect(
         tester.widget<Text>(find.text(match)).overflow, TextOverflow.ellipsis);
     expect(find.byTooltip('AND,$match,REJECT'), findsOneWidget);
-    expect(find.text('GEOIP · $group · no-resolve · src'), findsOneWidget);
+    expect(find.text('GEOIP'), findsOneWidget);
+    expect(find.text('$group · no-resolve · src'), findsOneWidget);
     final handle = tester.getCenter(find.byIcon(Icons.drag_handle).first);
     final title = tester.getTopLeft(find.text(match));
     final toggle = tester.getCenter(find.byType(Switch).first);
     expect(title.dx, lessThan(toggle.dx));
     expect(toggle.dx, lessThan(handle.dx));
-    expect(find.byType(Card), findsNWidgets(3));
+    expect(find.byType(ManagementGlassCard), findsNWidgets(3));
     expect(find.byTooltip('新增规则'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await show(ConfigManagementMode.groups);
-    expect(find.byType(Card), findsOneWidget);
+    await _selectPill(tester, 2);
+    expect(find.byType(ManagementGlassCard), findsOneWidget);
     expect(find.text(group), findsOneWidget);
-    expect(find.text('select · 1 个成员'), findsOneWidget);
+    expect(find.text('select'), findsOneWidget);
+    expect(find.text('1 个成员'), findsOneWidget);
     expect(tester.getCenter(find.byIcon(Icons.drag_handle)).dx, handle.dx);
     expect(find.byType(Switch), findsOneWidget);
     expect(tester.getCenter(find.byType(Switch)).dx, toggle.dx);
@@ -448,6 +513,7 @@ rules:
         onSave: (content) async => saved = content,
       ),
     ));
+    await _selectPill(tester, 2);
     expect(find.text('广告过滤'), findsOneWidget);
     expect(find.text('国外 AI 服务'), findsOneWidget);
     expect(find.text('国外 UDP 443 拦截'), findsOneWidget);
@@ -533,6 +599,7 @@ rules:
         onSave: (content) async => saved = content,
       ),
     ));
+    await _selectPill(tester, 2);
     expect(find.text('广告过滤'), findsOneWidget);
     expect(find.text('国外 UDP 443 拦截'), findsOneWidget);
     expect(find.text('国外 AI 服务'), findsOneWidget);
@@ -651,6 +718,7 @@ rules:
         },
       ),
     ));
+    await _selectPill(tester, 2);
     final fallback = find.text('匹配其余流量');
     expect(tester.getCenter(fallback).dy,
         greaterThan(tester.getCenter(find.text('second.example')).dy));
@@ -758,7 +826,7 @@ rules:
     expect(tester.widget<Switch>(find.byType(Switch)).onChanged, isNull);
   });
 
-  testWidgets('rule footer restores the defaults only after confirmation',
+  testWidgets('rule actions menu restores the defaults only after confirmation',
       (tester) async {
     const defaults = 'rules:\n'
         '  - mclash-disabled: DOMAIN,optional.example,REJECT\n'
@@ -777,10 +845,9 @@ rules:
       ),
     ));
 
-    final restore = find.widgetWithText(TextButton, '恢复默认规则');
-    expect(tester.getCenter(restore).dy,
-        greaterThan(tester.getCenter(find.text('匹配其余流量')).dy));
-    await tester.tap(restore);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复默认规则'));
     await tester.pumpAndSettle();
     expect(find.text('恢复默认规则？'), findsOneWidget);
     await tester.tap(find.text('取消'));
@@ -789,7 +856,9 @@ rules:
     expect(saves, isEmpty);
     expect(find.text('example.org'), findsOneWidget);
 
-    await tester.tap(restore);
+    await tester.tap(find.byTooltip('更多操作'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('恢复默认规则'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('恢复'));
     await tester.pumpAndSettle();
@@ -797,7 +866,8 @@ rules:
     expect(loadYaml(saves.single)['rules'], loadYaml(defaults)['rules']);
     expect(configGroups(saves.single), configGroups(source));
     expect(find.text('example.org'), findsNothing);
-    expect(find.text('2 条规则 · 1 条启用 · 自上而下匹配'), findsOneWidget);
+    _expectPillCount('已启用', 1);
+    _expectPillCount('全部', 2);
   });
 
   testWidgets('rule add and drag ordering persist correctly', (tester) async {
@@ -809,6 +879,7 @@ rules:
             onSave: (value) async {
               saved = value;
             })));
+    await _selectPill(tester, 2);
     await tester.tap(find.byTooltip('新增规则'));
     await tester.pumpAndSettle();
     expect(find.text('删除'), findsNothing);

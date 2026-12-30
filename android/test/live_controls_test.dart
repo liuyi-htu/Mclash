@@ -495,6 +495,29 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('single page skips traffic polling while keeping status checks',
+      (tester) async {
+    controller.singlePageFixture = true;
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    addTearDown(appearance.dispose);
+    await tester.pumpWidget(AppearanceScope(
+      controller: appearance,
+      child: MaterialApp(
+        locale: const Locale('zh', 'CN'),
+        theme: appearance.themeFor(Brightness.light),
+        home: const HomePage(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final initialStatus = statusReads;
+    trafficReads = 0;
+    await tester.pump(const Duration(seconds: 3));
+    expect(trafficReads, 0);
+    expect(statusReads, greaterThan(initialStatus));
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('open panel follows an external stop and reconnect',
       (tester) async {
     await tester

@@ -101,7 +101,7 @@ dns:
 
 proxies: []
 
-mclash-default-groups-version: 2
+mclash-default-groups-version: 3
 proxy-groups:
 - name: 🚀 国内
   type: select
@@ -124,6 +124,56 @@ proxy-groups:
   include-all-proxies: true
   mclash-disabled: true
 - name: 🎬 YouTube
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 🌐 Google
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 🐙 GitHub
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 🎮 Steam
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 🎵 TikTok
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 🍿 Netflix
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 🎧 Spotify
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 𝕏 Twitter
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 📘 Facebook
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 📷 Instagram
+  type: select
+  proxies: []
+  include-all-proxies: true
+  mclash-disabled: true
+- name: 💬 Discord
   type: select
   proxies: []
   include-all-proxies: true

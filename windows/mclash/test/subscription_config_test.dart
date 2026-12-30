@@ -296,7 +296,7 @@ rules:
       expect(group['filter'], isNull);
     }
     expect(groups.skip(2).map((group) => group['name']),
-        ['🧠 AI 服务', '✈️ Telegram', '🎬 YouTube']);
+        optionalDefaultGroupNames);
     expect(groups.skip(2).every((group) => group['mclash-disabled'] == true),
         isTrue);
     expect(result, isNot(contains('token=')));

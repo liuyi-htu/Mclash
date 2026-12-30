@@ -14,7 +14,10 @@ import 'package:mclash/shared/single_page_config.dart';
 void main() {
   const channel = MethodChannel('mclash/native');
 
-  void installNativeBridge({required bool Function() isRunning}) {
+  void installNativeBridge({
+    required bool Function() isRunning,
+    void Function(String json)? onSetDelayResults,
+  }) {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -29,7 +32,10 @@ void main() {
             'mixedPort': 7892,
           },
         'getDelayResults' => '{}',
-        'setDelayResults' => null,
+        'setDelayResults' => () {
+            onSetDelayResults?.call((call.arguments as Map)['json'] as String);
+            return null;
+          }(),
         'getProxyGroupOrder' => const <String>[],
         'getRuntimeConfigContent' => '',
         _ => null,
@@ -373,6 +379,265 @@ void main() {
       ),
     );
   });
+
+  testWidgets(
+      'tapping a single-page card tests that node only once across exit refresh',
+      (tester) async {
+    String? savedDelayJson;
+    installNativeBridge(
+      isRunning: () => true,
+      onSetDelayResults: (json) => savedDelayJson = json,
+    );
+
+    final exitCalls = <String, int>{};
+    final delayCalls = <String, int>{};
+    final eventLog = <String>[];
+    var nodeADelay = 64;
+
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    final sharedExits = SharedExitController();
+    addTearDown(() {
+      appearance.dispose();
+      sharedExits.dispose();
+    });
+
+    await HttpOverrides.runZoned(
+      () async {
+        await tester.pumpWidget(
+          AppearanceScope(
+            controller: appearance,
+            child: MaterialApp(
+              locale: const Locale('zh', 'CN'),
+              home: ProxyPanelPage(
+                proxyRunning: true,
+                onSinglePageToggle: () {},
+                sharedExits: sharedExits,
+                singlePage: buildSinglePageConfig(),
+                singlePageSettings: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(delayCalls['Node A'], 1);
+
+        // Tap card when latency test succeeds before the delayed exit refresh.
+        nodeADelay = 52;
+        await tester.tap(find.byKey(const ValueKey('single-page-node-Node A')));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(delayCalls['Node A'], 2);
+        expect(
+          jsonDecode(savedDelayJson ?? '{}')['results']?['Node A'],
+          52,
+        );
+
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(delayCalls['Node A'], 2);
+
+        final bottomBar = find.byKey(const ValueKey('single-page-bottom-bar'));
+        expect(
+          find.descendant(of: bottomBar, matching: find.text('52 ms')),
+          findsOneWidget,
+        );
+
+        // Tap card again when latency test fails (delay = 0): exit refresh
+        // must still not trigger a second latency request for Node A.
+        nodeADelay = 0;
+        await tester.tap(find.byKey(const ValueKey('single-page-node-Node A')));
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(delayCalls['Node A'], 3);
+
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
+        expect(delayCalls['Node A'], 3);
+      },
+      createHttpClient: (_) => _MockHttpClient(
+        exitCalls: exitCalls,
+        delayCalls: delayCalls,
+        eventLog: eventLog,
+        delayFuture: () => Future<void>.value(),
+        delayForNode: (node) => node == 'DIRECT' ? 24 : nodeADelay,
+      ),
+    );
+  });
+
+  testWidgets(
+      'custom page keeps DIRECT card visible while runtime proxies load on start',
+      (tester) async {
+    var running = false;
+    installNativeBridge(isRunning: () => running);
+
+    final proxiesGate = Completer<void>();
+    final exitCalls = <String, int>{};
+    final delayCalls = <String, int>{};
+    final eventLog = <String>[];
+
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    final sharedExits = SharedExitController();
+    addTearDown(() {
+      appearance.dispose();
+      sharedExits.dispose();
+    });
+
+    SinglePageConfig configWithDirect() => SinglePageConfig(
+          profileId: 'p1',
+          categories: const [
+            SinglePageCategory(index: 0, label: '自定义', nodes: ['Node A']),
+          ],
+          addButton: const SizedBox.shrink(),
+          management: const [],
+          onRefresh: () async {},
+          groupMembers: const {
+            '🚀 国内': {'DIRECT'},
+            '🌍 国外': {'DIRECT', 'Node A'},
+          },
+        );
+
+    Widget buildApp(bool isRunning) => AppearanceScope(
+          controller: appearance,
+          child: MaterialApp(
+            locale: const Locale('zh', 'CN'),
+            home: ProxyPanelPage(
+              proxyRunning: isRunning,
+              onSinglePageToggle: () {},
+              sharedExits: sharedExits,
+              singlePage: configWithDirect(),
+              singlePageSettings: const SizedBox.shrink(),
+            ),
+          ),
+        );
+
+    await HttpOverrides.runZoned(
+      () async {
+        await tester.pumpWidget(buildApp(false));
+        await tester.pumpAndSettle();
+
+        final directCard =
+            find.byKey(const ValueKey('single-page-node-DIRECT'));
+        expect(directCard, findsOneWidget);
+
+        running = true;
+        await tester.pumpWidget(buildApp(true));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // While /proxies is still in flight, DIRECT must remain visible.
+        expect(directCard, findsOneWidget);
+
+        proxiesGate.complete();
+        await tester.pumpAndSettle();
+        expect(directCard, findsOneWidget);
+      },
+      createHttpClient: (_) => _MockHttpClient(
+        exitCalls: exitCalls,
+        delayCalls: delayCalls,
+        eventLog: eventLog,
+        delayFuture: () => Future<void>.value(),
+        proxiesFuture: () => proxiesGate.future,
+        foreignMembers: const ['DIRECT', 'Node A'],
+        delayForNode: (node) => node == 'DIRECT' ? 24 : 88,
+      ),
+    );
+  });
+
+  testWidgets(
+      'stopping proxy keeps latest tested delay without flashing stale config delay',
+      (tester) async {
+    var running = true;
+    installNativeBridge(isRunning: () => running);
+
+    final exitCalls = <String, int>{};
+    final delayCalls = <String, int>{};
+    final eventLog = <String>[];
+    final staleDelays = const <String, int>{'Node A': 199};
+    var nodeADelay = 52;
+
+    final appearance = AppearanceController()
+      ..preview(style: InterfaceStyle.singlePage);
+    final sharedExits = SharedExitController();
+    addTearDown(() {
+      appearance.dispose();
+      sharedExits.dispose();
+    });
+
+    Widget buildApp(bool isRunning, Map<String, int> delays) => AppearanceScope(
+          controller: appearance,
+          child: MaterialApp(
+            locale: const Locale('zh', 'CN'),
+            home: ProxyPanelPage(
+              proxyRunning: isRunning,
+              onSinglePageToggle: () {},
+              sharedExits: sharedExits,
+              singlePage: SinglePageConfig(
+                profileId: 'p1',
+                categories: const [
+                  SinglePageCategory(
+                    index: 0,
+                    label: '自定义',
+                    nodes: ['Node A'],
+                  ),
+                ],
+                addButton: const SizedBox.shrink(),
+                management: const [],
+                onRefresh: () async {},
+                delays: delays,
+                groupMembers: const {
+                  '🚀 国内': {'DIRECT'},
+                  '🌍 国外': {'Node A'},
+                },
+              ),
+              singlePageSettings: const SizedBox.shrink(),
+            ),
+          ),
+        );
+
+    await HttpOverrides.runZoned(
+      () async {
+        await tester.pumpWidget(buildApp(true, staleDelays));
+        await tester.pumpAndSettle();
+
+        final nodeCard = find.byKey(const ValueKey('single-page-node-Node A'));
+        expect(
+          find.descendant(of: nodeCard, matching: find.text('52 ms')),
+          findsOneWidget,
+        );
+
+        // Stop proxy while parent still holds staleDelays: card must stay at
+        // 52 ms immediately with zero flash of 199 ms.
+        running = false;
+        await tester.pumpWidget(buildApp(false, staleDelays));
+        await tester.pump();
+
+        expect(
+          find.descendant(of: nodeCard, matching: find.text('52 ms')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: nodeCard, matching: find.text('199 ms')),
+          findsNothing,
+        );
+
+        // Once parent passes a refreshed delays map, handoff stays seamless.
+        await tester.pumpWidget(buildApp(false, const {'Node A': 52}));
+        await tester.pump();
+        expect(
+          find.descendant(of: nodeCard, matching: find.text('52 ms')),
+          findsOneWidget,
+        );
+      },
+      createHttpClient: (_) => _MockHttpClient(
+        exitCalls: exitCalls,
+        delayCalls: delayCalls,
+        eventLog: eventLog,
+        delayFuture: () => Future<void>.value(),
+        delayForNode: (node) => node == 'DIRECT' ? 24 : nodeADelay,
+      ),
+    );
+  });
 }
 
 class _MockHttpClient extends Fake implements HttpClient {
@@ -382,6 +647,8 @@ class _MockHttpClient extends Fake implements HttpClient {
     required this.eventLog,
     required this.delayFuture,
     required this.delayForNode,
+    this.proxiesFuture,
+    this.foreignMembers = const ['Node A'],
   });
 
   final Map<String, int> exitCalls;
@@ -389,6 +656,8 @@ class _MockHttpClient extends Fake implements HttpClient {
   final List<String> eventLog;
   final Future<void> Function() delayFuture;
   final int Function(String node) delayForNode;
+  final Future<void> Function()? proxiesFuture;
+  final List<String> foreignMembers;
 
   @override
   Duration? connectionTimeout;
@@ -421,12 +690,13 @@ class _MockHttpClient extends Fake implements HttpClient {
               '🌍 国外': {
                 'type': 'Selector',
                 'now': 'Node A',
-                'all': ['Node A'],
+                'all': foreignMembers,
               },
               'DIRECT': {'type': 'Direct'},
               'Node A': {'type': 'VMess'},
             },
           }),
+          wait: proxiesFuture,
         );
       }
       if (url.path == '/providers/proxies') {

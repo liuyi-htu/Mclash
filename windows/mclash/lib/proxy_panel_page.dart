@@ -131,6 +131,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
   final Map<String, String> _providerByNode = {};
   Map<String, Map<String, dynamic>> _proxyDetails = {};
   final Map<String, _DelayResult> _delaysByNode = {};
+  Map<String, int> _lastSessionDelays = const {};
   final Map<String, DateTime> _testedAtByNode = {};
   var _delayTestQueue = DelayTestQueue();
   var _testedCount = 0;
@@ -357,6 +358,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       _saveTimer?.cancel();
       _testedAtByNode.clear();
       _delaysByNode.clear();
+      _lastSessionDelays = const {};
       _singlePageIndex = 0;
       _pendingSinglePageSelections.clear();
       _initializedSinglePageSelection = false;
@@ -386,6 +388,10 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       }
     }
     if (oldWidget.proxyRunning == widget.proxyRunning) {
+      if (!widget.proxyRunning &&
+          !identical(oldWidget.singlePage?.delays, widget.singlePage?.delays)) {
+        _lastSessionDelays = const {};
+      }
       if (profileChanged || oldWidget.proxyMode != widget.proxyMode) {
         if (widget.singlePage != null) {
           _scheduleSinglePageExitRefresh(delay: _singlePageExitSwitchDelay);
@@ -395,12 +401,17 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       }
       return;
     }
+    if (!widget.proxyRunning && _saveTimer?.isActive == true) {
+      _saveTimer?.cancel();
+      unawaited(_saveDelayResults(ignoreGeneration: true));
+    }
     _connectionGeneration++;
     _connectionSignal.value++;
     _initializedSinglePageSelection = false;
     _selectingSinglePage = false;
     widget.sharedExits?.clear();
     if (widget.proxyRunning) {
+      _lastSessionDelays = const {};
       unawaited(_loadProxies());
       if (widget.singlePage != null) unawaited(_refreshSinglePageExits());
     } else {
@@ -408,6 +419,13 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       _groups = const [];
       _proxyDetails.clear();
       _providerByNode.clear();
+      _lastSessionDelays = {
+        for (final entry in _delaysByNode.entries)
+          if (!entry.value.testing &&
+              !entry.value.failed &&
+              entry.value.ms != null)
+            entry.key: entry.value.ms!,
+      };
       _delaysByNode.clear();
       _testedAtByNode.clear();
       _cancelPendingDelayTests();
@@ -456,7 +474,10 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     }
   }
 
-  void _scheduleSinglePageExitRefresh({Duration delay = Duration.zero}) {
+  void _scheduleSinglePageExitRefresh({
+    Duration delay = Duration.zero,
+    Set<String> skipRetestNodes = const {},
+  }) {
     _cancelSinglePageExitLookup(clear: true);
     if (!mounted || !widget.proxyRunning || widget.singlePage == null) return;
     if (_exitsPaused) {
@@ -464,13 +485,13 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       return;
     }
     if (delay <= Duration.zero) {
-      unawaited(_refreshSinglePageExits());
+      unawaited(_refreshSinglePageExits(skipRetestNodes: skipRetestNodes));
       return;
     }
     _singlePageExitTimer = Timer(delay, () {
       _singlePageExitTimer = null;
       if (mounted && widget.proxyRunning && widget.singlePage != null) {
-        unawaited(_refreshSinglePageExits());
+        unawaited(_refreshSinglePageExits(skipRetestNodes: skipRetestNodes));
       }
     });
   }
@@ -535,6 +556,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
   Future<void> _refreshSinglePageExits({
     bool clear = false,
     bool reuseSharedLocations = false,
+    Set<String> skipRetestNodes = const {},
   }) async {
     _singlePageExitTimer?.cancel();
     _singlePageExitTimer = null;
@@ -609,7 +631,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
         }
         if (targetNodes.isNotEmpty) {
           await Future.wait([
-            for (final node in targetNodes) _testNodeDelay(node, force: true),
+            for (final node in targetNodes)
+              if (skipRetestNodes.contains(_effectiveNodeName(node)))
+                _delayTestQueue.waitFor(_effectiveNodeName(node))
+              else
+                _testNodeDelay(node, force: true),
           ]);
           if (!mounted ||
               generation != _singlePageExitGeneration ||
@@ -935,7 +961,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     }
   }
 
-  Future<void> _testNodeDelay(String node, {bool force = true}) {
+  Future<void> _testNodeDelay(
+    String node, {
+    bool force = true,
+    bool saveImmediately = false,
+  }) {
     final generation = _connectionGeneration;
     final delayGeneration = _delayGeneration;
     final key = _effectiveNodeName(node);
@@ -957,11 +987,19 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
         return;
       }
       setState(() {});
-      await _runNodeDelayTest(key, delayGeneration);
+      await _runNodeDelayTest(
+        key,
+        delayGeneration,
+        saveImmediately: saveImmediately,
+      );
     });
   }
 
-  Future<void> _runNodeDelayTest(String key, int delayGeneration) async {
+  Future<void> _runNodeDelayTest(
+    String key,
+    int delayGeneration, {
+    bool saveImmediately = false,
+  }) async {
     final generation = _connectionGeneration;
     try {
       final data = await _requestNodeDelay(
@@ -994,7 +1032,12 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
           delayGeneration == _delayGeneration) {
         setState(() {});
         _syncSharedExitLatencies();
-        _scheduleSaveDelayResults();
+        if (saveImmediately) {
+          _saveTimer?.cancel();
+          unawaited(_saveDelayResults());
+        } else {
+          _scheduleSaveDelayResults();
+        }
       }
     }
   }
@@ -1123,7 +1166,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
 
       if (!mounted || generation != _connectionGeneration) return;
       widget.sharedExits?.clear();
-      await _testNodeDelay(node);
+      await _testNodeDelay(node, saveImmediately: true);
       onChanged?.call();
     } catch (error) {
       if (!mounted || generation != _connectionGeneration) return;
@@ -1141,11 +1184,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     }
   }
 
-  Future<void> _saveDelayResults() {
+  Future<void> _saveDelayResults({bool ignoreGeneration = false}) {
     final generation = _connectionGeneration;
     final payload = _encodeDelayResults(_delaysByNode);
     _saveQueue = _saveQueue.then((_) async {
-      if (generation == _connectionGeneration) {
+      if (ignoreGeneration || generation == _connectionGeneration) {
         await _service.setDelayResults(payload);
       }
     }).catchError((Object _) {});
@@ -1633,6 +1676,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     return saved.contains(name);
   }
 
+  int? _savedSinglePageDelay(SinglePageConfig config, String name) =>
+      _lastSessionDelays[name] ?? config.delays[name];
+
   (int, int) _singlePageDelaySortKey(
     SinglePageConfig config,
     int categoryIndex,
@@ -1641,7 +1687,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     final liveNode = _liveNodeForActiveTarget(categoryIndex, name);
     final liveDelay = _delaysByNode[_effectiveNodeName(liveNode ?? name)] ??
         _delaysByNode[_effectiveNodeName(name)];
-    final savedDelay = config.delays[name];
+    final savedDelay = _savedSinglePageDelay(config, name);
     if (liveDelay != null) {
       if (liveDelay.ms != null) return (0, liveDelay.ms!);
       if (liveDelay.testing) {
@@ -1835,8 +1881,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
                     : item,
             ]);
       }
-      unawaited(_testNodeDelay(liveNode));
-      _scheduleSinglePageExitRefresh(delay: _singlePageExitSwitchDelay);
+      unawaited(_testNodeDelay(liveNode, saveImmediately: true));
+      _scheduleSinglePageExitRefresh(
+        delay: _singlePageExitSwitchDelay,
+        skipRetestNodes: {_effectiveNodeName(liveNode)},
+      );
     } catch (error) {
       if (mounted && generation == _connectionGeneration) _showError(error);
     } finally {
@@ -1852,7 +1901,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     final activeGroup = _activeSinglePageGroup(config);
     final liveNode = _liveNode(activeGroup, name, groupName: groupName);
     final autoGroup = !_isGroupManualSelectable(config, groupName);
-    final selected = widget.proxyRunning
+    final runtimeReady =
+        widget.proxyRunning && (!_loading || _groups.isNotEmpty);
+    final selected = runtimeReady
         ? liveNode != null &&
             (activeGroup?.now == liveNode ||
                 (activeGroup != null &&
@@ -1869,7 +1920,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
         : name;
     final liveDelay = (liveNode == null ? null : _delayForNode(liveNode)) ??
         _delayForNode(name);
-    final savedDelay = config.delays[name];
+    final savedDelay = _savedSinglePageDelay(config, name);
     final String? delayText;
     final Color delayColor;
     if (liveDelay != null) {
@@ -1893,7 +1944,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       delayText = null;
       delayColor = colors.onSurfaceVariant;
     }
-    final inGroup = widget.proxyRunning && (!_loading || _groups.isNotEmpty)
+    final inGroup = runtimeReady
         ? liveNode != null
         : _isNodeInActiveSinglePageGroup(config, name);
     final selectable = inGroup && !autoGroup;
@@ -1948,7 +1999,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     final targetGroup = _activeSinglePageGroup(config);
     final pending = _pendingSinglePageSelections[groupName];
     final autoGroup = !_isGroupManualSelectable(config, groupName);
-    final selected = widget.proxyRunning
+    final runtimeReady =
+        widget.proxyRunning && (!_loading || _groups.isNotEmpty);
+    final selected = runtimeReady
         ? targetGroup?.now == 'DIRECT'
         : (!autoGroup &&
             (pending == (categoryIndex, 'DIRECT') ||
@@ -1958,7 +2011,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
                         false))));
     final enabled = !_selectingSinglePage &&
         !autoGroup &&
-        (!widget.proxyRunning ||
+        (!runtimeReady ||
             (targetGroup != null && targetGroup.nodes.contains('DIRECT')));
     final liveDelay = _delayForNode('DIRECT');
     final colors = Theme.of(context).colorScheme;
@@ -2024,9 +2077,11 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     final category = orderedConfig.categories[index];
     final activeGroupName = _activeSinglePageGroupName(config);
     final activeGroup = _activeSinglePageGroup(config);
+    final runtimeReady =
+        widget.proxyRunning && (!_loading || _groups.isNotEmpty);
     final directAvailable =
         !orderedConfig.categories.first.nodes.contains('DIRECT') &&
-            (widget.proxyRunning
+            (runtimeReady
                 ? (activeGroup?.nodes.contains('DIRECT') ?? false)
                 : (_singlePageGlobal ||
                     (config.groupMembers[activeGroupName]?.contains('DIRECT') ??
@@ -2149,7 +2204,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
                 !_testingAllNodes &&
                 !_testingGroupDelay,
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: UiText('测试 TCP 延迟（TCPing）', style: menuTextStyle),
+            child: UiText('测试全节点延迟', style: menuTextStyle),
           ),
           PopupMenuItem(
             value: _SinglePageMenuAction.localPanel,

@@ -6,21 +6,31 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'app_appearance.dart';
 import 'home_page.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   registerPulseIconLicenses();
-  runApp(const MclashApp());
+  final appearance = AppearanceController();
+  await Future.wait([
+    appearance.load(),
+    appearance.refreshSystemColor(),
+    appearance.refreshSystemFontSupport(),
+  ]).timeout(const Duration(milliseconds: 500), onTimeout: () => const []);
+  runApp(MclashApp(initialAppearance: appearance));
 }
 
 class MclashApp extends StatefulWidget {
-  const MclashApp({super.key});
+  const MclashApp({super.key, this.initialAppearance});
+
+  final AppearanceController? initialAppearance;
 
   @override
   State<MclashApp> createState() => _MclashAppState();
 }
 
 class _MclashAppState extends State<MclashApp> with WidgetsBindingObserver {
-  final _appearance = AppearanceController();
+  late final AppearanceController _appearance =
+      widget.initialAppearance ?? AppearanceController();
+  bool get _ownsAppearance => widget.initialAppearance == null;
   @override
   void initState() {
     super.initState();
@@ -32,16 +42,18 @@ class _MclashAppState extends State<MclashApp> with WidgetsBindingObserver {
       }
     });
     WidgetsBinding.instance.addObserver(this);
-    _appearance.load();
-    _appearance.refreshSystemColor();
-    _appearance.refreshSystemFontSupport();
+    if (_ownsAppearance) {
+      _appearance.load();
+      _appearance.refreshSystemColor();
+      _appearance.refreshSystemFontSupport();
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     AppearanceController.systemColorChannel.setMethodCallHandler(null);
-    _appearance.dispose();
+    if (_ownsAppearance) _appearance.dispose();
     super.dispose();
   }
 

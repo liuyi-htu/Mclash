@@ -19,7 +19,7 @@ bool isProtectedConfigGroup(String? name) =>
     name == domesticGroup || name == foreignGroup;
 
 const configGroupDefaultsVersionKey = 'mclash-default-groups-version';
-const _configGroupDefaultsVersion = 2;
+const _configGroupDefaultsVersion = 3;
 const _groupDisabledKey = 'mclash-disabled';
 
 bool isDisabledDefaultGroup(Map group) =>
@@ -65,13 +65,17 @@ String addMissingDefaultConfigGroups(String content) {
         onlyGroups: legacyFilters);
     groups = configGroups(content);
   }
-  if (config.containsKey(configGroupDefaultsVersionKey) ||
+  if ((config.containsKey(configGroupDefaultsVersionKey) &&
+          (version is! int || version >= _configGroupDefaultsVersion)) ||
       !names.containsAll([domesticGroup, foreignGroup])) {
     return content;
   }
   final policies = configPolicies(content).toSet();
+  final nodeNames = savedProxyNodeNames(content).toSet();
+  final initialCount = groups.length;
   for (final name in optionalDefaultGroupNames) {
     if (!policies.contains(name) &&
+        !nodeNames.contains(name) &&
         (name != aiServiceGroup || !policies.contains('AI 服务')) &&
         !legacyMediaGroupNames.entries
             .any((entry) => entry.value == name && names.contains(entry.key))) {
@@ -88,7 +92,7 @@ String addMissingDefaultConfigGroups(String content) {
         ..update([configGroupDefaultsVersionKey], _configGroupDefaultsVersion))
       .toString();
   final filters = readSubscriptionFilters(content);
-  for (final group in groups.skip(names.length)) {
+  for (final group in groups.skip(initialCount)) {
     filters[group['name'] as String] = '';
   }
   return writeSubscriptionFilters(updated, filters);

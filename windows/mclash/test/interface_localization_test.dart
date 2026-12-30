@@ -41,8 +41,9 @@ void main() {
         loadDefaultConfig: () async => 'rules: ["MATCH,DIRECT"]',
       )));
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('More actions'));
+      await tester.pumpAndSettle();
       final action = find.text(title);
-      await tester.ensureVisible(action);
       await tester.tap(action);
       await tester.pumpAndSettle();
       expect(find.text('$title?'), findsOneWidget);

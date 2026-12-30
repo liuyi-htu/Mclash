@@ -11,7 +11,31 @@ const defaultSubscriptionFilters = {domesticGroup: '', foreignGroup: ''};
 const aiServiceGroup = '🧠 AI 服务';
 const youtubeGroup = '🎬 YouTube';
 const telegramGroup = '✈️ Telegram';
-const optionalDefaultGroupNames = [aiServiceGroup, telegramGroup, youtubeGroup];
+const googleGroup = '🌐 Google';
+const githubGroup = '🐙 GitHub';
+const steamGroup = '🎮 Steam';
+const tiktokGroup = '🎵 TikTok';
+const netflixGroup = '🍿 Netflix';
+const spotifyGroup = '🎧 Spotify';
+const twitterGroup = '𝕏 Twitter';
+const facebookGroup = '📘 Facebook';
+const instagramGroup = '📷 Instagram';
+const discordGroup = '💬 Discord';
+const optionalDefaultGroupNames = [
+  aiServiceGroup,
+  telegramGroup,
+  youtubeGroup,
+  googleGroup,
+  githubGroup,
+  steamGroup,
+  tiktokGroup,
+  netflixGroup,
+  spotifyGroup,
+  twitterGroup,
+  facebookGroup,
+  instagramGroup,
+  discordGroup,
+];
 const legacyMediaGroupNames = {
   'YouTube': youtubeGroup,
   'Telegram': telegramGroup

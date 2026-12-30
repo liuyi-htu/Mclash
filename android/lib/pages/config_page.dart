@@ -103,8 +103,22 @@ class _ConfigPageState extends State<ConfigPage> {
       if (oldWidget.singlePageBuilder == null ||
           (_singlePageProfile != null && !_singlePageProfile!.active)) {
         unawaited(_load());
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && !widget.proxyRunning) {
+            unawaited(_reloadSinglePageDelays());
+          }
+        });
       }
     }
+  }
+
+  Future<void> _reloadSinglePageDelays() async {
+    try {
+      final delays = decodeSavedNodeDelays(await _service.getDelayResults());
+      if (!mounted) return;
+      setState(() => _singlePageDelays = delays);
+    } catch (_) {}
   }
 
   Future<void> _load() async {

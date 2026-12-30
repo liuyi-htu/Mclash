@@ -21,7 +21,7 @@ void main() {
       ),
     ));
     expect(find.byType(AlertDialog), findsNothing);
-    await tester.tap(find.text('链式节点 1'));
+    await tester.tap(find.byTooltip('编辑'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('保存'));
     await tester.pumpAndSettle();
@@ -33,8 +33,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(readProxyChains(saved!), {'北京': 'JP'});
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('链式节点 1'), findsOneWidget);
-    await tester.tap(find.text('链式节点 1'));
+    expect(find.byKey(const ValueKey('management-pill-0')), findsOneWidget);
+    await tester.tap(find.byTooltip('编辑'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('选择前置节点'));
     await tester.pumpAndSettle();
@@ -44,7 +44,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(readProxyChains(saved!), isEmpty);
     expect(find.text('链式节点 1'), findsNothing);
-    expect(find.text('暂无链式节点，点击右下角加号添加。'), findsOneWidget);
+    expect(find.text('暂无链式节点，点击右上角“＋”添加。'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   testWidgets(
@@ -70,30 +70,34 @@ void main() {
       ),
     ));
     expect(find.byIcon(Icons.chevron_right), findsNothing);
-    await tester.tap(find.byTooltip('删除链式节点').first);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(attempts, 0);
-    expect(find.text('链式节点 1'), findsOneWidget);
-    await tester.tap(find.byTooltip('删除链式节点').first);
+    expect(find.byTooltip('删除链式节点'), findsNothing);
+    await tester.tap(find.byTooltip('编辑'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消').last);
+    await tester.pumpAndSettle();
+    expect(attempts, 0);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除').last);
     await tester.pumpAndSettle();
     expect(attempts, 1);
     expect(saved, isNull);
     expect(find.textContaining('删除保存失败'), findsOneWidget);
-    expect(find.text('链式节点 1'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsOneWidget);
     reject = false;
-    await tester.tap(find.byTooltip('删除链式节点').first);
-    await tester.pumpAndSettle();
     await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除').last);
     await tester.pumpAndSettle();
     expect(attempts, 2);
     expect(readProxyChainSets(saved!).keys, ['2']);
     expect(readProxyChains(saved!), {'W': 'JP'});
+    expect(find.byKey(const ValueKey('management-pill-0')), findsOneWidget);
     expect(find.text('链式节点 1'), findsNothing);
-    expect(find.text('链式节点 2'), findsOneWidget);
+    expect(find.text('链式节点 2'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 }
