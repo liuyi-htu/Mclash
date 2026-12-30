@@ -20,6 +20,9 @@ class DelayTestQueue {
 
   bool contains(String key) => _requests.containsKey(key);
 
+  Future<void> waitFor(String key) =>
+      _requests[key]?.future ?? Future<void>.value();
+
   /// A group HTTP request cannot exclude an already running node. In that
   /// case join existing probes and schedule only the missing members.
   Future<void> scheduleGroup(Set<String> keys, Future<void> Function() run,

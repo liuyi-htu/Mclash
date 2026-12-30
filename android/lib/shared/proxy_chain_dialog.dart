@@ -164,6 +164,7 @@ Future<bool> showProxyChainDialog({
   List<String> excludedTargets = const [],
   required Future<void> Function(List<String> current, List<String> other)
       onSave,
+  Future<bool> Function()? onDelete,
 }) async {
   var other = initialNodes.where(nodes.contains).toSet().toList();
   var current = initialTargets
@@ -346,6 +347,37 @@ Future<bool> showProxyChainDialog({
                     onPressed:
                         saving ? null : () => Navigator.of(context).pop(false),
                     child: const UiText('取消')),
+                if (onDelete != null)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Theme.of(context).colorScheme.error,
+                    ),
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            setDialogState(() {
+                              saving = true;
+                              error = null;
+                            });
+                            try {
+                              final deleted = await onDelete();
+                              if (!context.mounted) return;
+                              if (deleted) {
+                                Navigator.of(context).pop(true);
+                              } else {
+                                setDialogState(() => saving = false);
+                              }
+                            } catch (failure) {
+                              if (context.mounted) {
+                                setDialogState(() {
+                                  saving = false;
+                                  error = failure.toString();
+                                });
+                              }
+                            }
+                          },
+                    child: const UiText('删除'),
+                  ),
                 FilledButton(
                   onPressed: saving ||
                           (other.isEmpty && initialNodes.isEmpty) ||

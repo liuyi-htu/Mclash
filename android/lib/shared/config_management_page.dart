@@ -3,8 +3,8 @@ import 'dart:async';
 
 import 'group_health_settings.dart';
 import 'dialog_typography.dart';
+import 'management_panel.dart';
 import 'management_style.dart';
-import 'add_action_button.dart';
 // Keep these APIs compatible with the Flutter 3.32 CI toolchain.
 // ignore_for_file: deprecated_member_use
 
@@ -38,6 +38,7 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
   late String _content = widget.mode == ConfigManagementMode.groups
       ? addMissingDefaultConfigGroups(widget.content)
       : widget.content;
+  int _filterIndex = 0;
   bool _saving = false;
   String? _error;
 
@@ -68,19 +69,6 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
 
   String get _restoreTitle =>
       widget.mode == ConfigManagementMode.rules ? '恢复默认规则' : '恢复默认代理组';
-
-  Widget? _restoreFooter({required bool editable}) {
-    if (widget.loadDefaultConfig == null) return null;
-    return Column(
-      children: [
-        const Divider(height: 12),
-        TextButton(
-          onPressed: editable && !_saving ? _restoreDefaults : null,
-          child: UiText(_restoreTitle),
-        ),
-      ],
-    );
-  }
 
   Future<void> _restoreDefaults() async {
     final loadTemplate = widget.loadDefaultConfig;
@@ -208,127 +196,215 @@ class _ConfigManagementPageState extends State<ConfigManagementPage> {
     final rules = managedConfigRules(_content);
     final groups = configGroups(_content);
     final managed = readProxyChainGroups(_content);
+    final colors = Theme.of(context).colorScheme;
+    final isRules = mode == ConfigManagementMode.rules;
+    final totalCount = isRules ? rules.length : groups.length;
+    final enabledCount = isRules
+        ? rules.where((rule) => rule.enabled).length
+        : groups.where(isConfigGroupEnabled).length;
+    final disabledCount = totalCount - enabledCount;
+    final filteredRules = [
+      for (var i = 0; i < rules.length; i++)
+        if (_filterIndex == 2 ||
+            (_filterIndex == 0 && rules[i].enabled) ||
+            (_filterIndex == 1 && !rules[i].enabled))
+          (index: i, rule: rules[i]),
+    ];
+    final filteredGroups = [
+      for (var i = 0; i < groups.length; i++)
+        if (_filterIndex == 2 ||
+            (_filterIndex == 0 && isConfigGroupEnabled(groups[i])) ||
+            (_filterIndex == 1 && !isConfigGroupEnabled(groups[i])))
+          (index: i, group: groups[i]),
+    ];
     final dragCardTheme =
         CardTheme.of(context).copyWith(shadowColor: Colors.transparent);
     Widget dragProxy(Widget child, int index, Animation<double> animation) =>
         CardTheme(data: dragCardTheme, child: child);
+    final menuStyle = Theme.of(context).textTheme.bodyMedium;
     return PopScope(
-        canPop: !_saving,
-        child: Scaffold(
-          appBar: AppBar(
-              title: UiText(switch (mode) {
-            ConfigManagementMode.rules => '规则管理',
-            ConfigManagementMode.groups => '代理组管理',
-          })),
-          floatingActionButtonLocation: managementAddButtonLocation(context),
-          floatingActionButton: AddActionButton(
-              tooltip: mode == ConfigManagementMode.rules ? '新增规则' : '新增代理组',
-              onPressed: _saving
-                  ? null
-                  : () =>
-                      mode == ConfigManagementMode.rules ? _rule() : _group()),
-          body: ManagementBody(
-              loading: _saving,
-              child: Column(children: [
-                if (_error != null)
-                  Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: UiText(_error!,
-                          style: TextStyle(
-                              color: Theme.of(context).colorScheme.error))),
-                if (mode == ConfigManagementMode.rules)
-                  Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    child: UiText(
-                      '${rules.length} 条规则 · ${rules.where((rule) => rule.enabled).length} 条启用 · 自上而下匹配',
-                      textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
+      canPop: !_saving,
+      child: ManagementPanelShell(
+        title: isRules ? '规则管理' : '代理组管理',
+        loading: _saving,
+        error: _error,
+        activeIndex: _filterIndex,
+        onSelect: (index) => setState(() => _filterIndex = index),
+        pills: [
+          ManagementPillItem(label: '已启用', count: enabledCount),
+          ManagementPillItem(label: '已停用', count: disabledCount),
+          ManagementPillItem(label: '全部', count: totalCount),
+        ],
+        actions: [
+          ManagementToolbarButton(
+            tooltip: isRules ? '新增规则' : '新增代理组',
+            icon: Icons.add_rounded,
+            onPressed: _saving ? null : () => isRules ? _rule() : _group(),
+          ),
+          if (widget.loadDefaultConfig != null)
+            PopupMenuButton<String>(
+              popUpAnimationStyle: AnimationStyle.noAnimation,
+              position: PopupMenuPosition.under,
+              offset: const Offset(0, 6),
+              elevation: 0,
+              shadowColor: Colors.transparent,
+              padding: EdgeInsets.zero,
+              style: IconButton.styleFrom(
+                fixedSize: const Size(48, 48),
+                padding: EdgeInsets.zero,
+              ),
+              iconSize: 28,
+              enabled: !_saving,
+              tooltip: context.tr('更多操作'),
+              icon: const Icon(Icons.more_vert_rounded),
+              onSelected: (value) {
+                if (value == 'restore') _restoreDefaults();
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'restore',
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.restore_rounded, size: 20),
+                      const SizedBox(width: 11),
+                      Flexible(
+                        child: UiText(
+                          _restoreTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: menuStyle,
+                        ),
+                      ),
+                    ],
                   ),
-                if (mode == ConfigManagementMode.groups)
-                  Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 8),
-                      child: UiText(
-                        '${groups.length} 个代理组 · ${groups.where(isConfigGroupEnabled).length} 个启用',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall,
-                      )),
-                Expanded(
-                    child: AbsorbPointer(
-                        absorbing: _saving,
-                        child: mode == ConfigManagementMode.rules
-                            ? ReorderableListView.builder(
-                                padding: EdgeInsets.fromLTRB(16, 8, 16,
-                                    floatingActionBottomPadding(context, 168)),
-                                itemCount: rules.length,
-                                footer: _restoreFooter(editable: true),
-                                buildDefaultDragHandles: false,
-                                proxyDecorator: dragProxy,
-                                onReorder: (oldIndex, newIndex) {
-                                  if (_saving || rules[oldIndex].isMatch) {
-                                    return;
-                                  }
-                                  if (newIndex > oldIndex) newIndex--;
-                                  if (rules.last.isMatch &&
-                                      newIndex == rules.length - 1) {
-                                    newIndex--;
-                                  }
-                                  if (newIndex == oldIndex) return;
-                                  final reordered = [...rules];
-                                  reordered.insert(
-                                      newIndex, reordered.removeAt(oldIndex));
-                                  _change(() =>
-                                      updateConfigRules(_content, reordered));
-                                },
-                                itemBuilder: (context, index) => _RuleRow(
-                                      key: ValueKey(
-                                          '$index:${rules[index].text}'),
-                                      rule: rules[index],
-                                      index: index,
-                                      editable: !_saving,
-                                      onEdit: () => _rule(index),
-                                      onEnabledChanged: (enabled) =>
-                                          _setRuleEnabled(index, enabled),
-                                    ))
-                            : ReorderableListView.builder(
-                                padding: EdgeInsets.fromLTRB(16, 8, 16,
-                                    floatingActionBottomPadding(context, 168)),
-                                itemCount: groups.length,
-                                footer: _restoreFooter(editable: true),
-                                buildDefaultDragHandles: false,
-                                proxyDecorator: dragProxy,
-                                onReorder: (oldIndex, newIndex) {
-                                  if (_saving) return;
-                                  if (newIndex > oldIndex) newIndex--;
-                                  if (newIndex == oldIndex) return;
-                                  final names = [
-                                    for (final group in groups)
-                                      group['name'] as String
-                                  ];
-                                  names.insert(
-                                      newIndex, names.removeAt(oldIndex));
-                                  _change(() =>
-                                      reorderConfigGroups(_content, names));
-                                },
-                                itemBuilder: (context, index) {
-                                  final group = groups[index];
-                                  final name = group['name'] as String;
-                                  return _GroupRow(
-                                    key: ValueKey(name),
-                                    group: group,
-                                    index: index,
-                                    editable: !_saving,
-                                    managed: managed.containsKey(name),
-                                    onEdit: () => _group(group),
-                                    onEnabledChanged: (enabled) => _change(() =>
-                                        setConfigGroupEnabled(
-                                            _content, name, enabled)),
-                                  );
-                                }))),
-              ])),
-        ));
+                ),
+              ],
+            ),
+        ],
+        bodyBuilder: (context, topInset, bottomInset) {
+          final isEmpty =
+              isRules ? filteredRules.isEmpty : filteredGroups.isEmpty;
+          if (isEmpty) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(24, topInset, 24, bottomInset),
+              child: Center(
+                child: UiText(
+                  _filterIndex == 0
+                      ? (isRules ? '暂无已启用规则' : '暂无已启用代理组')
+                      : _filterIndex == 1
+                          ? (isRules ? '暂无已停用规则' : '暂无已停用代理组')
+                          : (isRules ? '暂无规则' : '暂无代理组'),
+                  style: TextStyle(color: colors.onSurfaceVariant),
+                ),
+              ),
+            );
+          }
+          final padding = EdgeInsets.fromLTRB(16, topInset, 16, bottomInset);
+          if (_filterIndex != 2) {
+            return AbsorbPointer(
+              absorbing: _saving,
+              child: ListView.builder(
+                padding: padding,
+                itemCount:
+                    isRules ? filteredRules.length : filteredGroups.length,
+                itemBuilder: (context, i) {
+                  if (isRules) {
+                    final item = filteredRules[i];
+                    return _RuleRow(
+                      key: ValueKey('${item.index}:${item.rule.text}'),
+                      rule: item.rule,
+                      index: item.index,
+                      editable: !_saving,
+                      showDragHandle: false,
+                      onEdit: () => _rule(item.index),
+                      onEnabledChanged: (enabled) =>
+                          _setRuleEnabled(item.index, enabled),
+                    );
+                  }
+                  final item = filteredGroups[i];
+                  final name = item.group['name'] as String;
+                  return _GroupRow(
+                    key: ValueKey(name),
+                    group: item.group,
+                    index: item.index,
+                    editable: !_saving,
+                    managed: managed.containsKey(name),
+                    showDragHandle: false,
+                    onEdit: () => _group(item.group),
+                    onEnabledChanged: (enabled) => _change(
+                        () => setConfigGroupEnabled(_content, name, enabled)),
+                  );
+                },
+              ),
+            );
+          }
+          return AbsorbPointer(
+            absorbing: _saving,
+            child: isRules
+                ? ReorderableListView.builder(
+                    padding: padding,
+                    itemCount: rules.length,
+                    buildDefaultDragHandles: false,
+                    proxyDecorator: dragProxy,
+                    onReorder: (oldIndex, newIndex) {
+                      if (_saving || rules[oldIndex].isMatch) return;
+                      if (newIndex > oldIndex) newIndex--;
+                      if (rules.last.isMatch && newIndex == rules.length - 1) {
+                        newIndex--;
+                      }
+                      if (newIndex == oldIndex) return;
+                      final reordered = [...rules];
+                      reordered.insert(newIndex, reordered.removeAt(oldIndex));
+                      _change(() => updateConfigRules(_content, reordered));
+                    },
+                    itemBuilder: (context, index) => _RuleRow(
+                      key: ValueKey('$index:${rules[index].text}'),
+                      rule: rules[index],
+                      index: index,
+                      editable: !_saving,
+                      showDragHandle: true,
+                      onEdit: () => _rule(index),
+                      onEnabledChanged: (enabled) =>
+                          _setRuleEnabled(index, enabled),
+                    ),
+                  )
+                : ReorderableListView.builder(
+                    padding: padding,
+                    itemCount: groups.length,
+                    buildDefaultDragHandles: false,
+                    proxyDecorator: dragProxy,
+                    onReorder: (oldIndex, newIndex) {
+                      if (_saving) return;
+                      if (newIndex > oldIndex) newIndex--;
+                      if (newIndex == oldIndex) return;
+                      final names = [
+                        for (final group in groups) group['name'] as String
+                      ];
+                      names.insert(newIndex, names.removeAt(oldIndex));
+                      _change(() => reorderConfigGroups(_content, names));
+                    },
+                    itemBuilder: (context, index) {
+                      final group = groups[index];
+                      final name = group['name'] as String;
+                      return _GroupRow(
+                        key: ValueKey(name),
+                        group: group,
+                        index: index,
+                        editable: !_saving,
+                        managed: managed.containsKey(name),
+                        showDragHandle: true,
+                        onEdit: () => _group(group),
+                        onEnabledChanged: (enabled) => _change(() =>
+                            setConfigGroupEnabled(_content, name, enabled)),
+                      );
+                    },
+                  ),
+          );
+        },
+      ),
+    );
   }
 }
 
@@ -338,6 +414,7 @@ class _RuleRow extends StatelessWidget {
     required this.rule,
     required this.index,
     required this.editable,
+    required this.showDragHandle,
     required this.onEdit,
     required this.onEnabledChanged,
   });
@@ -345,6 +422,7 @@ class _RuleRow extends StatelessWidget {
   final ConfigRule rule;
   final int index;
   final bool editable;
+  final bool showDragHandle;
   final VoidCallback onEdit;
   final ValueChanged<bool> onEnabledChanged;
 
@@ -369,59 +447,44 @@ class _RuleRow extends StatelessWidget {
     final policy = policyIndex > 0 && policyIndex < parts.length
         ? parts[policyIndex].trim()
         : '';
-    final colors = Theme.of(context).colorScheme;
-    final muted = colors.onSurfaceVariant.withValues(alpha: 0.75);
     final title = switch (rule.text) {
       'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,CN)))),REJECT' ||
       'AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((RULE-SET,geosite-cn)))),REJECT' =>
-        '国外 UDP 443 拦截',
+        context.tr('国外 UDP 443 拦截'),
       'GEOSITE,category-ads-all,REJECT' ||
       'RULE-SET,geosite-ads,REJECT' =>
-        '广告过滤',
+        context.tr('广告过滤'),
       _
           when (type == 'GEOSITE' && expression == 'category-ai-!cn') ||
               (type == 'RULE-SET' && expression == 'geosite-ai') =>
-        '国外 AI 服务',
-      _ when type == 'MATCH' => '匹配其余流量',
+        context.tr('国外 AI 服务'),
+      _ when type == 'MATCH' => context.tr('匹配其余流量'),
       _ => expression.isEmpty ? rule.text : expression,
     };
-    final details = [
-      type,
+    final trailingMeta = [
       if (policy.isNotEmpty)
         type == 'SUB-RULE'
             ? context.tr('子规则 $policy')
             : context.proxyGroupLabel(policy),
       ...parts.skip(policyIndex + 1).map((part) => part.trim()),
     ].join(' · ');
-    return ManagementCard(
-      compact: true,
-      child: ListTile(
-        minTileHeight: 64,
-        enabled: editable,
-        onTap: editable ? onEdit : null,
-        title: Tooltip(
-          message: rule.text,
-          child: UiText(
-            title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: rule.enabled ? null : TextStyle(color: muted),
-          ),
+    return ManagementGlassCard(
+      title: title,
+      titleTooltip: rule.text,
+      tag: type,
+      trailingText: trailingMeta.isEmpty ? null : trailingMeta,
+      muted: !rule.enabled,
+      onTap: editable ? onEdit : null,
+      trailing: _ManagementRowControls(
+        index: index,
+        enabled: rule.enabled,
+        switchTooltip: context.tr(
+          rule.isMatch ? 'MATCH 兜底规则始终启用' : '规则 ${index + 1} 开关',
         ),
-        subtitle: UiText(
-          details,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: rule.enabled ? null : TextStyle(color: muted),
-        ),
-        trailing: _ManagementRowControls(
-          index: index,
-          enabled: rule.enabled,
-          switchTooltip: rule.isMatch ? 'MATCH 兜底规则始终启用' : '规则 ${index + 1} 开关',
-          onEnabledChanged: editable && !rule.isMatch ? onEnabledChanged : null,
-          draggable: editable && !rule.isMatch,
-          dragTooltip: rule.isMatch ? 'MATCH 兜底规则固定在末尾' : '拖动排序',
-        ),
+        onEnabledChanged: editable && !rule.isMatch ? onEnabledChanged : null,
+        showDragHandle: showDragHandle,
+        draggable: editable && !rule.isMatch,
+        dragTooltip: context.tr(rule.isMatch ? 'MATCH 兜底规则固定在末尾' : '拖动排序'),
       ),
     );
   }
@@ -434,6 +497,7 @@ class _GroupRow extends StatelessWidget {
     required this.index,
     required this.editable,
     required this.managed,
+    required this.showDragHandle,
     required this.onEdit,
     required this.onEnabledChanged,
   });
@@ -442,6 +506,7 @@ class _GroupRow extends StatelessWidget {
   final int index;
   final bool editable;
   final bool managed;
+  final bool showDragHandle;
   final VoidCallback onEdit;
   final ValueChanged<bool> onEnabledChanged;
 
@@ -450,49 +515,31 @@ class _GroupRow extends StatelessWidget {
     final name = group['name'] as String;
     final enabled = isConfigGroupEnabled(group);
     final protected = isProtectedConfigGroup(name);
-    final style = enabled
-        ? null
-        : TextStyle(
-            color: Theme.of(context)
-                .colorScheme
-                .onSurfaceVariant
-                .withValues(alpha: 0.75),
-          );
-    return ManagementCard(
-      compact: true,
-      child: ListTile(
-        minTileHeight: 64,
-        enabled: editable && !managed,
-        onTap: editable && !managed ? onEdit : null,
-        title: Tooltip(
-          message: context.proxyGroupLabel(name),
-          child: Text(
-              context.proxyGroupLabel(name == 'AI 服务' ? '🧠 AI 服务' : name),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: style),
-        ),
-        subtitle: UiText(
-          managed
-              ? '由链式节点管理'
-              : "${group['type']} · ${(group['proxies'] as List? ?? []).length} 个成员",
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: style,
-        ),
-        trailing: _ManagementRowControls(
-          index: index,
-          enabled: enabled,
-          switchTooltip: protected
-              ? '${context.proxyGroupLabel(name)} 始终启用'
+    final label = context.proxyGroupLabel(name);
+    final memberCount = (group['proxies'] as List? ?? []).length;
+    return ManagementGlassCard(
+      title: context.proxyGroupLabel(name == 'AI 服务' ? '🧠 AI 服务' : name),
+      titleTooltip: label,
+      tag: managed ? context.tr('链路管理') : '${group['type']}',
+      trailingText:
+          managed ? context.tr('由链式节点管理') : context.tr('$memberCount 个成员'),
+      muted: !enabled,
+      onTap: editable && !managed ? onEdit : null,
+      trailing: _ManagementRowControls(
+        index: index,
+        enabled: enabled,
+        switchTooltip: context.tr(
+          protected
+              ? '$label 始终启用'
               : managed
                   ? '由链式节点管理'
-                  : '${context.proxyGroupLabel(name)} 开关',
-          onEnabledChanged:
-              editable && !protected && !managed ? onEnabledChanged : null,
-          draggable: editable,
-          dragTooltip: '拖动排序',
+                  : '$label 开关',
         ),
+        onEnabledChanged:
+            editable && !protected && !managed ? onEnabledChanged : null,
+        showDragHandle: showDragHandle,
+        draggable: editable,
+        dragTooltip: context.tr('拖动排序'),
       ),
     );
   }
@@ -504,6 +551,7 @@ class _ManagementRowControls extends StatelessWidget {
     required this.enabled,
     required this.switchTooltip,
     required this.onEnabledChanged,
+    required this.showDragHandle,
     required this.draggable,
     required this.dragTooltip,
   });
@@ -512,6 +560,7 @@ class _ManagementRowControls extends StatelessWidget {
   final bool enabled;
   final String switchTooltip;
   final ValueChanged<bool>? onEnabledChanged;
+  final bool showDragHandle;
   final bool draggable;
   final String dragTooltip;
 
@@ -519,23 +568,30 @@ class _ManagementRowControls extends StatelessWidget {
   Widget build(BuildContext context) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Tooltip(
-            message: switchTooltip,
-            child: Switch(value: enabled, onChanged: onEnabledChanged),
+          ManagementCompactSwitch(
+            value: enabled,
+            tooltip: switchTooltip,
+            onChanged: onEnabledChanged,
           ),
-          ReorderableDragStartListener(
-            enabled: draggable,
-            index: index,
-            child: Tooltip(
-              message: dragTooltip,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Icon(Icons.drag_handle,
-                    size: 20,
-                    color: draggable ? null : Theme.of(context).disabledColor),
+          if (showDragHandle)
+            ReorderableDragStartListener(
+              enabled: draggable,
+              index: index,
+              child: Tooltip(
+                message: dragTooltip,
+                child: SizedBox(
+                  width: 34,
+                  height: 28,
+                  child: Icon(
+                    Icons.drag_handle,
+                    size: 19,
+                    color: draggable
+                        ? Theme.of(context).colorScheme.onSurfaceVariant
+                        : Theme.of(context).disabledColor,
+                  ),
+                ),
               ),
             ),
-          ),
         ],
       );
 }

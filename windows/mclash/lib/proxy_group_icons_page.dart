@@ -5,8 +5,8 @@ import 'package:flutter/material.dart';
 
 import 'models.dart';
 import 'node_input_file.dart';
-import 'add_action_button.dart';
 import 'dialog_typography.dart';
+import 'management_panel.dart';
 import 'management_style.dart';
 import 'proxy_group_icon.dart';
 import 'proxy_group_icon_config.dart';
@@ -42,6 +42,7 @@ class ProxyGroupIconsPage extends StatefulWidget {
 class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
   ConfigProfile? _profile;
   Map<String, GroupIconSettings> _groups = {};
+  int _filterIndex = 0;
   bool _busy = true;
   String? _error;
 
@@ -169,96 +170,113 @@ class _ProxyGroupIconsPageState extends State<ProxyGroupIconsPage> {
   @override
   Widget build(BuildContext context) {
     final available = _groups.values.any((icon) => icon.source == null);
-    return Scaffold(
-      appBar: AppBar(title: const UiText('代理组图标')),
-      floatingActionButtonLocation: managementAddButtonLocation(context),
-      floatingActionButton: _profile == null
-          ? null
-          : AddActionButton(
-              tooltip: '新增图标',
-              onPressed: _busy || !available ? null : () => _edit()),
-      body: ManagementBody(
-        loading: _busy,
-        child: Column(
-          children: [
-            if (_error case final error?)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: UiText(error,
-                    style:
-                        TextStyle(color: Theme.of(context).colorScheme.error)),
+    final configured = [
+      for (final group in _groups.entries)
+        if (group.value.source != null) group,
+    ];
+    final enabledCount =
+        configured.where((group) => group.value.enabled).length;
+    final disabledCount = configured.length - enabledCount;
+    final filtered = switch (_filterIndex) {
+      0 => configured.where((group) => group.value.enabled).toList(),
+      1 => configured.where((group) => !group.value.enabled).toList(),
+      _ => configured,
+    };
+    final hasIcons = _profile != null && configured.isNotEmpty;
+    return ManagementPanelShell(
+      title: '代理组图标',
+      loading: _busy,
+      error: _error,
+      activeIndex: _filterIndex,
+      onSelect: (index) => setState(() => _filterIndex = index),
+      pills: hasIcons
+          ? [
+              ManagementPillItem(label: '已启用', count: enabledCount),
+              ManagementPillItem(label: '已停用', count: disabledCount),
+              ManagementPillItem(label: '全部', count: configured.length),
+            ]
+          : const [],
+      actions: [
+        if (_profile != null)
+          ManagementToolbarButton(
+            tooltip: '新增图标',
+            icon: Icons.add_rounded,
+            onPressed: _busy || !available ? null : () => _edit(),
+          ),
+      ],
+      bodyBuilder: (context, topInset, bottomInset) {
+        final colors = Theme.of(context).colorScheme;
+        if (_profile == null && !_busy && _error == null) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(24, topInset, 24, bottomInset),
+            child: Center(
+              child: UiText(
+                widget.profileId == null ? '请先选用一份配置' : '配置已删除或文件不存在',
+                style: TextStyle(color: colors.onSurfaceVariant),
               ),
-            if (_profile == null && !_busy && _error == null)
-              Expanded(
-                  child: Center(
-                      child: UiText(widget.profileId == null
-                          ? '请先选用一份配置'
-                          : '配置已删除或文件不存在')))
-            else if (_profile != null &&
-                !_groups.values.any((icon) => icon.source != null))
-              Expanded(
-                  child: Center(
-                      child: UiText(_groups.isEmpty ? '当前配置没有代理组' : '暂无代理组图标')))
-            else
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
-                  children: [
-                    for (final group in _groups.entries)
-                      if (group.value.source case final icon?)
-                        ManagementCard(
-                          compact: true,
-                          child: ListTile(
-                            minTileHeight: 64,
-                            leading: SizedBox.square(
-                              dimension: 32,
-                              child: ProxyGroupIcon(source: icon, size: 32),
-                            ),
-                            title: Tooltip(
-                              message: context.proxyGroupLabel(group.key),
-                              child: Text(context.proxyGroupLabel(group.key),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: _mutedStyle(
-                                      context, group.value.enabled)),
-                            ),
-                            subtitle: Text(groupIconLabel(icon),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style:
-                                    _mutedStyle(context, group.value.enabled)),
-                            enabled: !_busy,
-                            onTap: _busy ? null : () => _edit(group.key),
-                            trailing: Tooltip(
-                              message: context.tr(
-                                  '${context.proxyGroupLabel(group.key)} 图标开关'),
-                              child: Switch(
-                                value: group.value.enabled,
-                                onChanged: _busy
-                                    ? null
-                                    : (enabled) => _toggle(
-                                        group.key, group.value, enabled),
-                              ),
-                            ),
-                          ),
-                        ),
-                  ],
+            ),
+          );
+        }
+        if (_profile != null && configured.isEmpty) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(24, topInset, 24, bottomInset),
+            child: Center(
+              child: UiText(
+                _groups.isEmpty ? '当前配置没有代理组' : '暂无代理组图标',
+                style: TextStyle(color: colors.onSurfaceVariant),
+              ),
+            ),
+          );
+        }
+        if (filtered.isEmpty) {
+          return Padding(
+            padding: EdgeInsets.fromLTRB(24, topInset, 24, bottomInset),
+            child: Center(
+              child: UiText(
+                _filterIndex == 0 ? '暂无已启用图标' : '暂无已停用图标',
+                style: TextStyle(color: colors.onSurfaceVariant),
+              ),
+            ),
+          );
+        }
+        return ListView.builder(
+          padding: EdgeInsets.fromLTRB(16, topInset, 16, bottomInset),
+          itemCount: filtered.length,
+          itemBuilder: (context, index) {
+            final group = filtered[index];
+            final icon = group.value.source!;
+            final label = context.proxyGroupLabel(group.key);
+            final sourceTag =
+                context.tr(icon.startsWith('data:') ? '本地上传' : '图片链接');
+            return ManagementGlassCard(
+              key: ValueKey('group-icon-${group.key}'),
+              leading: SizedBox.square(
+                dimension: 32,
+                child: Opacity(
+                  opacity: group.value.enabled ? 1 : .55,
+                  child: ProxyGroupIcon(source: icon, size: 32),
                 ),
               ),
-          ],
-        ),
-      ),
+              title: label,
+              titleTooltip: label,
+              tag: sourceTag,
+              trailingText: groupIconLabel(icon),
+              muted: !group.value.enabled,
+              onTap: _busy ? null : () => _edit(group.key),
+              trailing: ManagementCompactSwitch(
+                value: group.value.enabled,
+                tooltip: context.tr('$label 图标开关'),
+                onChanged: _busy
+                    ? null
+                    : (enabled) => _toggle(group.key, group.value, enabled),
+              ),
+            );
+          },
+        );
+      },
     );
   }
 }
-
-TextStyle? _mutedStyle(BuildContext context, bool enabled) => enabled
-    ? null
-    : TextStyle(
-        color: Theme.of(context)
-            .colorScheme
-            .onSurfaceVariant
-            .withValues(alpha: 0.75));
 
 class _GroupIconEditor extends StatefulWidget {
   const _GroupIconEditor({

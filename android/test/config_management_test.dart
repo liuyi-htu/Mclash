@@ -44,8 +44,9 @@ rules: ['MATCH,DIRECT']
     final initial = addMissingDefaultConfigGroups(legacy);
     final groups = configGroups(initial);
     expect(groups.map((group) => group['name']),
-        ['🚀 国内', '🌍 国外', '🧠 AI 服务', telegramGroup, youtubeGroup]);
-    expect(groups.map(isConfigGroupEnabled), [true, true, false, false, false]);
+        ['🚀 国内', '🌍 国外', ...optionalDefaultGroupNames]);
+    expect(groups.map(isConfigGroupEnabled),
+        [true, true, ...List.filled(optionalDefaultGroupNames.length, false)]);
     expect(configRules(initial), configRules(legacy));
     expect(() => setConfigGroupEnabled(initial, '🌍 国外', false),
         throwsFormatException);
@@ -61,8 +62,11 @@ rules: ['MATCH,DIRECT']
         throwsFormatException);
     final removed = deleteConfigGroup(enabled, telegramGroup);
     expect(addMissingDefaultConfigGroups(removed), removed);
-    expect(configGroups(removed).map((group) => group['name']),
-        ['🚀 国内', '🌍 国外', '🧠 AI 服务', youtubeGroup]);
+    expect(configGroups(removed).map((group) => group['name']), [
+      '🚀 国内',
+      '🌍 国外',
+      ...optionalDefaultGroupNames.where((name) => name != telegramGroup),
+    ]);
   });
 
   test('old media groups migrate once without changing referenced names', () {
@@ -104,9 +108,13 @@ rules: ['MATCH,Telegram']
     final restored = restoreDefaultConfigGroups(changed, template);
     final groups = configGroups(restored);
     expect(groups.map((group) => group['name']),
-        ['🚀 国内', '🌍 国外', '🧠 AI 服务', telegramGroup, youtubeGroup, '链路']);
-    expect(groups.map(isConfigGroupEnabled),
-        [true, true, false, false, false, true]);
+        ['🚀 国内', '🌍 国外', ...optionalDefaultGroupNames, '链路']);
+    expect(groups.map(isConfigGroupEnabled), [
+      true,
+      true,
+      ...List.filled(optionalDefaultGroupNames.length, false),
+      true,
+    ]);
     expect(groups[1]['proxies'], ['北京', 'JP']);
     expect(groups.last['proxies'], ['JP']);
     expect(configRules(restored), configRules(changed));

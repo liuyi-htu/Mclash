@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mclash/add_action_button.dart';
 import 'package:mclash/config_management_page.dart';
+import 'package:mclash/management_panel.dart';
 import 'package:mclash/models.dart';
 import 'package:mclash/proxy_edit_access.dart';
 import 'package:mclash/subscription_management_page.dart';
@@ -99,9 +100,10 @@ void main() {
     expect(saves, 0);
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
-    expect(
-        tester.widget<AddActionButton>(find.byType(AddActionButton)).onPressed,
-        isNull);
+    final addRule = find.byWidgetPredicate(
+      (widget) => widget is ManagementToolbarButton && widget.tooltip == '新增规则',
+    );
+    expect(tester.widget<ManagementToolbarButton>(addRule).onPressed, isNull);
     await tester.pumpWidget(const SizedBox());
     status.dispose();
   });

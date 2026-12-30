@@ -83,6 +83,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   bool _windowHidden = false;
   bool _samplingTraffic = false;
   _HomeTab _selectedHomeTab = _HomeTab.overview;
+  bool _singlePageStyle = false;
   double _downloadBytesPerSecond = 0;
   double _uploadBytesPerSecond = 0;
   double _downloadBytesTotal = 0;
@@ -143,6 +144,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       _startTimers();
     });
     _startStatusTimer();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _singlePageStyle =
+        AppearanceScope.maybeOf(context)?.style == InterfaceStyle.singlePage;
   }
 
   void _selectHomeTab(int index) {
@@ -236,12 +244,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
 
   Future<void> _detectStatus() async {
     final generation = _operationGeneration;
-    final resources =
-        _showCoreResources && _selectedHomeTab == _HomeTab.overview
-            ? _service
-                .getCoreResourceStats()
-                .onError((_, __) => (memoryBytes: null, cpuPercent: null))
-            : null;
+    final resources = !_singlePageStyle &&
+            _showCoreResources &&
+            _selectedHomeTab == _HomeTab.overview
+        ? _service
+            .getCoreResourceStats()
+            .onError((_, __) => (memoryBytes: null, cpuPercent: null))
+        : null;
     try {
       final next =
           await _service.getProxyStatus().timeout(const Duration(seconds: 12));
@@ -249,11 +258,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           next == ProxyStatus.running ? await resources : null;
       if (!mounted || generation != _operationGeneration) return;
       final previous = _status;
-      setState(() {
-        _status = next;
-        _statusError = null;
-        _coreResources = coreResources;
-      });
+      if (previous != next ||
+          _statusError != null ||
+          _coreResources != coreResources) {
+        setState(() {
+          _status = next;
+          _statusError = null;
+          _coreResources = coreResources;
+        });
+      }
       if (next == ProxyStatus.stopped && previous != next) {
         await _service.syncSystemProxy();
       }
@@ -496,7 +509,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       }
       return;
     }
-    if (_selectedHomeTab != _HomeTab.overview) return;
+    if (_singlePageStyle || _selectedHomeTab != _HomeTab.overview) return;
     _samplingTraffic = true;
     final client = _trafficClient ??= HttpClient()
       ..connectionTimeout = const Duration(seconds: 3)
@@ -520,7 +533,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           .transform(const LineSplitter())
           .first
           .timeout(const Duration(seconds: 3));
-      if (_windowHidden || client != _trafficClient) return;
+      if (_windowHidden || _singlePageStyle || client != _trafficClient) return;
       final stats = jsonDecode(line) as Map;
       if (!mounted || _status != ProxyStatus.running) return;
       setState(() {

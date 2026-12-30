@@ -16,6 +16,68 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   HttpOverrides.global = null;
 
+  test('refresh preserves a rule saved during the download', () async {
+    final parent = await Directory.systemTemp.createTemp('subscription-edit-');
+    final dir = await parent.createTemp('data-');
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    final requestStarted = Completer<void>();
+    final releaseResponse = Completer<void>();
+    var pauseDownload = false;
+    server.listen((request) async {
+      if (pauseDownload) {
+        requestStarted.complete();
+        await releaseResponse.future;
+      }
+      request.response.write(
+        'proxies: [{name: Remote, type: http, server: remote.example, port: 80}]',
+      );
+      await request.response.close();
+    });
+    final service = WindowsProxyPlatformService(
+      dataDir: dir.path,
+      serviceProcessRunner: (_, __) async =>
+          ProcessResult(1, 0, '{"state":"stopped"}', ''),
+    );
+    try {
+      final url = 'http://127.0.0.1:${server.port}/sub';
+      await service.addSubscription(name: '机场', url: url);
+      final settings = File('${dir.path}\\settings.json');
+      final id =
+          (jsonDecode(await settings.readAsString())['profileUrls'] as Map)
+              .keys
+              .single as String;
+      await service.refreshSubscription(id);
+      pauseDownload = true;
+      final refresh = expectLater(
+        service.refreshSubscription(id),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          '配置已变化，请重新更新订阅',
+        )),
+      );
+      await requestStarted.future.timeout(const Duration(seconds: 5));
+
+      const rule = 'DOMAIN,review.example,DIRECT';
+      final previous = await service.getConfigContent(id);
+      final edited = previous.replaceFirst('rules:\n', 'rules:\n  - $rule\n');
+      await service.saveConfigContent(id: id, content: edited);
+      releaseResponse.complete();
+      await refresh;
+      expect(loadYaml(await service.getConfigContent(id))['rules'],
+          contains(rule));
+
+      pauseDownload = false;
+      await service.refreshSubscription(id);
+      expect(loadYaml(await service.getConfigContent(id))['rules'],
+          contains(rule));
+    } finally {
+      if (!releaseResponse.isCompleted) releaseResponse.complete();
+      await server.close(force: true);
+      await parent.delete(recursive: true);
+    }
+  });
+
   test('first scanned node and airport are saved to the same configuration',
       () async {
     final dir = await Directory.systemTemp.createTemp('scan-airport-');
