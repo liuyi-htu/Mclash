@@ -6,6 +6,7 @@ import 'config_menu_settings.dart';
 import 'settings_sheet.dart';
 import 'dialog_typography.dart';
 import 'core_update_panel.dart';
+import 'management_panel.dart';
 import 'app_appearance.dart';
 import 'glass_style.dart';
 import 'pulse_dashboard.dart';
@@ -69,7 +70,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   set _status(ProxyStatus value) => _statusNotifier.value = value;
   ConfigInfo _config = const ConfigInfo(exists: false);
   bool _debugLoggingEnabled = false;
-  String _coreMemoryProfile = 'low';
   bool _serviceAutoStartEnabled = false;
   bool _ipv6Enabled = false;
   bool _bypassLanEnabled = true;
@@ -99,6 +99,16 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
   int _operationGeneration = 0;
   String? _statusError;
   final _coreBusy = ValueNotifier(false);
+  final _coreUpdateSignal = ValueNotifier<int>(0);
+  final _coreDownloadUrlController =
+      TextEditingController(text: defaultCoreDownloadUrl);
+  final _coreMirrorUrlController =
+      TextEditingController(text: defaultCoreMirrorUrl);
+  bool _coreUseMirror = true;
+  String _activeCore = '';
+  int _activeCoreQuery = 0;
+  List<String> _customCores = const [];
+  final Map<String, Map<String, dynamic>> _coreForms = {};
   CoreUpdateInfo? _coreInfo;
   bool _coreUpdating = false;
   String? _coreMessage;
@@ -127,11 +137,15 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     super.initState();
     _homeVisibilityPreferences.addListener(_onHomeVisibilityChanged);
     unawaited(_homeVisibilityPreferences.load());
+    unawaited(CustomCoreStore.load().then((cores) {
+      if (mounted && cores.isNotEmpty) setState(() => _customCores = cores);
+    }));
+    unawaited(_refreshActiveCore());
     WidgetsBinding.instance.addObserver(this);
     final state = WidgetsBinding.instance.lifecycleState;
     final hidden =
         state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
-    _memory.apply('low', hidden: hidden);
+    _memory.apply('balanced', hidden: hidden);
     _windowHidden = hidden;
     RemoteIconCache.instance.configure(proxyResolver: _resolveIconPort);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -294,6 +308,13 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     _trafficClient = null;
     _statusNotifier.dispose();
     _coreBusy.dispose();
+    _coreUpdateSignal.dispose();
+    _coreDownloadUrlController.dispose();
+    _coreMirrorUrlController.dispose();
+    for (final form in _coreForms.values) {
+      (form['dl'] as TextEditingController).dispose();
+      (form['mirror'] as TextEditingController).dispose();
+    }
     _settingsBusy.dispose();
     if (widget.configMenuPreferences == null) _configMenuPreferences.dispose();
     if (widget.homeVisibilityPreferences == null) {
@@ -450,6 +471,20 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _refreshActiveCore() async {
+    final request = ++_activeCoreQuery;
+    try {
+      final core = await _service.getActiveCore();
+      if (!mounted || request != _activeCoreQuery || core == _activeCore) {
+        return;
+      }
+      setState(() => _activeCore = core);
+      _coreUpdateSignal.value++;
+    } catch (_) {
+      // A failed status query must not change the last confirmed selection.
+    }
+  }
+
   Future<void> _refresh() async {
     if (_refreshing) return;
     _refreshing = true;
@@ -457,7 +492,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     try {
       final config = await _service.getConfigInfo();
       final debugLoggingEnabled = await _service.getDebugLoggingEnabled();
-      final coreMemoryProfile = await _service.getCoreMemoryProfile();
       final serviceAutoStartEnabled =
           await _service.getServiceAutoStartEnabled();
       final ipv6Enabled = await _service.getIpv6Enabled();
@@ -469,8 +503,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
       setState(() {
         _config = config;
         _debugLoggingEnabled = debugLoggingEnabled;
-        _coreMemoryProfile = coreMemoryProfile;
-        _memory.update(coreMemoryProfile);
         _serviceAutoStartEnabled = serviceAutoStartEnabled;
         _ipv6Enabled = ipv6Enabled;
         _bypassLanEnabled = bypassLanEnabled;
@@ -484,6 +516,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
             : networkMode;
         _coreType = coreType;
       });
+      await _refreshActiveCore();
       if (_status == ProxyStatus.running) await _loadProxyMode();
     } catch (error) {
       if (!mounted) return;
@@ -733,19 +766,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         onTap: _canEditSettings
                             ? _showCoreConnectionSettings
                             : null),
-                    ListTile(
-                        leading: const Icon(Icons.memory_rounded),
-                        title: UiText('内核内存策略',
-                            style: Theme.of(context)
-                                .textTheme
-                                .bodyMedium
-                                ?.copyWith(
-                                    fontSize: 14, fontWeight: FontWeight.w400)),
-                        subtitle:
-                            Text(_memoryProfileSummary(_coreMemoryProfile)),
-                        onTap: _canEditSettings
-                            ? _showMemoryProfileSettings
-                            : null),
                     if (AppearanceScope.maybeOf(context)?.style !=
                         InterfaceStyle.singlePage)
                       ListTile(
@@ -754,10 +774,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                         subtitle: const UiText('首页、配置菜单项、面板'),
                         onTap: () => _showHiddenSettings(sheetContext),
                       ),
-                    ListTile(
-                        leading: const Icon(Icons.article_outlined),
-                        title: const UiText('调试日志'),
-                        onTap: _showDebugLogSettings),
                   ]),
                 )));
   }
@@ -847,96 +863,6 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  String _memoryProfileSummary(String profile) => switch (profile) {
-        'balanced' => '均衡（GOGC=50 · 128 MiB）',
-        'performance' => '性能（GOGC=100 · 256 MiB）',
-        _ => '低内存（GOGC=30 · 64 MiB）',
-      };
-
-  Future<void> _showMemoryProfileSettings() async {
-    if (!_canEditSettings) return;
-    var selected = _coreMemoryProfile;
-    const options = <({String id, String title, String subtitle})>[
-      (
-        id: 'low',
-        title: '低内存（默认）',
-        subtitle: 'GOGC=30 · 64 MiB，优先降低后台内存占用',
-      ),
-      (
-        id: 'balanced',
-        title: '均衡',
-        subtitle: 'GOGC=50 · 128 MiB，降低 GC 频率与波动',
-      ),
-      (
-        id: 'performance',
-        title: '性能',
-        subtitle: 'GOGC=100 · 256 MiB，高并发与吞吐优先',
-      ),
-    ];
-    final picked = await showSettingsSheet<String>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (dialogContext, setDialogState) => DialogTypography(
-          child: SettingsSheetContent(
-            title:
-                UiText('内核内存策略', style: pulseDialogTitleStyle(dialogContext)),
-            content: SizedBox(
-              width: 400,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  UiText(
-                    '调整 Mihomo 内核 GC 与内存软上限，下次启动代理生效。',
-                    style: Theme.of(dialogContext).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 10),
-                  for (final option in options)
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 6),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      leading: Icon(
-                        selected == option.id
-                            ? Icons.radio_button_checked_rounded
-                            : Icons.radio_button_off_rounded,
-                        color: selected == option.id
-                            ? Theme.of(dialogContext).colorScheme.primary
-                            : Theme.of(dialogContext)
-                                .colorScheme
-                                .onSurfaceVariant,
-                      ),
-                      title: UiText(
-                        option.title,
-                        style: Theme.of(dialogContext).textTheme.bodyMedium,
-                      ),
-                      subtitle: UiText(
-                        option.subtitle,
-                        style: Theme.of(dialogContext).textTheme.bodySmall,
-                      ),
-                      onTap: () {
-                        setDialogState(() => selected = option.id);
-                        Navigator.of(dialogContext).pop(option.id);
-                      },
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!mounted || picked == null || picked == _coreMemoryProfile) return;
-    await _changeSetting(() async {
-      await _service.setCoreMemoryProfile(picked);
-      if (!mounted) return;
-      setState(() => _coreMemoryProfile = picked);
-      _memory.update(picked);
-      AppNotice.show(context, '内存策略已保存，下次启动代理生效');
-    });
-  }
-
   Future<void> _showCoreConnectionSettings() async {
     if (!_canEditSettings) return;
     try {
@@ -982,52 +908,382 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _showCoreUpdate() async {
-    await showSettingsSheet<void>(
-      context: context,
-      builder: (dialogContext) => AnimatedBuilder(
-        animation: Listenable.merge([_statusNotifier, _coreBusy]),
-        builder: (_, child) => PopScope(
-          canPop: !_coreBusy.value,
-          child: CoreUpdateDialogContent(
-            panel: _coreUpdateCard(),
+  Map<String, dynamic> _coreFormFor(String coreId) {
+    if (coreId == 'mihomo') {
+      return {
+        'dl': _coreDownloadUrlController,
+        'mirror': _coreMirrorUrlController,
+        'useMirror': _coreUseMirror,
+      };
+    }
+    return _coreForms.putIfAbsent(
+      coreId,
+      () => {
+        'dl': TextEditingController(),
+        'mirror': TextEditingController(text: defaultCoreMirrorUrl),
+        'useMirror': true,
+        'info': null,
+        'message': null,
+      },
+    );
+  }
+
+  Future<void> _openCoreManagementPage() async {
+    var selectedCoreId = 'mihomo';
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (pageContext) => StatefulBuilder(
+          builder: (pageContext, setPageState) => AnimatedBuilder(
+            animation: Listenable.merge(
+              [_statusNotifier, _coreBusy, _coreUpdateSignal, _settingsBusy],
+            ),
+            builder: (pageContext, _) {
+              final allCores = ['mihomo', 'mclash', ..._customCores];
+              final activeIdx = allCores.indexOf(selectedCoreId);
+              final safeIdx = activeIdx >= 0 ? activeIdx : 0;
+              String activeCoreId() => allCores[safeIdx];
+              Widget corePanel(String coreId, {VoidCallback? onDelete}) {
+                final isMihomo = coreId == 'mihomo';
+                final form = _coreFormFor(coreId);
+                final info =
+                    isMihomo ? _coreInfo : form['info'] as CoreUpdateInfo?;
+                final message =
+                    isMihomo ? _coreMessage : form['message'] as String?;
+                return PulseSettingsGroup(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (onDelete != null)
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: IconButton(
+                                tooltip: pageContext.tr('删除'),
+                                icon: Icon(
+                                  Icons.delete_outline,
+                                  size: 20,
+                                  color:
+                                      Theme.of(pageContext).colorScheme.error,
+                                ),
+                                onPressed: _coreBusy.value ? null : onDelete,
+                              ),
+                            ),
+                          CoreUpdatePanel(
+                            coreLabel: coreId,
+                            currentVersion: info?.currentVersion,
+                            latestVersion: info?.latestVersion,
+                            isPrerelease: info?.isPrerelease ?? false,
+                            busy: _coreBusy.value,
+                            updating: _coreUpdating,
+                            proxyEnabled:
+                                _canOperate && _status == ProxyStatus.running,
+                            message: message,
+                            downloadUrlController:
+                                form['dl'] as TextEditingController,
+                            mirrorUrlController:
+                                form['mirror'] as TextEditingController,
+                            useMirror: form['useMirror'] as bool,
+                            onUseMirrorChanged: (value) {
+                              if (isMihomo) {
+                                setState(() => _coreUseMirror = value);
+                              } else {
+                                form['useMirror'] = value;
+                                setPageState(() {});
+                              }
+                              _coreUpdateSignal.value++;
+                            },
+                            onCheck: !_canOperate
+                                ? null
+                                : () => _runCoreOperation(
+                                      update: false,
+                                      coreId: coreId,
+                                    ),
+                            onUpdate: !_canOperate
+                                ? null
+                                : () => _runCoreOperation(
+                                      update: true,
+                                      coreId: coreId,
+                                    ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              }
+
+              return PopScope(
+                canPop: !_coreBusy.value,
+                child: ManagementPanelShell(
+                  title: '内核管理',
+                  loading: false,
+                  activeIndex: safeIdx,
+                  onSelect: (index) {
+                    if (index >= 0 && index < allCores.length) {
+                      setPageState(() => selectedCoreId = allCores[index]);
+                    }
+                  },
+                  pills: [
+                    for (final id in allCores)
+                      ManagementPillItem(
+                        label: id,
+                        highlighted: id == _activeCore,
+                      ),
+                  ],
+                  actions: [
+                    ManagementToolbarButton(
+                      tooltip: '添加内核',
+                      icon: Icons.add_rounded,
+                      onPressed: _coreBusy.value
+                          ? null
+                          : () async {
+                              final existing = {
+                                'mihomo',
+                                'mclash',
+                                ..._customCores.map((e) => e.toLowerCase()),
+                              };
+                              final added = await showAddCustomCoreDialog(
+                                pageContext,
+                                existingLower: existing,
+                              );
+                              if (added == null || !mounted) return;
+                              final next = [..._customCores, added];
+                              setState(() => _customCores = next);
+                              if (pageContext.mounted) {
+                                setPageState(() => selectedCoreId = added);
+                              }
+                              _coreUpdateSignal.value++;
+                              await CustomCoreStore.save(next);
+                              if (pageContext.mounted) {
+                                AppNotice.show(pageContext, '已添加自定义内核：$added');
+                              }
+                            },
+                    ),
+                    PopupMenuButton<String>(
+                      popUpAnimationStyle: AnimationStyle.noAnimation,
+                      position: PopupMenuPosition.under,
+                      offset: const Offset(0, 6),
+                      elevation: 0,
+                      shadowColor: Colors.transparent,
+                      padding: EdgeInsets.zero,
+                      style: IconButton.styleFrom(
+                        fixedSize: const Size(48, 48),
+                        padding: EdgeInsets.zero,
+                      ),
+                      iconSize: 28,
+                      enabled: !_coreBusy.value,
+                      tooltip: pageContext.tr('更多操作'),
+                      icon: const Icon(Icons.more_vert_rounded),
+                      onSelected: (value) {
+                        if (value == 'restore') {
+                          final coreId = activeCoreId();
+                          if (coreId == 'mihomo') {
+                            setState(() {
+                              _coreDownloadUrlController.text =
+                                  defaultCoreDownloadUrl;
+                              _coreMirrorUrlController.text =
+                                  defaultCoreMirrorUrl;
+                              _coreUseMirror = true;
+                              _coreMessage = null;
+                            });
+                          } else {
+                            final form = _coreFormFor(coreId);
+                            (form['dl'] as TextEditingController).text = '';
+                            (form['mirror'] as TextEditingController).text =
+                                defaultCoreMirrorUrl;
+                            form['useMirror'] = true;
+                            form['message'] = null;
+                            setPageState(() {});
+                          }
+                          _coreUpdateSignal.value++;
+                          AppNotice.show(pageContext, '已恢复默认');
+                        }
+                      },
+                      itemBuilder: (context) => [
+                        PopupMenuItem(
+                          value: 'restore',
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.restore_rounded, size: 20),
+                              const SizedBox(width: 11),
+                              Flexible(
+                                child: UiText(
+                                  '恢复默认',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  bodyBuilder: (pageContext, topInset, bottomInset) {
+                    final side = MediaQuery.sizeOf(pageContext).width < 380
+                        ? 12.0
+                        : 16.0;
+                    final padding =
+                        EdgeInsets.fromLTRB(side, topInset, side, bottomInset);
+                    final currentId = activeCoreId();
+                    final isCustom =
+                        currentId != 'mihomo' && currentId != 'mclash';
+                    return ListView(
+                      padding: padding,
+                      children: [
+                        corePanel(
+                          currentId,
+                          onDelete: !isCustom
+                              ? null
+                              : () async {
+                                  try {
+                                    await _service.deleteCustomCore(currentId);
+                                  } catch (error) {
+                                    if (pageContext.mounted) {
+                                      AppNotice.show(
+                                        pageContext,
+                                        '$error',
+                                        error: true,
+                                      );
+                                    }
+                                    return;
+                                  }
+                                  final next = _customCores
+                                      .where((e) => e != currentId)
+                                      .toList();
+                                  final removed = _coreForms.remove(currentId);
+                                  (removed?['dl'] as TextEditingController?)
+                                      ?.dispose();
+                                  (removed?['mirror'] as TextEditingController?)
+                                      ?.dispose();
+                                  if (!mounted) return;
+                                  setState(() => _customCores = next);
+                                  if (pageContext.mounted) {
+                                    setPageState(
+                                        () => selectedCoreId = 'mihomo');
+                                  }
+                                  _coreUpdateSignal.value++;
+                                  await CustomCoreStore.save(next);
+                                },
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              );
+            },
           ),
         ),
       ),
     );
   }
 
-  Future<void> _runCoreOperation({required bool update}) async {
-    if (!_canOperate || _status != ProxyStatus.running) return;
+  Future<void> _runCoreOperation({
+    required bool update,
+    String coreId = 'mihomo',
+  }) async {
+    if (_coreBusy.value ||
+        _status == ProxyStatus.starting ||
+        _status == ProxyStatus.stopping ||
+        _status == ProxyStatus.checking ||
+        _status == ProxyStatus.recovering) {
+      return;
+    }
+    final isMihomo = coreId == 'mihomo';
+    final form = _coreFormFor(coreId);
+    final downloadUrl = (form['dl'] as TextEditingController).text.trim();
+    final mirrorUrl = (form['mirror'] as TextEditingController).text.trim();
+    final useMirror = form['useMirror'] as bool;
     setState(() {
       _coreUpdating = update;
-      _coreMessage = null;
+      if (isMihomo) {
+        _coreMessage = null;
+      } else {
+        form['message'] = null;
+      }
       _coreBusy.value = true;
     });
+    _coreUpdateSignal.value++;
     try {
-      _coreInfo = await _service.checkCoreUpdate(CoreType.mihomo);
-      if (update && _coreInfo!.updateAvailable) {
-        if (!mounted || _status != ProxyStatus.running) {
-          throw StateError('代理已断开，请重新连接后更新');
+      final info = await _service.checkCoreUpdate(
+        CoreType.mihomo,
+        coreId: coreId,
+        downloadUrl: downloadUrl,
+        useMirror: useMirror,
+        mirrorUrl: mirrorUrl,
+      );
+      if (isMihomo) {
+        _coreInfo = info;
+      } else {
+        form['info'] = info;
+      }
+      if (update && info.updateAvailable) {
+        if (!mounted ||
+            _status == ProxyStatus.starting ||
+            _status == ProxyStatus.stopping) {
+          throw StateError('代理正在启动或停止，请稍后再更新内核');
         }
-        await _service.updateCore(CoreType.mihomo);
-        _coreMessage = 'mihomo 内核更新完成';
-        // Read the installed version again; the pre-update snapshot is stale.
+        await _service.updateCore(
+          CoreType.mihomo,
+          coreId: coreId,
+          downloadUrl: downloadUrl,
+          useMirror: useMirror,
+          mirrorUrl: mirrorUrl,
+        );
+        final doneMessage = '$coreId 内核更新完成';
+        if (isMihomo) {
+          _coreMessage = doneMessage;
+        } else {
+          form['message'] = doneMessage;
+        }
         try {
-          _coreInfo = await _service.checkCoreUpdate(CoreType.mihomo);
+          final refreshed = await _service.checkCoreUpdate(
+            CoreType.mihomo,
+            coreId: coreId,
+            downloadUrl: downloadUrl,
+            useMirror: useMirror,
+            mirrorUrl: mirrorUrl,
+          );
+          if (isMihomo) {
+            _coreInfo = refreshed;
+          } else {
+            form['info'] = refreshed;
+          }
         } catch (error) {
-          _coreInfo = null;
-          _coreMessage = '内核更新完成，但读取版本失败：$error';
+          final errMessage = '内核更新完成，但读取版本失败：$error';
+          if (isMihomo) {
+            _coreInfo = null;
+            _coreMessage = errMessage;
+          } else {
+            form['info'] = null;
+            form['message'] = errMessage;
+          }
         }
+        await _refreshActiveCore();
         await _pollStatus();
       } else {
-        _coreMessage = _coreInfo!.updateAvailable ? '发现新版本' : '当前已是最新稳定版';
+        final msg = info.updateAvailable ? '发现新版本' : '当前已是最新稳定版';
+        if (isMihomo) {
+          _coreMessage = msg;
+        } else {
+          form['message'] = msg;
+        }
       }
     } catch (error) {
       if (mounted) {
-        _coreMessage = '${update ? '更新' : '检测'}失败：$error';
+        final msg = '${update ? '更新' : '检测'}失败：$error';
+        if (isMihomo) {
+          _coreMessage = msg;
+        } else {
+          form['message'] = msg;
+        }
         if (update) {
-          await _showCoreUpdateFailure('mihomo', error);
+          await _showCoreUpdateFailure(coreId, error);
         }
       }
     } finally {
@@ -1036,20 +1292,10 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
           _coreUpdating = false;
           _coreBusy.value = false;
         });
+        _coreUpdateSignal.value++;
       }
     }
   }
-
-  Widget _coreUpdateCard() => CoreUpdatePanel(
-        currentVersion: _coreInfo?.currentVersion,
-        latestVersion: _coreInfo?.latestVersion,
-        busy: _coreBusy.value,
-        updating: _coreUpdating,
-        proxyEnabled: _canOperate && _status == ProxyStatus.running,
-        message: _coreMessage,
-        onCheck: () => _runCoreOperation(update: false),
-        onUpdate: () => _runCoreOperation(update: true),
-      );
 
   Future<void> _showCoreUpdateFailure(String name, Object error) async {
     String updateLog;
@@ -1318,7 +1564,7 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                       leading: Icon(
                         log.id == 'update.log'
                             ? Icons.system_update_alt_rounded
-                            : log.id == 'mihomo.log'
+                            : log.id == 'core.log'
                                 ? Icons.memory_rounded
                                 : Icons.settings_applications_outlined,
                       ),
@@ -1526,11 +1772,51 @@ class _HomePageState extends State<HomePage> with WidgetsBindingObserver {
                     }
                   }),
         ),
+        SettingsDropdown<String>(
+          label: '切换内核',
+          value: _activeCore,
+          options: {
+            if (_activeCore.isEmpty) '': '未安装',
+            'mihomo': 'mihomo',
+            'mclash': 'mclash',
+            for (final name in _customCores) name: name,
+            if (_activeCore.isNotEmpty &&
+                _activeCore != 'mihomo' &&
+                _activeCore != 'mclash' &&
+                !_customCores.contains(_activeCore))
+              _activeCore: _activeCore,
+          },
+          onSelected: !_canOperate || _status != ProxyStatus.stopped
+              ? null
+              : (core) async {
+                  if (core == _activeCore) return;
+                  try {
+                    await _service.selectCore(core);
+                    if (!mounted) return;
+                    _activeCoreQuery++;
+                    setState(() => _activeCore = core);
+                    final info = core == 'mihomo'
+                        ? _coreInfo
+                        : _coreFormFor(core)['info'] as CoreUpdateInfo?;
+                    final notice = (info?.isPrerelease ?? false) ? '（预览版）' : '';
+                    if (context.mounted) {
+                      AppNotice.show(context, '已切换内核：$core$notice');
+                    }
+                    await _pollStatus();
+                  } catch (error) {
+                    if (mounted) _showError(error);
+                  }
+                },
+        ),
         SettingsCard(
-            icon: Icons.system_update_alt_rounded,
-            title: '更新内核',
-            subtitle: 'Mihomo',
-            onTap: _showCoreUpdate),
+          icon: Icons.memory_rounded,
+          title: '内核管理',
+          onTap: _openCoreManagementPage,
+        ),
+        SettingsCard(
+            icon: Icons.article_outlined,
+            title: '调试日志',
+            onTap: _showDebugLogSettings),
       ]),
       const PulseSectionLabel('界面'),
       PulseSettingsGroup(children: [

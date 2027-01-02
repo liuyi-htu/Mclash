@@ -76,7 +76,7 @@ class ProxyTProxyService : Service() {
                 }
             } catch (error: Throwable) {
                 lastError = error.message ?: error.javaClass.simpleName
-                StartupLog.append(this, "Root 操作失败：$lastError")
+                StartupLog.append(this, "root operation failed: $lastError", level = "error")
             } finally {
                 operations.complete(stop)
                 pending.decrementAndGet()
@@ -100,9 +100,13 @@ class ProxyTProxyService : Service() {
         RootShell.requireLegacyProxyStopped(this)
         try {
             StartupLog.reset(this)
-            StartupLog.append(this, "Root 代理启动；ABI=${Build.SUPPORTED_ABIS.joinToString()}")
-            StartupLog.append(this, authorization)
             val preferences = AppPreferences(this)
+            val coreId = CoreUpdater.activeCore(this)
+            StartupLog.append(
+                this,
+                "starting root proxy (mode=${preferences.rootProxyMode}, core=$coreId, abi=${Build.SUPPORTED_ABIS.joinToString()})",
+            )
+            StartupLog.append(this, "root authorization verified ($authorization)")
             val store = ConfigStore(this)
             require(Settings.Global.getString(contentResolver, "private_dns_mode") != "hostname") {
                 "请先在 Android 网络设置中关闭严格私人 DNS，再启动代理"
@@ -119,7 +123,7 @@ class ProxyTProxyService : Service() {
             store.recordRuntimeProfile(root = true)
             val source = store.configFile
             RootCoreProcess.start(this, source, rules, cancelled)
-            StartupLog.append(this, "${preferences.rootProxyMode.uppercase()} 接管完成；Root Supervisor 独立运行，Android 操作服务退出")
+            StartupLog.append(this, "root proxy ready (mode=${preferences.rootProxyMode}, daemon running in background)")
         } catch (error: Throwable) {
             // Never hide a rollback failure behind the original startup failure.
             try {
@@ -133,8 +137,9 @@ class ProxyTProxyService : Service() {
 
     private fun stopProxy() {
         RootRuntimeMode.capture(this)
+        CoreSelectionSync.captureBeforeStop(this, root = true)
         if (!RootCoreProcess.stop()) RootCoreProcess.recover(this)
-        StartupLog.append(this, "Root 代理已停止，接管规则已清理")
+        StartupLog.append(this, "root proxy stopped (rules cleaned)")
     }
 
     override fun onDestroy() {

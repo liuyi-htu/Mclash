@@ -4,10 +4,6 @@
 
 以下构建命令在仓库根目录或指定客户端目录执行。
 
-## 本地同步与发布
-
-当前工作区用于整理稳定版源码。按需从测试版工作区同步改动，核对现有本地差异后进行相应验证。同步完成后由用户决定何时提交到 GitHub，以及是否启动 GitHub Actions 构建。具体目录、授权和本地差异记录见本机的 `AGENTS.md` 和 `LOCAL_CHANGES.md`。
-
 ## Android 编译环境
 
 | 组件 | 版本或要求 |
@@ -38,14 +34,18 @@ Gradle、Dart 依赖和运行资源。
 
 ## 开发检查
 
-进入 Android 客户端目录：
+公开源码构建执行格式、静态分析与编译检查。Android：
 
 ```bash
 cd android
 flutter pub get
+dart format --output=none --set-exit-if-changed lib
 flutter analyze
-flutter test
 ```
+
+Windows 客户端在 `windows/mclash` 执行相同 Flutter 检查（先复制共用配置），服务在 `windows/windows-service` 执行 `gofmt -l .`、`go mod tidy -diff`、`go vet ./...`。
+
+项目自有测试仅在本地维护，不随公开源码分发；拥有本地测试目录的开发环境可设置 `RUN_TESTS=1` 运行完整测试，缺少测试时会报错。默认自动检测本地测试是否存在，GitHub Actions 明确使用 `RUN_TESTS=0`，仅执行静态分析和编译检查，不声称运行了未分发的测试。
 
 ## Android 构建
 
@@ -75,16 +75,21 @@ Windows 构建脚本会将共享模板复制到 Flutter 的 [`assets/default-con
 BUILD_MODE=debug ./build-mclash-android.sh
 ```
 
-VPN 的 TCP/UDP 53 流量交给 Mihomo 内部 DNS，IPv4/IPv6 跟随 VPN 开关；
+VPN 的 TCP/UDP 53 流量交给内核 DNS，IPv4/IPv6 跟随 VPN 开关；
 VPN 参数不再提供 IPv4 DNS 输入框，程序保留 Android 所需的 DNS 接收地址。
 内部 DNS 出口从普通代理组和 GLOBAL 中排除。DoH、DoT 等非 53 端口流量按普通代理规则处理。
 HEV 的 2.17.1 源码及依赖保存在 `android/native/hev-socks5-tunnel`，DNS 接管和 UDP 会话修复直接维护在源码中。
 GitHub 手动构建直接编译此目录，无需下载 HEV 或应用补丁；本地准备 JNI 运行库时也应编译此目录。
 
+Android APK 默认仅内置 [Mclash Core](https://github.com/liuyi-htu/mclash-core)。
+GitHub Actions 从该仓库的 Release 下载匹配 ARM64 的压缩包，校验 SHA-256 后解压为 `libmclash.so`。
+本地构建也可使用自行编译的同架构内核；Mihomo 作为可下载的独立内核预设，不随 APK 打包。
+Root 模式支持的 TUN 栈由内核能力决定；自定义内核需要兼容相应的配置、CLI、运行模式及控制 API。
+
 以下运行资源路径以 `android/` 客户端目录为起点：
 
 ```text
-android/app/src/main/jniLibs/arm64-v8a/libmihomo.so
+android/app/src/main/jniLibs/arm64-v8a/libmclash.so
 android/app/src/main/jniLibs/arm64-v8a/libhev-socks5-tunnel.so
 android/app/src/main/assets/ruleset/geosite-ai.mrs
 android/app/src/main/assets/ruleset/geosite-youtube.mrs
@@ -115,17 +120,16 @@ android/app/src/main/assets/ruleset/geoip-cn.mrs
 
 ## Windows 构建
 
-Windows 10 或更高版本需安装 Flutter 3.44.9（启用 Windows 桌面支持）、Go 1.24.0、
+Windows 10 或更高版本需安装 Flutter 3.44.9（启用 Windows 桌面支持）、Python 3、Go 1.24.0、
 Visual Studio C++ 构建工具和 Inno Setup 6。请在 PowerShell 中从仓库根目录执行：
 
 ```powershell
 .\windows\scripts\build-windows.ps1
 ```
 
-脚本会下载并校验 mihomo 与内置的 8 个默认 `.mrs` 规则集（可通过 `$env:MCLASH_MRS_BASE_URL` 覆盖下载源），运行
+脚本会下载并校验内置的 8 个默认 `.mrs` 规则集（可通过 `$env:MCLASH_MRS_BASE_URL` 覆盖下载源），运行
 Dart 与 Go 检查，并将安装程序写入 `windows\installer\Output\`。Windows
-客户端支持 mihomo/Clash YAML 配置，支持
-TUN 与系统代理模式。
+客户端支持 Mihomo / Clash YAML 配置、TUN 与系统代理模式。安装程序不再内置代理内核，首次使用须在客户端内安装 Mihomo 或兼容的自定义内核。
 
 ## GitHub 手动构建
 
@@ -155,7 +159,7 @@ ANDROID_KEY_PASSWORD
 
 `ANDROID_KEYSTORE_BASE64` 是 JKS/keystore 文件的 Base64 内容。构建完成后，
 APK、Windows 安装程序及 SHA-256 文件会保存在对应的 Actions Artifacts 中。
-选择 `target=all` 且三个客户端全部构建成功时，工作流还会创建
+选择 `target=all` 且 Android 与 Windows 客户端均构建成功时，工作流还会创建
 `v版本-b构建号` 标签和 GitHub Release，并把全部产物发布到同一个 Release；
 选择单个平台构建时只保留 Artifact，不发布不完整的 Release。Release 发布
 成功后，工作流会用 `[skip ci]` 提交直接更新 `main` 中的版本和构建号默认值，
@@ -171,7 +175,7 @@ Android 客户端的签名配置为 `android/android/key.properties`，其
 
 `android/build-mclash-android.sh` 在成功或失败退出时，都会删除客户端目录下
 的 `build/`、`.dart_tool/`、`.pub/`、`android/.gradle/` 和 `android/.kotlin/`，
-最终产物默认保留在 `android/dist/`。预先准备的 mihomo、HevSocks5Tunnel 和 ruleset（`.mrs`）文件也会在退出时删除。
+最终产物默认保留在 `android/dist/`。预先准备的 Mclash Core、HevSocks5Tunnel 和 ruleset（`.mrs`）文件也会在退出时删除。
 
 ## 版本信息
 

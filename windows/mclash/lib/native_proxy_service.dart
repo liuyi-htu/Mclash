@@ -127,11 +127,6 @@ class NativeProxyService implements ProxyPlatformService {
   Future<void> setDebugLoggingEnabled(bool enabled) =>
       _delegate.setDebugLoggingEnabled(enabled);
   @override
-  Future<String> getCoreMemoryProfile() => _delegate.getCoreMemoryProfile();
-  @override
-  Future<void> setCoreMemoryProfile(String profile) =>
-      _delegate.setCoreMemoryProfile(profile);
-  @override
   Future<void> clearDebugLogs() => _delegate.clearDebugLogs();
   @override
   Future<bool> getServiceAutoStartEnabled() =>
@@ -150,8 +145,42 @@ class NativeProxyService implements ProxyPlatformService {
   Future<void> setBypassLanEnabled(bool enabled) =>
       _delegate.setBypassLanEnabled(enabled);
   @override
-  Future<CoreUpdateInfo> checkCoreUpdate(CoreType core) =>
-      _delegate.checkCoreUpdate(core);
+  Future<String> getActiveCore() => _delegate.getActiveCore();
   @override
-  Future<void> updateCore(CoreType core) => _delegate.updateCore(core);
+  Future<List<String>> getInstalledCores() => _delegate.getInstalledCores();
+  @override
+  Future<void> selectCore(String coreId) => _delegate.selectCore(coreId);
+  @override
+  Future<void> deleteCustomCore(String coreId) =>
+      _delegate.deleteCustomCore(coreId);
+  @override
+  Future<CoreUpdateInfo> checkCoreUpdate(
+    CoreType core, {
+    String coreId = 'mihomo',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+  }) =>
+      _delegate.checkCoreUpdate(
+        core,
+        coreId: coreId,
+        downloadUrl: downloadUrl,
+        useMirror: useMirror,
+        mirrorUrl: mirrorUrl,
+      );
+  @override
+  Future<void> updateCore(
+    CoreType core, {
+    String coreId = 'mihomo',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+  }) =>
+      _delegate.updateCore(
+        core,
+        coreId: coreId,
+        downloadUrl: downloadUrl,
+        useMirror: useMirror,
+        mirrorUrl: mirrorUrl,
+      );
 }

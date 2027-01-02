@@ -245,6 +245,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
   Future<ProcessResult> _runService(
     String command, {
     bool allowFailure = false,
+    List<String> extraArgs = const [],
   }) async {
     if (_serviceProcessRunner == null && !await File(_serviceExe).exists()) {
       throw StateError('MclashService.exe was not found next to Mclash.exe.');
@@ -255,6 +256,7 @@ class WindowsProxyPlatformService implements ProxyPlatformService {
       File(_serviceExe).parent.path,
       '--data-dir',
       _dataDir,
+      ...extraArgs,
     ];
     final timeout = command == 'status-json' || command == 'autostart-json'
         ? statusTimeout
@@ -1402,8 +1404,27 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     final candidate = _nextTempFile('$_dataDir\\validate.yaml');
     try {
       await candidate.writeAsString(runtime, flush: true);
-      final executable =
-          '${File(Platform.resolvedExecutable).parent.path}\\mihomo.exe';
+      final baseDir = File(Platform.resolvedExecutable).parent.path;
+      final selectedFile = File('$_dataDir\\selected-core');
+      final selectedId = selectedFile.existsSync()
+          ? selectedFile.readAsStringSync().trim()
+          : '';
+      String? resolved;
+      final candidates = <String>[
+        if (selectedId.isNotEmpty) '$baseDir\\cores\\$selectedId\\core.exe',
+        '$baseDir\\cores\\mihomo\\core.exe',
+        '$baseDir\\mihomo.exe',
+      ];
+      for (final path in candidates) {
+        if (File(path).existsSync()) {
+          resolved = path;
+          break;
+        }
+      }
+      if (resolved == null && _serviceProcessRunner == null) {
+        throw const FormatException('尚未安装任何内核，请先在「内核管理」中下载 mihomo 或 mclash');
+      }
+      final executable = resolved ?? '$baseDir\\cores\\mihomo\\core.exe';
       final arguments = <String>['-t', '-d', _dataDir, '-f', candidate.path];
       late final ProcessResult result;
       if (_serviceProcessRunner != null) {
@@ -1419,10 +1440,6 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           arguments,
           workingDirectory: _dataDir,
           runInShell: false,
-          environment: const <String, String>{
-            'GOGC': '30',
-            'GOMEMLIMIT': '64MiB',
-          },
         );
         final stdoutFuture = utf8.decodeStream(process.stdout);
         final stderrFuture = utf8.decodeStream(process.stderr);
@@ -1573,9 +1590,9 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
           description: '服务启动、停止和控制日志',
         ),
         DebugLogFile(
-          id: 'mihomo.log',
-          displayName: 'mihomo.log',
-          description: 'mihomo 内核运行日志',
+          id: 'core.log',
+          displayName: 'core.log',
+          description: '内核运行日志',
         ),
         DebugLogFile(
           id: 'update.log',
@@ -1614,33 +1631,10 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   Future<void> setDebugLoggingEnabled(bool enabled) =>
       _updateSettings(<String, dynamic>{'debugLoggingEnabled': enabled});
   @override
-  Future<String> getCoreMemoryProfile() async {
-    final raw =
-        ((await _readSettings())['coreMemoryProfile']?.toString() ?? 'low')
-            .trim()
-            .toLowerCase();
-    return switch (raw) {
-      'balanced' => 'balanced',
-      'performance' => 'performance',
-      _ => 'low',
-    };
-  }
-
-  @override
-  Future<void> setCoreMemoryProfile(String profile) {
-    final normalized = switch (profile.trim().toLowerCase()) {
-      'balanced' => 'balanced',
-      'performance' => 'performance',
-      _ => 'low',
-    };
-    return _updateSettings(<String, dynamic>{'coreMemoryProfile': normalized});
-  }
-
-  @override
   Future<void> clearDebugLogs() async {
     for (final name in const <String>[
       'service.log',
-      'mihomo.log',
+      'core.log',
       'update.log',
     ]) {
       final file = File('$_logsDir\\$name');
@@ -1701,8 +1695,57 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
   }
 
   @override
-  Future<CoreUpdateInfo> checkCoreUpdate(CoreType core) async {
-    final result = await _runService('core-update-json');
+  Future<String> getActiveCore() async {
+    try {
+      final result = await _runService('installed-cores-json');
+      final decoded = jsonDecode(result.stdout.toString().trim());
+      if (decoded is Map && decoded['active'] is String) {
+        return decoded['active'] as String;
+      }
+    } catch (_) {}
+    throw StateError('无法获取当前内核状态');
+  }
+
+  @override
+  Future<List<String>> getInstalledCores() async {
+    try {
+      final result = await _runService('installed-cores-json');
+      final decoded = jsonDecode(result.stdout.toString().trim());
+      if (decoded is Map && decoded['installed'] is List) {
+        return (decoded['installed'] as List).map((e) => '$e').toList();
+      }
+    } catch (_) {}
+    throw StateError('无法获取已安装内核列表');
+  }
+
+  @override
+  Future<void> selectCore(String coreId) async {
+    await _runService('select-core', extraArgs: ['--core-id', coreId]);
+  }
+
+  @override
+  Future<void> deleteCustomCore(String coreId) async {
+    await _runService('delete-core', extraArgs: ['--core-id', coreId]);
+  }
+
+  @override
+  Future<CoreUpdateInfo> checkCoreUpdate(
+    CoreType core, {
+    String coreId = 'mihomo',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+  }) async {
+    final result = await _runService(
+      'core-update-json',
+      extraArgs: [
+        '--core-id',
+        coreId,
+        if (downloadUrl != null) ...['--download-url', downloadUrl],
+        '--use-mirror=$useMirror',
+        if (mirrorUrl != null) ...['--mirror-url', mirrorUrl],
+      ],
+    );
     final decoded = jsonDecode(result.stdout.toString().trim());
     if (decoded is! Map<String, dynamic>) {
       throw const FormatException('Invalid core update response.');
@@ -1712,10 +1755,25 @@ if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
 
   Future<void>? _coreUpdateTask;
   @override
-  Future<void> updateCore(CoreType core) {
+  Future<void> updateCore(
+    CoreType core, {
+    String coreId = 'mihomo',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+  }) {
     if (_coreUpdateTask != null) return Future.error(StateError('内核更新正在进行'));
     late final Future<void> task;
-    task = _runService('update-core').then<void>((_) {}).whenComplete(() {
+    task = _runService(
+      'update-core',
+      extraArgs: [
+        '--core-id',
+        coreId,
+        if (downloadUrl != null) ...['--download-url', downloadUrl],
+        '--use-mirror=$useMirror',
+        if (mirrorUrl != null) ...['--mirror-url', mirrorUrl],
+      ],
+    ).then<void>((_) {}).whenComplete(() {
       if (identical(_coreUpdateTask, task)) _coreUpdateTask = null;
     });
     _coreUpdateTask = task;

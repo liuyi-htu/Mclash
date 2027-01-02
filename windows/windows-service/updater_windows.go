@@ -23,16 +23,136 @@ import (
 )
 
 const (
-	mihomoReleaseAPI    = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
-	maxCoreArchiveBytes = 200 << 20
-	maxCoreBinaryBytes  = 150 << 20
-	versionCheckTimeout = 15 * time.Second
+	mihomoReleaseAPI       = "https://api.github.com/repos/MetaCubeX/mihomo/releases/latest"
+	defaultCoreDownloadURL = "https://github.com/MetaCubeX/mihomo/releases/latest"
+	defaultCoreMirrorURL   = "https://v6.gh-proxy.org/"
+	maxCoreArchiveBytes    = 200 << 20
+	maxCoreBinaryBytes     = 150 << 20
+	versionCheckTimeout    = 15 * time.Second
 )
+
+type coreUpdateOptions struct {
+	CoreID      string
+	DownloadURL string
+	MirrorURL   string
+	UseMirror   bool
+}
+
+func installedCores(paths appPaths) []string {
+	result := []string{}
+	if coreInstalled(paths, "mihomo") {
+		result = append(result, "mihomo")
+	}
+	entries, err := os.ReadDir(paths.CoresDir)
+	if err != nil {
+		return result
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		id, err := safeCoreID(entry.Name())
+		if err != nil || id == "mihomo" {
+			continue
+		}
+		if coreInstalled(paths, id) {
+			result = append(result, id)
+		}
+	}
+	return result
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func selectCore(paths appPaths, rawID string) error {
+	id, err := safeCoreID(rawID)
+	if err != nil {
+		return err
+	}
+	if !coreInstalled(paths, id) {
+		return fmt.Errorf("内核 %s 尚未安装，请先在「内核管理」中下载", id)
+	}
+	previous := activeCoreID(paths)
+	if err := paths.ensureDataDirs(); err != nil {
+		return err
+	}
+	status := queryServiceStatus(paths)
+	if status.State == "start_pending" || status.State == "stop_pending" {
+		return fmt.Errorf("代理正在启动或停止，请稍后再切换内核")
+	}
+	if status.State == "running" {
+		return fmt.Errorf("代理运行中不允许切换内核，请先停止代理")
+	}
+	if err := writeFileAtomic(paths.SelectedCoreFile, []byte(id)); err != nil {
+		return err
+	}
+	if _, statErr := os.Stat(paths.Config); statErr == nil {
+		if err := validateMihomoConfig(paths); err != nil {
+			_ = writeFileAtomic(paths.SelectedCoreFile, []byte(previous))
+			return err
+		}
+	}
+	return nil
+}
+
+func deleteCore(paths appPaths, rawID string) error {
+	id, err := safeCoreID(rawID)
+	if err != nil {
+		return err
+	}
+	if id == activeCoreID(paths) {
+		return fmt.Errorf("不能删除当前正在使用的内核")
+	}
+	return os.RemoveAll(filepath.Join(paths.CoresDir, id))
+}
+
+func normalizeMirrorURL(raw string) (string, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		trimmed = defaultCoreMirrorURL
+	}
+	if !strings.HasPrefix(trimmed, "https://") {
+		return "", fmt.Errorf("加速下载地址必须使用 HTTPS")
+	}
+	if !strings.HasSuffix(trimmed, "/") {
+		trimmed += "/"
+	}
+	return trimmed, nil
+}
+
+func isOfficialReleaseURL(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	return trimmed == "" ||
+		trimmed == defaultCoreDownloadURL ||
+		trimmed == defaultCoreDownloadURL+"/" ||
+		trimmed == mihomoReleaseAPI
+}
+
+func applyCoreMirror(targetURL string, opts coreUpdateOptions) (string, error) {
+	if !opts.UseMirror {
+		return targetURL, nil
+	}
+	mirror, err := normalizeMirrorURL(opts.MirrorURL)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(targetURL, mirror) {
+		return targetURL, nil
+	}
+	return mirror + targetURL, nil
+}
 
 type coreUpdateInfo struct {
 	CurrentVersion  string `json:"currentVersion"`
 	LatestVersion   string `json:"latestVersion"`
 	UpdateAvailable bool   `json:"updateAvailable"`
+	IsPrerelease    bool   `json:"isPrerelease"`
 }
 
 type githubRelease struct {
@@ -45,18 +165,27 @@ type githubRelease struct {
 }
 
 var versionPattern = regexp.MustCompile(`(?i)\bv?(\d+)\.(\d+)\.(\d+)\b`)
+var prereleasePattern = regexp.MustCompile(`(?i)\d+\.\d+\.\d+-[0-9A-Za-z.-]+|(?:^|[\s._-])(?:alpha|beta|rc|pre|preview|dev|nightly|canary)(?:[\s._-]*\d*)?(?:$|[\s._-])`)
 
-func coreUpdateHTTPClient(paths appPaths) (*http.Client, error) {
+func isPrereleaseVersion(raw string) bool {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "未安装" || trimmed == "unknown" {
+		return false
+	}
+	return prereleasePattern.MatchString(trimmed)
+}
+
+func coreUpdateHTTPClient(paths appPaths, useDirect bool) (*http.Client, error) {
 	status := queryServiceStatus(paths)
 	var config []byte
-	if status.State == "running" {
+	if status.State == "running" && !useDirect {
 		var err error
 		config, err = os.ReadFile(paths.Config)
 		if err != nil {
 			return nil, fmt.Errorf("读取运行配置：%w", err)
 		}
 	}
-	return newCoreUpdateHTTPClient(status.State, string(config))
+	return newCoreUpdateHTTPClientWithMode(status.State, string(config), useDirect)
 }
 
 func appendUpdateLog(paths appPaths, format string, args ...any) {
@@ -71,20 +200,55 @@ func appendUpdateLog(paths appPaths, format string, args ...any) {
 }
 
 func checkCoreUpdate(paths appPaths) (coreUpdateInfo, githubRelease, error) {
-	client, err := coreUpdateHTTPClient(paths)
+	return checkCoreUpdateWithOptions(paths, coreUpdateOptions{UseMirror: true})
+}
+
+func checkCoreUpdateWithOptions(paths appPaths, opts coreUpdateOptions) (coreUpdateInfo, githubRelease, error) {
+	client, err := coreUpdateHTTPClient(paths, opts.UseMirror)
 	if err != nil {
 		return coreUpdateInfo{}, githubRelease{}, err
 	}
 	defer client.CloseIdleConnections()
-	return checkCoreRelease(paths, client)
+	return checkCoreReleaseWithOptions(paths, client, opts)
 }
 
 func checkCoreRelease(paths appPaths, client *http.Client) (coreUpdateInfo, githubRelease, error) {
-	current, err := readMihomoVersion(paths.MihomoExe)
+	return checkCoreReleaseWithOptions(paths, client, coreUpdateOptions{})
+}
+
+func checkCoreReleaseWithOptions(paths appPaths, client *http.Client, opts coreUpdateOptions) (coreUpdateInfo, githubRelease, error) {
+	coreID, err := safeCoreID(opts.CoreID)
 	if err != nil {
 		return coreUpdateInfo{}, githubRelease{}, err
 	}
-	release, err := fetchLatestMihomoRelease(client)
+	targetExe := coreExecutablePath(paths, coreID)
+	current := "未安装"
+	isPre := false
+	if coreInstalled(paths, coreID) {
+		if raw, rErr := readMihomoVersionRaw(targetExe); rErr == nil {
+			isPre = isPrereleaseVersion(raw)
+			if v, vErr := normalizeVersion(raw); vErr == nil {
+				current = v
+			}
+		}
+	}
+	if coreID != "mihomo" || !isOfficialReleaseURL(opts.DownloadURL) {
+		customURL := strings.TrimSpace(opts.DownloadURL)
+		if customURL != "" && !strings.HasPrefix(customURL, "https://") {
+			return coreUpdateInfo{}, githubRelease{}, fmt.Errorf("内核下载地址必须使用 HTTPS")
+		}
+		latest := "未配置地址"
+		if customURL != "" {
+			latest = "自定义地址"
+		}
+		return coreUpdateInfo{
+			CurrentVersion:  current,
+			LatestVersion:   latest,
+			UpdateAvailable: customURL != "",
+			IsPrerelease:    isPre,
+		}, githubRelease{}, nil
+	}
+	release, err := fetchLatestMihomoReleaseWithOptions(client, opts)
 	if err != nil {
 		return coreUpdateInfo{}, githubRelease{}, err
 	}
@@ -92,14 +256,19 @@ func checkCoreRelease(paths appPaths, client *http.Client) (coreUpdateInfo, gith
 	if err != nil {
 		return coreUpdateInfo{}, githubRelease{}, fmt.Errorf("invalid official release version: %w", err)
 	}
-	comparison, err := compareVersions(current, latest)
-	if err != nil {
-		return coreUpdateInfo{}, githubRelease{}, err
+	available := current == "未安装"
+	if !available {
+		comparison, cmpErr := compareVersions(current, latest)
+		if cmpErr != nil {
+			return coreUpdateInfo{}, githubRelease{}, cmpErr
+		}
+		available = comparison < 0
 	}
 	return coreUpdateInfo{
 		CurrentVersion:  current,
 		LatestVersion:   latest,
-		UpdateAvailable: comparison < 0,
+		UpdateAvailable: available,
+		IsPrerelease:    isPre,
 	}, release, nil
 }
 
@@ -118,48 +287,75 @@ func acquireCoreUpdateLock(paths appPaths) (func(), error) {
 }
 
 func updateCore(paths appPaths) error {
+	return updateCoreWithOptions(paths, coreUpdateOptions{UseMirror: true})
+}
+
+func updateCoreWithOptions(paths appPaths, opts coreUpdateOptions) error {
 	releaseLock, err := acquireCoreUpdateLock(paths)
 	if err != nil {
 		return err
 	}
 	defer releaseLock()
 
-	client, err := coreUpdateHTTPClient(paths)
+	client, err := coreUpdateHTTPClient(paths, opts.UseMirror)
 	if err != nil {
 		return err
 	}
 	defer client.CloseIdleConnections()
-	info, release, err := checkCoreRelease(paths, client)
+	info, release, err := checkCoreReleaseWithOptions(paths, client, opts)
 	if err != nil {
 		return err
 	}
-	if !info.UpdateAvailable {
-		appendUpdateLog(
-			paths,
-			"[mihomo] 当前内核已是官方最新版，无需更新：当前=%s，官方=%s",
-			info.CurrentVersion,
-			info.LatestVersion,
-		)
-		return nil
+	coreID, err := safeCoreID(opts.CoreID)
+	if err != nil {
+		return err
 	}
-	wantedName := "mihomo-windows-amd64-compatible-v" + info.LatestVersion + ".zip"
-	var downloadURL, digest string
-	for _, asset := range release.Assets {
-		if strings.EqualFold(asset.Name, wantedName) {
-			downloadURL = asset.BrowserDownloadURL
-			digest = asset.Digest
-			break
+	targetExe := coreExecutablePath(paths, coreID)
+	if err := os.MkdirAll(filepath.Dir(targetExe), 0o755); err != nil {
+		return fmt.Errorf("create core directory: %w", err)
+	}
+	isActive := coreID == activeCoreID(paths)
+	official := coreID == "mihomo" && isOfficialReleaseURL(opts.DownloadURL)
+	var downloadURL string
+	var expected []byte
+	if official {
+		if !info.UpdateAvailable {
+			appendUpdateLog(
+				paths,
+				"[mihomo] 当前内核已是官方最新版，无需更新：当前=%s，官方=%s",
+				info.CurrentVersion,
+				info.LatestVersion,
+			)
+			return nil
+		}
+		wantedName := "mihomo-windows-amd64-compatible-v" + info.LatestVersion + ".zip"
+		var digest string
+		for _, asset := range release.Assets {
+			if strings.EqualFold(asset.Name, wantedName) {
+				downloadURL = asset.BrowserDownloadURL
+				digest = asset.Digest
+				break
+			}
+		}
+		if downloadURL == "" {
+			return fmt.Errorf("official release does not contain %s", wantedName)
+		}
+		if !strings.HasPrefix(strings.ToLower(digest), "sha256:") {
+			return fmt.Errorf("official release asset has no SHA-256 digest")
+		}
+		expected, err = hex.DecodeString(strings.TrimPrefix(strings.ToLower(digest), "sha256:"))
+		if err != nil {
+			return fmt.Errorf("decode official SHA-256 digest: %w", err)
+		}
+	} else {
+		downloadURL = strings.TrimSpace(opts.DownloadURL)
+		if !strings.HasPrefix(downloadURL, "https://") {
+			return fmt.Errorf("内核下载地址必须使用 HTTPS")
 		}
 	}
-	if downloadURL == "" {
-		return fmt.Errorf("official release does not contain %s", wantedName)
-	}
-	if !strings.HasPrefix(strings.ToLower(digest), "sha256:") {
-		return fmt.Errorf("official release asset has no SHA-256 digest")
-	}
-	expected, err := hex.DecodeString(strings.TrimPrefix(strings.ToLower(digest), "sha256:"))
+	downloadURL, err = applyCoreMirror(downloadURL, opts)
 	if err != nil {
-		return fmt.Errorf("decode official SHA-256 digest: %w", err)
+		return err
 	}
 
 	// Keep temporary archive and binary inside admin-protected BaseDir.
@@ -175,11 +371,11 @@ func updateCore(paths appPaths) error {
 	if err != nil {
 		return err
 	}
-	if !bytes.Equal(actual, expected) {
+	if len(expected) > 0 && !bytes.Equal(actual, expected) {
 		return fmt.Errorf("downloaded mihomo SHA-256 does not match the official digest")
 	}
 
-	temporary := paths.MihomoExe + ".update"
+	temporary := targetExe + ".update"
 	_ = os.Remove(temporary)
 	if err := extractMihomoExecutableToFile(archivePath, temporary); err != nil {
 		_ = os.Remove(temporary)
@@ -189,10 +385,28 @@ func updateCore(paths appPaths) error {
 
 	// Verify candidate binary version BEFORE stopping the running service.
 	candidateVersion, verifyErr := readMihomoVersion(temporary)
-	if verifyErr != nil || candidateVersion != info.LatestVersion {
-		return fmt.Errorf("downloaded mihomo failed pre-swap version verification: got %q: %v", candidateVersion, verifyErr)
+	if verifyErr != nil {
+		return fmt.Errorf("downloaded core failed pre-swap version verification: got %q: %v", candidateVersion, verifyErr)
 	}
-	return activateCoreUpdate(paths, "mihomo", paths.MihomoExe, temporary, info.LatestVersion, readMihomoVersion)
+	if official && candidateVersion != info.LatestVersion {
+		return fmt.Errorf("downloaded core failed pre-swap version verification: got %q, want %q", candidateVersion, info.LatestVersion)
+	}
+	if !isActive || !coreInstalled(paths, coreID) {
+		backup := targetExe + ".backup"
+		_ = os.Remove(backup)
+		if coreInstalled(paths, coreID) {
+			if err := os.Rename(targetExe, backup); err != nil {
+				return fmt.Errorf("back up %s: %w", coreID, err)
+			}
+		}
+		if err := os.Rename(temporary, targetExe); err != nil {
+			_ = os.Rename(backup, targetExe)
+			return fmt.Errorf("install %s: %w", coreID, err)
+		}
+		_ = os.Remove(backup)
+		return nil
+	}
+	return activateCoreUpdate(paths, coreID, targetExe, temporary, candidateVersion, readMihomoVersion)
 }
 
 var (
@@ -285,10 +499,18 @@ func restartAfterUpdateFailure(paths appPaths, name string, wasRunning bool, upd
 }
 
 func fetchLatestMihomoRelease(client *http.Client) (githubRelease, error) {
+	return fetchLatestMihomoReleaseWithOptions(client, coreUpdateOptions{})
+}
+
+func fetchLatestMihomoReleaseWithOptions(client *http.Client, opts coreUpdateOptions) (githubRelease, error) {
+	apiURL, err := applyCoreMirror(mihomoReleaseAPI, opts)
+	if err != nil {
+		return githubRelease{}, err
+	}
 	var lastErr error
 	for attempt := 1; attempt <= 3; attempt++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, mihomoReleaseAPI, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL, nil)
 		if err != nil {
 			cancel()
 			return githubRelease{}, err
@@ -316,6 +538,10 @@ func fetchLatestMihomoRelease(client *http.Client) (githubRelease, error) {
 		if attempt < 3 {
 			time.Sleep(time.Duration(attempt) * time.Second)
 		}
+	}
+	if opts.UseMirror {
+		// Retry once against the official API if the mirror rejects api.github.com.
+		return fetchLatestMihomoReleaseWithOptions(client, coreUpdateOptions{UseMirror: false})
 	}
 	return githubRelease{}, fmt.Errorf("query official mihomo release: %w", lastErr)
 }
@@ -406,7 +632,7 @@ func extractMihomoExecutableToFile(archivePath, destination string) error {
 	return fmt.Errorf("mihomo update archive contains no executable")
 }
 
-func readMihomoVersion(path string) (string, error) {
+func readMihomoVersionRaw(path string) (string, error) {
 	if err := validateRegularNonEmpty(path, ".exe"); err != nil {
 		return "", err
 	}
@@ -418,7 +644,15 @@ func readMihomoVersion(path string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("read mihomo version: %w", err)
 	}
-	return normalizeVersion(string(output))
+	return string(output), nil
+}
+
+func readMihomoVersion(path string) (string, error) {
+	raw, err := readMihomoVersionRaw(path)
+	if err != nil {
+		return "", err
+	}
+	return normalizeVersion(raw)
 }
 
 func normalizeVersion(value string) (string, error) {

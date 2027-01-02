@@ -107,7 +107,18 @@ internal object HotspotRules {
             if (ipv6Enabled) {
                 for (protocol in listOf("tcp", "udp")) {
                     data6 += "-A $DATA6 -i $iface -p $protocol --dport 53 -j RETURN"
-                    dns6 += "-A $DNS6 -i $iface -p $protocol --dport 53 ${if (tun) "-j MARK --set-xmark ${TProxyRules.CAPTURE}" else "-j TPROXY --on-ip ::1 --on-port ${RootRuntimeConfig.IPV6_DNS_TPROXY_PORT} --tproxy-mark ${TProxyRules.CAPTURE}"}"
+                    if (tun) {
+                        // Android kernels lack ip6table_nat; local-table priority 0 runs before
+                        // fwmark routing, so TPROXY handles local/link-local DNS while MARK routes
+                        // external DNS into mclash0.
+                        for (address in localIpv6Addresses.sorted().filter { it != "::1" }) {
+                            dns6 += "-A $DNS6 -i $iface -d $address/128 -p $protocol --dport 53 -j TPROXY --on-ip ::1 --on-port ${RootRuntimeConfig.IPV6_DNS_TPROXY_PORT} --tproxy-mark ${TProxyRules.CAPTURE}"
+                        }
+                        dns6 += "-A $DNS6 -i $iface -d fe80::/10 -p $protocol --dport 53 -j TPROXY --on-ip ::1 --on-port ${RootRuntimeConfig.IPV6_DNS_TPROXY_PORT} --tproxy-mark ${TProxyRules.CAPTURE}"
+                        dns6 += "-A $DNS6 -i $iface -p $protocol --dport 53 -j MARK --set-xmark ${TProxyRules.CAPTURE}"
+                    } else {
+                        dns6 += "-A $DNS6 -i $iface -p $protocol --dport 53 -j TPROXY --on-ip ::1 --on-port ${RootRuntimeConfig.IPV6_DNS_TPROXY_PORT} --tproxy-mark ${TProxyRules.CAPTURE}"
+                    }
                 }
                 for (address in localIpv6Addresses.sorted()) {
                     data6 += "-A $DATA6 -i $iface -d $address/128 -j RETURN"

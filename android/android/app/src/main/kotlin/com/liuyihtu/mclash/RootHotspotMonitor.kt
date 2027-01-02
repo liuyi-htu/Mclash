@@ -89,7 +89,16 @@ if [ "${'$'}IPV6" = 1 ]; then
  {
   echo '*mangle'; echo '-F MCLASH_R_HDNS6'
   for iface in ${'$'}ifaces; do
-   for proto in tcp udp; do echo "-A MCLASH_R_HDNS6 -i ${'$'}iface -p ${'$'}proto --dport 53 ${if (tun) "-j MARK --set-xmark 0x20000000/0x20000000" else "-j TPROXY --on-ip ::1 --on-port 17895 --tproxy-mark 0x20000000/0x20000000"}"; done
+   for proto in tcp udp; do
+    ${if (ipv6 && tun) """
+    for addr in ${'$'}addresses6; do
+     [ "${'$'}addr" != '::1' ] || continue
+     echo "-A MCLASH_R_HDNS6 -i ${'$'}iface -d ${'$'}addr/128 -p ${'$'}proto --dport 53 -j TPROXY --on-ip ::1 --on-port 17895 --tproxy-mark 0x20000000/0x20000000"
+    done
+    echo "-A MCLASH_R_HDNS6 -i ${'$'}iface -d fe80::/10 -p ${'$'}proto --dport 53 -j TPROXY --on-ip ::1 --on-port 17895 --tproxy-mark 0x20000000/0x20000000"
+    echo "-A MCLASH_R_HDNS6 -i ${'$'}iface -p ${'$'}proto --dport 53 -j MARK --set-xmark 0x20000000/0x20000000"
+    """.trimIndent() else if (tun) """echo "-A MCLASH_R_HDNS6 -i ${'$'}iface -p ${'$'}proto --dport 53 -j MARK --set-xmark 0x20000000/0x20000000"""" else """echo "-A MCLASH_R_HDNS6 -i ${'$'}iface -p ${'$'}proto --dport 53 -j TPROXY --on-ip ::1 --on-port 17895 --tproxy-mark 0x20000000/0x20000000""""}
+   done
   done
   echo COMMIT
  } > ./hotspot-dns6.restore.next

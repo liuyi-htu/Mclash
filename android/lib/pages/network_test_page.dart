@@ -1010,14 +1010,17 @@ class _NetworkTestPageState extends State<NetworkTestPage> {
     if (!mounted || generation != _exitLookupGeneration) return;
     final routeKey = _route.exitCacheKey;
     if (!force && shared != null && routeKey != null) {
-      if (shared.matchesRoute(routeKey)) {
+      bool hasUsableSharedExits() =>
+          shared.matchesRoute(routeKey) &&
+          (shared.cardDelayApplied || !shared.canDelegateRefresh(routeKey));
+      if (hasUsableSharedExits()) {
         _syncFromSharedExits();
         return;
       }
       if (shared.refreshing && shared.canDelegateRefresh(routeKey)) {
         await shared.waitForRefresh();
         if (!mounted || generation != _exitLookupGeneration) return;
-        if (shared.matchesRoute(routeKey)) {
+        if (hasUsableSharedExits()) {
           _syncFromSharedExits();
           return;
         }

@@ -16,7 +16,7 @@ cleanup_build_files() {
     "$SOURCE_DIR/android/.gradle" \
     "$SOURCE_DIR/android/.kotlin"
   rm -f \
-    "$SOURCE_DIR/android/app/src/main/jniLibs/$ABI/libmihomo.so" \
+    "$SOURCE_DIR/android/app/src/main/jniLibs/$ABI/libmclash.so" \
     "$SOURCE_DIR/android/app/src/main/jniLibs/$ABI/libhev-socks5-tunnel.so" \
     "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-ai.mrs" \
     "$SOURCE_DIR/android/app/src/main/assets/ruleset/geosite-youtube.mrs" \
@@ -39,7 +39,7 @@ case "$BUILD_MODE" in
   *) echo "BUILD_MODE 只能是 debug 或 release" >&2; exit 1 ;;
 esac
 
-for command_name in flutter dart unzip sha256sum; do
+for command_name in flutter dart unzip sha256sum python3; do
   command -v "$command_name" >/dev/null 2>&1 || {
     echo "缺少必需命令：$command_name" >&2
     exit 1
@@ -52,7 +52,7 @@ done
 }
 
 required_runtime_files=(
-  "android/app/src/main/jniLibs/$ABI/libmihomo.so"
+  "android/app/src/main/jniLibs/$ABI/libmclash.so"
   "android/app/src/main/jniLibs/$ABI/libhev-socks5-tunnel.so"
   "android/app/src/main/assets/ruleset/geosite-ai.mrs"
   "android/app/src/main/assets/ruleset/geosite-youtube.mrs"
@@ -86,10 +86,30 @@ grep -Eq '^[[:space:]]*(proxies|proxy-providers|proxy-groups|rules|mixed-port|po
 mkdir -p "$OUTPUT_DIR"
 cd "$SOURCE_DIR"
 flutter pub get
-dart format --output=none --set-exit-if-changed lib test
-flutter analyze
-flutter test
-(cd android && ./gradlew :app:testDebugUnitTest --console=plain)
+# Local checkouts run the private tests by default; public source builds
+# explicitly perform static checks without requiring unpublished test files.
+RUN_TESTS=${RUN_TESTS:-auto}
+if [[ "$RUN_TESTS" == auto ]]; then
+  if [[ -f ../tools/run-tests.py && -d ../tests/android/flutter && -d ../tests/android/kotlin ]]; then
+    RUN_TESTS=1
+  else
+    RUN_TESTS=0
+  fi
+fi
+case "$RUN_TESTS" in
+  1)
+    [[ -f ../tools/run-tests.py && -d ../tests/android/flutter && -d ../tests/android/kotlin ]] || {
+      echo "RUN_TESTS=1 requires the local private Android tests" >&2; exit 1;
+    }
+    python3 ../tools/run-tests.py android-flutter --no-pub
+    (cd android && ./gradlew :app:testDebugUnitTest --console=plain)
+    ;;
+  0)
+    dart format --output=none --set-exit-if-changed lib
+    flutter analyze
+    ;;
+  *) echo "RUN_TESTS must be 0, 1 or auto" >&2; exit 1 ;;
+esac
 flutter build apk "--$BUILD_MODE" --target-platform android-arm64
 
 APK="$SOURCE_DIR/build/app/outputs/flutter-apk/app-$BUILD_MODE.apk"

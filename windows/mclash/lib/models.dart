@@ -24,22 +24,39 @@ class DebugLogFile {
   final String description;
 }
 
+bool isPrereleaseVersion(String? version) {
+  final text = version?.trim() ?? '';
+  if (text.isEmpty || text == '未安装' || text == 'unknown') {
+    return false;
+  }
+  return RegExp(
+    r'\d+\.\d+\.\d+-[0-9A-Za-z.-]+|(?:^|[\s._-])(?:alpha|beta|rc|pre|preview|dev|nightly|canary)(?:[\s._-]*\d*)?(?:$|[\s._-])',
+    caseSensitive: false,
+  ).hasMatch(text);
+}
+
 class CoreUpdateInfo {
   const CoreUpdateInfo({
     required this.currentVersion,
     required this.latestVersion,
     required this.updateAvailable,
+    this.isPrerelease = false,
   });
 
-  factory CoreUpdateInfo.fromMap(Map<String, dynamic> map) => CoreUpdateInfo(
-        currentVersion: map['currentVersion']?.toString() ?? 'unknown',
-        latestVersion: map['latestVersion']?.toString() ?? 'unknown',
-        updateAvailable: map['updateAvailable'] == true,
-      );
+  factory CoreUpdateInfo.fromMap(Map<String, dynamic> map) {
+    final current = map['currentVersion']?.toString() ?? 'unknown';
+    return CoreUpdateInfo(
+      currentVersion: current,
+      latestVersion: map['latestVersion']?.toString() ?? 'unknown',
+      updateAvailable: map['updateAvailable'] == true,
+      isPrerelease: map['isPrerelease'] == true || isPrereleaseVersion(current),
+    );
+  }
 
   final String currentVersion;
   final String latestVersion;
   final bool updateAvailable;
+  final bool isPrerelease;
 }
 
 class ConfigInfo {

@@ -77,7 +77,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       _exitsPaused = false;
       if (_refreshOnResume) {
         _refreshOnResume = false;
-        _scheduleSinglePageExitRefresh();
+        unawaited(_refreshSinglePageExits());
       }
     } else if (state != AppLifecycleState.inactive) {
       _exitsPaused = true;
@@ -128,14 +128,12 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
   Map<String, Map<String, dynamic>> _proxyDetails = {};
   final Map<String, _DelayResult> _delaysByNode = {};
   Map<String, int> _lastSessionDelays = const {};
-  final Map<String, DateTime> _testedAtByNode = {};
   var _delayTestQueue = DelayTestQueue();
   var _testedCount = 0;
   var _testCount = 0;
   Future<void> _saveQueue = Future<void>.value();
   Timer? _saveTimer;
 
-  static const _delayCacheTtl = Duration(seconds: 45);
   static const _delayTimeoutMs = 3000;
   static const _singlePageExitSwitchDelay = Duration(milliseconds: 250);
   static const _proxyDelayTestUrl = 'https://www.gstatic.com/generate_204';
@@ -198,7 +196,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
   void _syncSinglePageExitDelegate([SharedExitController? target]) {
     final controller = target ?? widget.sharedExits;
     if (controller == null) return;
-    if (widget.proxyRunning && widget.singlePage != null) {
+    if (widget.proxyRunning) {
       controller.attachRefreshDelegate(_handleSharedExitRefresh);
     } else {
       controller.detachRefreshDelegate(_handleSharedExitRefresh);
@@ -206,7 +204,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
   }
 
   Future<void> _handleSharedExitRefresh({bool clear = false}) =>
-      _refreshSinglePageExits(clear: clear);
+      _refreshSinglePageExits(clear: clear, reuseSharedLocations: !clear);
 
   void _onSharedExitsChanged() {
     if (!mounted || widget.singlePage == null || _refreshingSinglePageExits) {
@@ -301,18 +299,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     _delayClient = null;
   }
 
-  bool _isDelayFresh(String key) {
-    final result = _delaysByNode[key];
-    final testedAt = _testedAtByNode[key];
-    if (result == null ||
-        testedAt == null ||
-        result.testing ||
-        result.ms == null) {
-      return false;
-    }
-    return DateTime.now().difference(testedAt) < _delayCacheTtl;
-  }
-
   void _scheduleSaveDelayResults() {
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 500), () {
@@ -352,7 +338,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     }
     if (profileChanged) {
       _saveTimer?.cancel();
-      _testedAtByNode.clear();
       _delaysByNode.clear();
       _lastSessionDelays = const {};
       _singlePageIndex = 0;
@@ -392,7 +377,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
         if (widget.singlePage != null) {
           _scheduleSinglePageExitRefresh(delay: _singlePageExitSwitchDelay);
         } else {
-          widget.sharedExits?.clear();
+          _cancelSinglePageExitLookup(clear: true);
         }
       }
       return;
@@ -423,7 +408,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
             entry.key: entry.value.ms!,
       };
       _delaysByNode.clear();
-      _testedAtByNode.clear();
       _cancelPendingDelayTests();
       _resetClient();
       _saveTimer?.cancel();
@@ -537,7 +521,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
 
   void _syncSharedExitLatencies() {
     final shared = widget.sharedExits;
-    if (shared == null || !shared.hasExits || widget.singlePage == null) return;
+    if (shared == null || !shared.hasExits) return;
     if (_refreshingSinglePageExits) return;
     shared.updateLatencies(
       domesticMs: _singlePageDomesticExit == null
@@ -556,7 +540,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
   }) async {
     _singlePageExitTimer?.cancel();
     _singlePageExitTimer = null;
-    if (!mounted || !widget.proxyRunning || widget.singlePage == null) return;
+    if (!mounted || !widget.proxyRunning) return;
     if (_exitsPaused) {
       _refreshOnResume = true;
       return;
@@ -631,7 +615,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
               if (skipRetestNodes.contains(_effectiveNodeName(node)))
                 _delayTestQueue.waitFor(_effectiveNodeName(node))
               else
-                _testNodeDelay(node, force: true),
+                _testNodeDelay(node),
           ]);
           if (!mounted ||
               generation != _singlePageExitGeneration ||
@@ -846,7 +830,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
             delayGeneration != _delayGeneration) {
           return;
         }
-        final now = DateTime.now();
         final updatedKeys = <String>{};
         setState(() {
           for (final entry in members.entries) {
@@ -858,7 +841,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
             final delay = _asInt(rawDelay);
             if (delay > 0) {
               _delaysByNode[key] = _DelayResult(delay);
-              _testedAtByNode[key] = now;
             } else {
               _delaysByNode[key] = const _DelayResult.failed('测速失败');
             }
@@ -913,7 +895,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     });
     try {
       await Future.wait(nodes.map((node) async {
-        await _testNodeDelay(node, force: false);
+        await _testNodeDelay(node);
         if (mounted &&
             generation == _connectionGeneration &&
             delayGeneration == _delayGeneration) {
@@ -944,7 +926,7 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
 
     try {
       await Future.wait(nodes.map((node) async {
-        final test = _testNodeDelay(node, force: false);
+        final test = _testNodeDelay(node);
         onProgress();
         await test;
         if (mounted && delayGeneration == _delayGeneration) onProgress();
@@ -959,7 +941,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
 
   Future<void> _testNodeDelay(
     String node, {
-    bool force = true,
     bool saveImmediately = false,
   }) {
     final generation = _connectionGeneration;
@@ -973,22 +954,20 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       setState(() => _delaysByNode[key] = builtin);
       return Future<void>.value();
     }
-    if (!force && _isDelayFresh(key)) {
-      return Future<void>.value();
-    }
-    return _delayTestQueue.schedule(key, () async {
+    final test = _delayTestQueue.schedule(key, () async {
       if (!mounted ||
           generation != _connectionGeneration ||
           delayGeneration != _delayGeneration) {
         return;
       }
-      setState(() {});
       await _runNodeDelayTest(
         key,
         delayGeneration,
         saveImmediately: saveImmediately,
       );
     });
+    if (mounted) setState(() {});
+    return test;
   }
 
   Future<void> _runNodeDelayTest(
@@ -1011,7 +990,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       setState(() {
         _delaysByNode[key] =
             delay > 0 ? _DelayResult(delay) : _DelayResult.failed('测速失败');
-        if (delay > 0) _testedAtByNode[key] = DateTime.now();
       });
     } catch (error) {
       if (!mounted ||
@@ -1054,11 +1032,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       current = _nodeKey(nestedGroup.now);
     }
     return current;
-  }
-
-  bool _showChainMarker(String node) {
-    final upstream = _proxyDetails[node]?['dialer-proxy'];
-    return upstream is String && upstream.isNotEmpty && !node.startsWith('🔗 ');
   }
 
   _DelayResult? _delayForNode(String node) {
@@ -1139,6 +1112,9 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
 
   Future<void> _putProxySelection(String group, String node) async {
     await _request('PUT', ['proxies', group], body: {'name': node});
+    await _service
+        .rememberProxySelection(group, node)
+        .catchError((Object _) {});
   }
 
   Future<void> _selectNode(
@@ -1149,20 +1125,27 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
     if (!widget.proxyRunning || !group.isManualSelectable) return;
     final generation = _connectionGeneration;
     final previousNode = group.now;
-    setState(() {
-      _groups = [
-        for (final item in _groups)
-          item.name == group.name ? item.copyWith(now: node) : item,
-      ];
-    });
-    onChanged?.call();
+    if (node != previousNode) {
+      setState(() {
+        _groups = [
+          for (final item in _groups)
+            item.name == group.name ? item.copyWith(now: node) : item,
+        ];
+      });
+      onChanged?.call();
+    }
 
     try {
-      await _putProxySelection(group.name, node);
+      if (node != previousNode) {
+        await _putProxySelection(group.name, node);
 
+        if (!mounted || generation != _connectionGeneration) return;
+        widget.sharedExits?.clear();
+      }
+      final test = _testNodeDelay(node, saveImmediately: true);
+      onChanged?.call();
+      await test;
       if (!mounted || generation != _connectionGeneration) return;
-      widget.sharedExits?.clear();
-      await _testNodeDelay(node, saveImmediately: true);
       onChanged?.call();
     } catch (error) {
       if (!mounted || generation != _connectionGeneration) return;
@@ -1469,7 +1452,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
                                       final selected = node == liveGroup.now;
                                       return _NodeButton(
                                         name: node,
-                                        showChainMarker: _showChainMarker(node),
                                         delay: _delayForNode(node),
                                         selected: selected,
                                         onTap: liveGroup.isManualSelectable
@@ -2291,6 +2273,17 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
       return _buildSinglePage(config, progress);
     }
     final actions = <Widget>[
+      if (!_hiddenPanelItems.contains(PanelHiddenItem.webDashboard))
+        IconButton(
+          tooltip: context.tr('打开本地 Web 面板'),
+          iconSize: 28,
+          style: IconButton.styleFrom(
+            fixedSize: const Size(48, 48),
+            padding: EdgeInsets.zero,
+          ),
+          onPressed: widget.proxyRunning ? _openLocalWebDashboard : null,
+          icon: const Icon(Icons.public_rounded),
+        ),
       IconButton(
         tooltip: context.tr('全部测速'),
         iconSize: 28,
@@ -2306,17 +2299,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
               )
             : const Icon(Icons.speed_rounded),
       ),
-      if (!_hiddenPanelItems.contains(PanelHiddenItem.webDashboard))
-        IconButton(
-          tooltip: context.tr('打开本地 Web 面板'),
-          iconSize: 28,
-          style: IconButton.styleFrom(
-            fixedSize: const Size(48, 48),
-            padding: EdgeInsets.zero,
-          ),
-          onPressed: widget.proxyRunning ? _openLocalWebDashboard : null,
-          icon: const Icon(Icons.public_rounded),
-        ),
     ];
     return PulseScrollingPage(
       title: '代理面板',
@@ -2351,7 +2333,6 @@ class _ProxyPanelPageState extends State<ProxyPanelPage>
                     group,
               ],
               delayForNode: _delayForNode,
-              showChainMarker: _showChainMarker,
               loading: _loading || widget.proxyMode == null,
               onRefresh: _loadProxies,
               onGroupTap: _showNodes,
@@ -2423,7 +2404,6 @@ class _ProxyTab extends StatelessWidget {
   const _ProxyTab({
     required this.groups,
     required this.delayForNode,
-    required this.showChainMarker,
     required this.loading,
     required this.onRefresh,
     required this.onGroupTap,
@@ -2431,7 +2411,6 @@ class _ProxyTab extends StatelessWidget {
 
   final List<_ProxyGroup> groups;
   final _DelayResult? Function(String) delayForNode;
-  final bool Function(String) showChainMarker;
   final bool loading;
   final Future<void> Function() onRefresh;
   final void Function(_ProxyGroup group, Offset origin) onGroupTap;
@@ -2492,7 +2471,6 @@ class _ProxyTab extends StatelessWidget {
                       group: group,
                       compactIcon: compactIcons,
                       delay: delayForNode(group.now),
-                      showChainMarker: showChainMarker(group.now),
                       onTap: (origin) => onGroupTap(group, origin),
                     );
                   },
@@ -2538,14 +2516,12 @@ class _ProxyGroupButton extends StatelessWidget {
     required this.group,
     required this.compactIcon,
     required this.delay,
-    required this.showChainMarker,
     required this.onTap,
   });
 
   final _ProxyGroup group;
   final bool compactIcon;
   final _DelayResult? delay;
-  final bool showChainMarker;
   final ValueChanged<Offset> onTap;
 
   @override
@@ -2638,7 +2614,7 @@ class _ProxyGroupButton extends StatelessWidget {
                         child: UiText(
                           group.now.isEmpty
                               ? '未选择'
-                              : "${showChainMarker ? '🔗 ' : ''}${context.proxyGroupLabel(group.now)}",
+                              : context.proxyGroupLabel(group.now),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -2712,14 +2688,12 @@ class _NodeButton extends StatelessWidget {
   const _NodeButton({
     required this.name,
     required this.delay,
-    required this.showChainMarker,
     required this.selected,
     required this.onTap,
   });
 
   final String name;
   final _DelayResult? delay;
-  final bool showChainMarker;
   final bool selected;
   final VoidCallback? onTap;
 
@@ -2754,7 +2728,7 @@ class _NodeButton extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      "${showChainMarker ? '🔗 ' : ''}${context.proxyGroupLabel(name)}",
+                      context.proxyGroupLabel(name),
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.ellipsis,

@@ -1,5 +1,7 @@
 # Android 普通 VPN 稳定性与轻量低功耗审查
 
+> 测试目录现已迁移到仓库根目录 `tests/android/`；本文保留当时的验证记录。当前运行方式见 [构建与开发](../../docs/BUILD.md#开发检查)。
+
 日期：2026-10-19（Asia/Shanghai）。仅普通 Android VPN；不修改 Root、Windows、官方 Mihomo 内核或 Hev 转发算法。
 
 已完成后续蜂窝网络真机验证，详见 [设备报告](ANDROID_VPN_DEVICE_TESTS.md)。下文代码审查与本地回归已同步更新；设备限制以该报告为准。

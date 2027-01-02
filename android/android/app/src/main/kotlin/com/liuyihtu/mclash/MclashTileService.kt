@@ -33,7 +33,7 @@ class MclashTileService : TileService() {
             if (ProxyVpnService.stopping || ProxyTProxyService.tileStopPending) return@Runnable
             if (UnifiedProxy.rootActive) {
                 runCatching { ProxyTProxyService.stop(this) }.onFailure { error ->
-                    StartupLog.append(this, "Quick Settings: ${error.message}")
+                    StartupLog.append(this, "quick settings error: ${error.message}", level = "error")
                     Toast.makeText(
                         this,
                         interfaceResources().getString(R.string.tile_proxy_operation_failed),
@@ -70,7 +70,7 @@ class MclashTileService : TileService() {
             }
             if (VpnService.prepare(this) == null) {
                 runCatching { ProxyVpnService.start(this) }.onFailure { error ->
-                    StartupLog.append(this, "Quick Settings: ${error.message}")
+                    StartupLog.append(this, "quick settings error: ${error.message}", level = "error")
                     Toast.makeText(
                         this,
                         interfaceResources().getString(R.string.tile_proxy_operation_failed),

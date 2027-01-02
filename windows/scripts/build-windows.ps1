@@ -4,7 +4,6 @@ $root = Split-Path -Parent $PSScriptRoot
 $flutterProject = Join-Path $root "mclash"
 $serviceProject = Join-Path $root "windows-service"
 $packageDir = Join-Path $root "windows-package"
-$mihomo = Join-Path $packageDir "mihomo.exe"
 $defaultConfig = Join-Path $root "..\assets\default-config.yaml"
 $releaseVersion = if ($env:MCLASH_VERSION) {
     $env:MCLASH_VERSION.Trim()
@@ -23,6 +22,23 @@ if ($buildNumber -notmatch '^[1-9]\d*$') {
     throw "MCLASH_BUILD_NUMBER must be a positive integer."
 }
 $packageVersion = "$releaseVersion+$buildNumber"
+
+# The private first-party test tree is only available in local development.
+$testRunner = Join-Path $root "../tools/run-tests.py"
+$flutterTests = Join-Path $root "../tests/windows/flutter"
+$goTests = Join-Path $root "../tests/windows/go"
+$hasLocalTests = (Test-Path -LiteralPath $testRunner -PathType Leaf) -and
+    (Test-Path -LiteralPath $flutterTests -PathType Container) -and
+    (Test-Path -LiteralPath $goTests -PathType Container)
+$testMode = if ($env:RUN_TESTS) { $env:RUN_TESTS } else { "auto" }
+if ($testMode -notin @("0", "1", "auto")) {
+    throw "RUN_TESTS must be 0, 1 or auto."
+}
+$runTests = ($testMode -eq "1") -or (($testMode -eq "auto") -and $hasLocalTests)
+if ($runTests -and -not $hasLocalTests) {
+    throw "RUN_TESTS=1 requires the local private Windows tests."
+}
+
 
 # The package staging directory is intentionally not committed. Create it for
 # clean checkouts before downloading cores and runtime data into it.
@@ -73,63 +89,6 @@ function Invoke-DownloadWithRetry {
             Write-Warning "Download failed (attempt $attempt/$MaxAttempts) for ${Uri}: $($_.Exception.Message). Retrying in ${delay}s..."
             Start-Sleep -Seconds $delay
         }
-    }
-}
-
-$mihomoReleasePath = if ($env:MIHOMO_VERSION) {
-    "tags/$([uri]::EscapeDataString($env:MIHOMO_VERSION))"
-} else { "latest" }
-$mihomoRelease = Invoke-RestMethod `
-    -Headers $releaseHeaders `
-    -Uri "https://api.github.com/repos/MetaCubeX/mihomo/releases/$mihomoReleasePath"
-$expectedCoreVersion = $mihomoRelease.tag_name.TrimStart('v')
-$cachedCoreMatches = $false
-if (Test-Path -LiteralPath $mihomo -PathType Leaf) {
-    try {
-        $coreOutput = & $mihomo -v 2>&1
-        $cachedCoreMatches = $LASTEXITCODE -eq 0 -and
-            "$coreOutput" -match '(?i)\bv?(\d+\.\d+\.\d+)\b' -and
-            $Matches[1] -eq $expectedCoreVersion
-    } catch { $cachedCoreMatches = $false }
-}
-if (-not $cachedCoreMatches) {
-    Write-Host "Downloading official mihomo Windows amd64 core ($mihomoReleasePath)..."
-    $mihomoAsset = $mihomoRelease.assets | Where-Object {
-        $_.name -eq "mihomo-windows-amd64-compatible-$($mihomoRelease.tag_name).zip"
-    } | Select-Object -First 1
-    if (-not $mihomoAsset -or -not $mihomoAsset.digest -or
-        -not $mihomoAsset.digest.StartsWith("sha256:")) {
-        throw "The latest mihomo release has no verifiable Windows amd64-compatible archive."
-    }
-
-    $archive = Join-Path $env:TEMP $mihomoAsset.name
-    $extractDir = Join-Path $env:TEMP "mclash-mihomo-$([guid]::NewGuid())"
-    try {
-        Invoke-DownloadWithRetry `
-            -Uri $mihomoAsset.browser_download_url `
-            -OutFile $archive
-        $expectedHash = $mihomoAsset.digest.Substring(7).ToUpperInvariant()
-        $actualHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash
-        if ($actualHash -ne $expectedHash) {
-            throw "mihomo SHA-256 mismatch: expected=$expectedHash actual=$actualHash"
-        }
-        Expand-Archive -LiteralPath $archive -DestinationPath $extractDir -Force
-        $downloadedCore = Get-ChildItem -LiteralPath $extractDir -Filter "mihomo*.exe" -Recurse |
-            Select-Object -First 1
-        if (-not $downloadedCore) {
-            throw "The mihomo archive does not contain an executable."
-        }
-        $candidateVersion = & $downloadedCore.FullName -v 2>&1
-        if ($LASTEXITCODE -ne 0 -or
-            "$candidateVersion" -notmatch '(?i)\bv?(\d+\.\d+\.\d+)\b' -or
-            $Matches[1] -ne $expectedCoreVersion) {
-            throw "Downloaded mihomo does not match expected version $expectedCoreVersion."
-        }
-        Copy-Item -LiteralPath $downloadedCore.FullName -Destination $mihomo -Force
-    }
-    finally {
-        Remove-Item -LiteralPath $archive -Force -ErrorAction SilentlyContinue
-        Remove-Item -LiteralPath $extractDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
@@ -184,17 +143,15 @@ try {
     if ($LASTEXITCODE -ne 0) {
         throw "flutter pub get failed."
     }
-    dart format --output=none --set-exit-if-changed lib test
-    if ($LASTEXITCODE -ne 0) {
-        throw "Dart formatting check failed."
+    if ($runTests) {
+        python $testRunner windows-flutter --no-pub
+        if ($LASTEXITCODE -ne 0) { throw "Flutter checks or tests failed." }
     }
-    flutter analyze
-    if ($LASTEXITCODE -ne 0) {
-        throw "Flutter analysis failed."
-    }
-    flutter test
-    if ($LASTEXITCODE -ne 0) {
-        throw "Flutter tests failed."
+    else {
+        dart format --output=none --set-exit-if-changed lib
+        if ($LASTEXITCODE -ne 0) { throw "Dart formatting check failed." }
+        flutter analyze
+        if ($LASTEXITCODE -ne 0) { throw "Flutter analysis failed." }
     }
     flutter build windows --release
     if ($LASTEXITCODE -ne 0) {
@@ -210,21 +167,19 @@ try {
     $env:GOOS = "windows"
     $env:GOARCH = "amd64"
     $env:CGO_ENABLED = "0"
-    $unformatted = @(gofmt -l .)
-    if ($unformatted.Count -gt 0) {
-        throw "Go files are not formatted: $($unformatted -join ', ')"
+    if ($runTests) {
+        python $testRunner windows-go
+        if ($LASTEXITCODE -ne 0) { throw "Go checks or tests failed." }
     }
-    go mod tidy -diff
-    if ($LASTEXITCODE -ne 0) {
-        throw "go.mod or go.sum is not tidy."
-    }
-    go vet ./...
-    if ($LASTEXITCODE -ne 0) {
-        throw "Go vet failed."
-    }
-    go test ./...
-    if ($LASTEXITCODE -ne 0) {
-        throw "Go tests failed."
+    else {
+        $unformatted = @(gofmt -l .)
+        if ($unformatted.Count -gt 0) {
+            throw "Go files are not formatted: $($unformatted -join ', ')"
+        }
+        go mod tidy -diff
+        if ($LASTEXITCODE -ne 0) { throw "go.mod or go.sum is not tidy." }
+        go vet ./...
+        if ($LASTEXITCODE -ne 0) { throw "Go vet failed." }
     }
     Remove-Item -LiteralPath (Join-Path $packageDir "mihomoService.exe") -Force -ErrorAction SilentlyContinue
     go build -trimpath -ldflags="-s -w" -o "$packageDir\MclashService.exe" .
@@ -240,7 +195,6 @@ $releaseDir = Join-Path $flutterProject "build\windows\x64\runner\Release"
 Remove-Item -LiteralPath (Join-Path $releaseDir "MclashService.exe") -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath (Join-Path $releaseDir "mihomoService.exe") -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $packageDir "MclashService.exe") -Destination $releaseDir -Force
-Copy-Item -LiteralPath $mihomo -Destination $releaseDir -Force
 
 if (-not (Test-Path -LiteralPath $defaultConfig -PathType Leaf) -or
     (Get-Item -LiteralPath $defaultConfig).Length -eq 0) {

@@ -55,8 +55,6 @@ abstract interface class ProxyPlatformService {
   Future<List<ConfigProfile>> refreshSubscription(String id, {String? url});
   Future<bool> getDebugLoggingEnabled();
   Future<void> setDebugLoggingEnabled(bool enabled);
-  Future<String> getCoreMemoryProfile();
-  Future<void> setCoreMemoryProfile(String profile);
   Future<void> clearDebugLogs();
   Future<bool> getServiceAutoStartEnabled();
   Future<void> setServiceAutoStartEnabled(bool enabled);
@@ -64,6 +62,22 @@ abstract interface class ProxyPlatformService {
   Future<void> setIpv6Enabled(bool enabled);
   Future<bool> getBypassLanEnabled();
   Future<void> setBypassLanEnabled(bool enabled);
-  Future<CoreUpdateInfo> checkCoreUpdate(CoreType core);
-  Future<void> updateCore(CoreType core);
+  Future<String> getActiveCore();
+  Future<List<String>> getInstalledCores();
+  Future<void> selectCore(String coreId);
+  Future<void> deleteCustomCore(String coreId);
+  Future<CoreUpdateInfo> checkCoreUpdate(
+    CoreType core, {
+    String coreId = 'mihomo',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+  });
+  Future<void> updateCore(
+    CoreType core, {
+    String coreId = 'mihomo',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+  });
 }

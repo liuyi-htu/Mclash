@@ -9,6 +9,7 @@ import '../shared/dialog_typography.dart';
 import '../shared/app_appearance.dart';
 import '../shared/pulse_dashboard.dart';
 import '../shared/core_connection_form.dart';
+import '../shared/core_update_panel.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -26,6 +27,7 @@ import 'app_selector_page.dart';
 import 'network_test_page.dart';
 import 'config_page.dart';
 import 'core_update_page.dart';
+import 'debug_logs_page.dart';
 import 'network_sharing_dialog.dart';
 import 'device_registration_page.dart';
 import 'proxy_panel_page.dart';
@@ -72,12 +74,13 @@ class _HomePageState extends State<HomePage>
 
   bool _refreshInProgress = false;
   ConfigInfo _config = const ConfigInfo(exists: false);
-  bool _debugLoggingEnabled = false;
-  final ValueNotifier<String> _coreMemoryProfile = ValueNotifier('low');
+  String _coreLogLevel = 'error';
   bool _developerModeEnabled = false;
   bool _hideFromRecents = false;
   bool _recentsLoaded = false;
   bool _savingRecents = false;
+  String _activeCore = 'mclash';
+  List<CoreDescriptor> _coreDescriptors = [CoreDescriptor.bundledDefault()];
   VpnTunnelSettings? _vpnTunnelSettings;
   AndroidProxySettings _androidProxySettings = const AndroidProxySettings();
   bool _androidSettingsLoaded = false;
@@ -127,12 +130,20 @@ class _HomePageState extends State<HomePage>
     final state = WidgetsBinding.instance.lifecycleState;
     final hidden =
         state == AppLifecycleState.hidden || state == AppLifecycleState.paused;
-    _memory.apply('low', hidden: hidden);
+    _memory.apply('balanced', hidden: hidden);
     RemoteIconCache.instance.configure(proxyResolver: _resolveIconPort);
     WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _showUsageNoticeIfNeeded();
       unawaited(_loadAppVersion());
+      unawaited(_service.getCoreDescriptors().then((descriptors) {
+        if (mounted && descriptors.isNotEmpty) {
+          setState(() => _coreDescriptors = descriptors);
+        }
+      }).catchError((Object _) {}));
+      unawaited(_service.getActiveCore().then((core) {
+        if (mounted && core.isNotEmpty) setState(() => _activeCore = core);
+      }).catchError((Object _) {}));
       await _loadStartupSettings();
       await _refresh();
       _startTrafficUpdates();
@@ -148,7 +159,6 @@ class _HomePageState extends State<HomePage>
     _traffic.dispose();
     _coreResources.dispose();
     _proxyStatus.dispose();
-    _coreMemoryProfile.dispose();
     _homeVisibilityPreferences.dispose();
     _panelVisibilityPreferences.dispose();
     _singlePageMenuPreferences.dispose();
@@ -566,8 +576,7 @@ class _HomePageState extends State<HomePage>
     try {
       final config = await _service.getConfigInfo();
       final status = await _service.getProxyStatus();
-      final debugLoggingEnabled = await _service.getDebugLoggingEnabled();
-      final coreMemoryProfile = await _service.getCoreMemoryProfile();
+      final coreLogLevel = await _service.getCoreLogLevel();
       if (!mounted) return;
       setState(() {
         _config = config;
@@ -586,9 +595,7 @@ class _HomePageState extends State<HomePage>
         if (!_toggling && generation == _transitionGeneration) {
           _status = status;
         }
-        _debugLoggingEnabled = debugLoggingEnabled;
-        _coreMemoryProfile.value = coreMemoryProfile;
-        _memory.update(coreMemoryProfile);
+        _coreLogLevel = coreLogLevel;
       });
       if (status == ProxyStatus.running) await _loadProxyMode();
     } catch (error) {
@@ -683,22 +690,16 @@ class _HomePageState extends State<HomePage>
 
   Future<void> _setProxyMode(String mode) async {
     if (_changingProxyMode || mode == _proxyMode) return;
-    final previous = _proxyMode;
-    setState(() {
-      _changingProxyMode = true;
-      _proxyMode = mode;
-    });
+    setState(() => _changingProxyMode = true);
     try {
       await _proxyControllerRequest(
         'PATCH',
         body: <String, Object>{'mode': mode},
       );
-      if (_rootRunning) {
-        unawaited(_service.rememberProxyMode(mode).catchError((Object _) {}));
-      }
+      await _service.rememberProxyMode(mode).catchError((Object _) {});
+      if (mounted) setState(() => _proxyMode = mode);
     } catch (error) {
       if (!mounted) return;
-      setState(() => _proxyMode = previous);
       _showError(error);
     } finally {
       if (mounted) setState(() => _changingProxyMode = false);
@@ -769,21 +770,12 @@ class _HomePageState extends State<HomePage>
                       onTap: _openDeviceRegistration,
                     ),
                     _settingsTile(
-                        context: sheetContext,
-                        icon: Icons.settings_ethernet_rounded,
-                        title: '内核连接设置',
-                        subtitle: '控制接口、密钥与代理端口',
-                        onTap: _showCoreConnectionSettings),
-                    ValueListenableBuilder<String>(
-                      valueListenable: _coreMemoryProfile,
-                      builder: (_, profile, __) => _settingsTile(
-                        context: sheetContext,
-                        icon: Icons.memory_rounded,
-                        title: '内核内存策略',
-                        subtitle: _memoryProfileSummary(profile),
-                        onTap: _showMemoryProfileSettings,
-                        dismissSheet: false,
-                      ),
+                      context: sheetContext,
+                      icon: Icons.settings_ethernet_rounded,
+                      title: '内核连接设置',
+                      subtitle: '控制接口、密钥与代理端口',
+                      onTap: _showCoreConnectionSettings,
+                      dismissSheet: false,
                     ),
                     if (AppearanceScope.maybeOf(context)?.style !=
                         InterfaceStyle.singlePage)
@@ -795,13 +787,6 @@ class _HomePageState extends State<HomePage>
                         onTap: _showHiddenSettings,
                         dismissSheet: false,
                       ),
-                    _settingsTile(
-                      context: sheetContext,
-                      icon: Icons.article_outlined,
-                      title: '调试日志',
-                      onTap: _showDebugLogSettings,
-                      dismissSheet: false,
-                    ),
                     const Divider(height: 20),
                     OutlinedButton.icon(
                       style: OutlinedButton.styleFrom(
@@ -832,122 +817,6 @@ class _HomePageState extends State<HomePage>
         ),
       ),
     );
-  }
-
-  String _memoryProfileSummary(String profile) => switch (profile) {
-        'balanced' => '均衡（GOGC=50 · 128 MiB）',
-        'performance' => '性能（GOGC=100 · 256 MiB）',
-        _ => '低内存（GOGC=30 · 64 MiB）',
-      };
-
-  Future<void> _showMemoryProfileSettings() async {
-    var selected = _coreMemoryProfile.value;
-    final glass = _useGlassSheet(context);
-    const options = <({String id, String title, String subtitle})>[
-      (
-        id: 'low',
-        title: '低内存（默认）',
-        subtitle: 'GOGC=30 · 64 MiB，优先降低后台内存占用',
-      ),
-      (
-        id: 'balanced',
-        title: '均衡',
-        subtitle: 'GOGC=50 · 128 MiB，降低 GC 频率与波动',
-      ),
-      (
-        id: 'performance',
-        title: '性能',
-        subtitle: 'GOGC=100 · 256 MiB，高并发与吞吐优先',
-      ),
-    ];
-    final picked = await showModalBottomSheet<String>(
-      context: context,
-      showDragHandle: !glass,
-      isScrollControlled: true,
-      backgroundColor: glass ? Colors.transparent : null,
-      elevation: glass ? 0 : null,
-      builder: (sheetContext) => StatefulBuilder(
-        builder: (sheetContext, setSheetState) => glassModalSheetFrame(
-          sheetContext,
-          child: DialogTypography(
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    UiText(
-                      '内核内存策略',
-                      style: InterfaceTheme.isStandard(sheetContext)
-                          ? Theme.of(sheetContext).textTheme.titleLarge
-                          : Theme.of(sheetContext)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                              ),
-                    ),
-                    const SizedBox(height: 6),
-                    UiText(
-                      '调整 Mihomo 内核 GC 与内存软上限，下次启动代理生效。',
-                      style: Theme.of(sheetContext).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 10),
-                    for (final option in options)
-                      ListTile(
-                        contentPadding:
-                            const EdgeInsets.symmetric(horizontal: 6),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        leading: Icon(
-                          selected == option.id
-                              ? Icons.radio_button_checked_rounded
-                              : Icons.radio_button_off_rounded,
-                          color: selected == option.id
-                              ? Theme.of(sheetContext).colorScheme.primary
-                              : Theme.of(sheetContext)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                        ),
-                        title: UiText(
-                          option.title,
-                          style: Theme.of(sheetContext).textTheme.bodyMedium,
-                        ),
-                        subtitle: UiText(
-                          option.subtitle,
-                          style: Theme.of(sheetContext).textTheme.bodySmall,
-                        ),
-                        onTap: () {
-                          setSheetState(() => selected = option.id);
-                          Navigator.of(sheetContext).pop(option.id);
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    if (!mounted || picked == null || picked == _coreMemoryProfile.value) {
-      return;
-    }
-    try {
-      await _service.setCoreMemoryProfile(picked);
-      if (!mounted) return;
-      _coreMemoryProfile.value = picked;
-      _memory.update(picked);
-      showTopSnackBar(
-        context,
-        const SnackBar(content: UiText('内存策略已保存，下次启动代理生效')),
-      );
-    } catch (error) {
-      if (mounted) _showError(error);
-    }
   }
 
   Future<void> _showHiddenSettings() async {
@@ -1477,213 +1346,22 @@ class _HomePageState extends State<HomePage>
   }
 
   Future<void> _showDebugLogSettings() async {
-    var enabled = _debugLoggingEnabled;
-
-    final action = await showSettingsSheet<String>(
-      context: context,
-      builder: (dialogContext) => ValueListenableBuilder<ProxyStatus>(
-        valueListenable: _proxyStatus,
-        builder: (_, status, child) => StatefulBuilder(
-          builder: (dialogContext, setDialogState) => DialogTypography(
-              child: SettingsSheetContent(
-            title: UiText('调试日志', style: pulseDialogTitleStyle(dialogContext)),
-            content: SizedBox(
-              width: 400,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: UiText('启用调试日志',
-                        style: Theme.of(dialogContext).textTheme.bodyMedium),
-                    value: enabled,
-                    onChanged: !_settingsEditable
-                        ? null
-                        : (value) async {
-                            try {
-                              await _service.setDebugLoggingEnabled(value);
-                              _settingsSavedNotice();
-                              if (!mounted) return;
-                              setState(() => _debugLoggingEnabled = value);
-                              setDialogState(() => enabled = value);
-                            } catch (error) {
-                              if (!mounted) return;
-                              _showError(error);
-                            }
-                          },
-                  ),
-                  const Divider(height: 20),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.settings_applications_outlined,
-                        size: 20),
-                    title: Text('Mclash.log',
-                        style: Theme.of(dialogContext).textTheme.bodyMedium),
-                    subtitle: UiText('服务启动、停止和控制日志',
-                        style: Theme.of(dialogContext).textTheme.bodySmall),
-                    onTap: () => Navigator.of(dialogContext).pop('Mclash.log'),
-                  ),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.memory_rounded, size: 20),
-                    title: Text('mihomo.log',
-                        style: Theme.of(dialogContext).textTheme.bodyMedium),
-                    subtitle: UiText('mihomo 内核运行日志',
-                        style: Theme.of(dialogContext).textTheme.bodySmall),
-                    onTap: () => Navigator.of(dialogContext).pop('mihomo.log'),
-                  ),
-                  if (!(_status == ProxyStatus.running
-                      ? _rootRunning
-                      : _rootSelected))
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading:
-                          const Icon(Icons.swap_vert_circle_outlined, size: 20),
-                      title: Text('hev.log',
-                          style: Theme.of(dialogContext).textTheme.bodyMedium),
-                      subtitle: UiText('IPv4/IPv6 TUN 转发日志',
-                          style: Theme.of(dialogContext).textTheme.bodySmall),
-                      onTap: () => Navigator.of(dialogContext).pop('hev.log'),
-                    )
-                  else
-                    ListTile(
-                      contentPadding: EdgeInsets.zero,
-                      leading: const Icon(Icons.memory_rounded, size: 20),
-                      title: const Text('supervisor.log'),
-                      subtitle: const UiText('Root 代理守护进程日志'),
-                      onTap: () =>
-                          Navigator.of(dialogContext).pop('supervisor.log'),
-                    ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                    textStyle: Theme.of(dialogContext)
-                        .textTheme
-                        .bodyMedium
-                        ?.copyWith(fontSize: 14)),
-                onPressed: !_settingsEditable
-                    ? null
-                    : () => Navigator.of(dialogContext).pop('clear'),
-                icon: const Icon(Icons.delete_outline, size: 20),
-                label: const UiText('清除'),
-              ),
-            ],
-          )),
+    final isRoot =
+        _status == ProxyStatus.running ? _rootRunning : _rootSelected;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => DebugLogsPage(
+          proxyStatus: _proxyStatus,
+          rootMode: isRoot,
+          initialLogLevel: _coreLogLevel,
+          service: _service,
+          onLogLevelChanged: (level) {
+            if (!mounted) return;
+            setState(() => _coreLogLevel = level);
+          },
         ),
       ),
     );
-
-    if (!mounted) return;
-    if (action == 'clear') {
-      await _confirmClearDebugLogs();
-    } else if (action != null) {
-      await _showDebugLog(action);
-    }
-  }
-
-  Future<void> _confirmClearDebugLogs() async {
-    final confirmed = await showSettingsSheet<bool>(
-          context: context,
-          builder: (dialogContext) => DialogTypography(
-              child: SettingsSheetContent(
-            title:
-                UiText('清除调试日志', style: pulseDialogTitleStyle(dialogContext)),
-            content: const UiText(
-              '将清空 App 启动日志、mihomo 日志和最近一次启动错误。'
-              '此操作不会删除配置文件。',
-              style: TextStyle(fontSize: 14, height: 1.45),
-            ),
-            actions: [
-              TextButton(
-                style: TextButton.styleFrom(
-                    textStyle: Theme.of(dialogContext)
-                        .textTheme
-                        .bodyMedium
-                        ?.copyWith(fontSize: 14)),
-                onPressed: () => Navigator.of(dialogContext).pop(false),
-                child: const UiText('取消'),
-              ),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                    textStyle: Theme.of(dialogContext)
-                        .textTheme
-                        .bodyMedium
-                        ?.copyWith(fontSize: 14)),
-                onPressed: () => Navigator.of(dialogContext).pop(true),
-                child: const UiText('清除'),
-              ),
-            ],
-          )),
-        ) ??
-        false;
-
-    if (!confirmed ||
-        !const [ProxyStatus.stopped, ProxyStatus.running]
-            .contains(await _service.getProxyStatus())) {
-      return;
-    }
-
-    try {
-      await _service.clearDebugLogs();
-      if (!mounted) return;
-      showTopSnackBar(context, const SnackBar(content: UiText('调试日志已清除')));
-    } catch (error) {
-      if (!mounted) return;
-      _showError(error);
-    }
-  }
-
-  Future<void> _showDebugLog(String name) async {
-    try {
-      final log = await _service.getDebugLog(name);
-      if (!mounted) return;
-
-      await showSettingsSheet<void>(
-        context: context,
-        builder: (dialogContext) => DialogTypography(
-            child: SettingsSheetContent(
-          title: Text(name, style: pulseDialogTitleStyle(dialogContext)),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 520),
-              child: SingleChildScrollView(
-                child: SelectableText(
-                  log,
-                  style: Theme.of(dialogContext).textTheme.bodySmall?.copyWith(
-                      fontFamily: 'monospace', fontSize: 12, height: 1.5),
-                ),
-              ),
-            ),
-          ),
-          actions: [
-            TextButton.icon(
-              style: TextButton.styleFrom(
-                  textStyle: Theme.of(dialogContext)
-                      .textTheme
-                      .bodyMedium
-                      ?.copyWith(fontSize: 14)),
-              onPressed: () async {
-                await Clipboard.setData(ClipboardData(text: log));
-                if (!dialogContext.mounted) return;
-                showTopSnackBar(
-                  dialogContext,
-                  const SnackBar(content: UiText('日志已复制')),
-                );
-              },
-              icon: const Icon(Icons.copy, size: 20),
-              label: const UiText('复制'),
-            ),
-          ],
-        )),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      _showError(error);
-    }
   }
 
   void _showError(Object error) {
@@ -1721,15 +1399,6 @@ class _HomePageState extends State<HomePage>
                       NetworkSharingDialog(proxyStatus: _proxyStatus),
                 )
             : null,
-        onCoreUpdate: _rootRunning
-            ? () async {
-                await showSettingsSheet<void>(
-                  context: context,
-                  builder: (_) => CoreUpdateDialog(proxyStatus: _proxyStatus),
-                );
-                await _refresh();
-              }
-            : null,
         onVpnSettings: _showVpnTunnelSettings,
         bypassLan: _rootSelected
             ? _androidProxySettings.bypassLan
@@ -1753,6 +1422,64 @@ class _HomePageState extends State<HomePage>
                 : (value) => _saveVpnTunnelSettings(ipv6Enabled: value)),
         onAppSelector: _openAppSelector,
         onNetworkTest: _openNetworkTest,
+        selectedCore: _coreDescriptors.any((d) => d.id == _activeCore)
+            ? _activeCore
+            : _coreDescriptors.first.id,
+        coreOptions: {
+          for (final d in _coreDescriptors) d.id: d.id,
+        },
+        onCoreSelected: _toggling || _status != ProxyStatus.stopped
+            ? null
+            : (core) async {
+                if (core == _activeCore) return;
+                try {
+                  final result = await _service.selectCore(core);
+                  if (!mounted) return;
+                  setState(() => _activeCore = core);
+                  final compat = CoreCompatibilityReport.fromMap(
+                    result['compatibility'] as Map<Object?, Object?>?,
+                  );
+                  final target = _coreDescriptors.firstWhere(
+                    (d) => d.id == core,
+                    orElse: () => CoreDescriptor(id: core),
+                  );
+                  final label = target.id;
+                  final warningText = target.isInstalledPrerelease
+                      ? '（预览版）'
+                      : (compat.warnings.isNotEmpty
+                          ? '（${compat.warnings.join('；')}）'
+                          : '');
+                  showTopSnackBar(
+                    context,
+                    SnackBar(content: UiText('已切换内核：$label$warningText')),
+                  );
+                  await _refresh();
+                } catch (error) {
+                  if (mounted) _showError(error);
+                }
+              },
+        onCoreManagement: () async {
+          await Navigator.of(context).push<void>(
+            MaterialPageRoute(
+              builder: (_) => CoreManagementPage(
+                proxyStatus: _proxyStatus,
+                initialDescriptors: _coreDescriptors,
+                onDescriptorsChanged: (descriptors) {
+                  if (mounted && descriptors.isNotEmpty) {
+                    setState(() => _coreDescriptors = descriptors);
+                  }
+                },
+              ),
+            ),
+          );
+          await _service.getCoreDescriptors().then((descriptors) {
+            if (mounted && descriptors.isNotEmpty) {
+              setState(() => _coreDescriptors = descriptors);
+            }
+          }).catchError((Object _) {});
+          await _refresh();
+        },
+        onDebugLogs: _showDebugLogSettings,
         onDeveloperSettings: _showDeveloperSettings,
         onAbout: _showAbout,
       );
@@ -1940,13 +1667,17 @@ class _SettingsPage extends StatelessWidget {
     required this.bootAutoStart,
     required this.onBootAutoStart,
     required this.onNetworkSharing,
-    required this.onCoreUpdate,
+    required this.selectedCore,
+    required this.coreOptions,
+    required this.onCoreSelected,
+    required this.onCoreManagement,
     required this.bypassLan,
     required this.ipv6,
     required this.onBypassLan,
     required this.onIpv6,
     required this.onAppSelector,
     required this.onNetworkTest,
+    required this.onDebugLogs,
     required this.onDeveloperSettings,
     required this.onAbout,
   });
@@ -1959,7 +1690,10 @@ class _SettingsPage extends StatelessWidget {
   final bool bootAutoStart;
   final ValueChanged<bool>? onBootAutoStart;
   final Future<void> Function()? onNetworkSharing;
-  final Future<void> Function()? onCoreUpdate;
+  final String selectedCore;
+  final Map<String, String> coreOptions;
+  final ValueChanged<String>? onCoreSelected;
+  final Future<void> Function() onCoreManagement;
   final bool bypassLan;
   final bool ipv6;
   final ValueChanged<bool>? onBypassLan;
@@ -1968,6 +1702,7 @@ class _SettingsPage extends StatelessWidget {
   final Future<void> Function() onVpnSettings;
   final Future<void> Function() onAppSelector;
   final Future<void> Function() onNetworkTest;
+  final Future<void> Function() onDebugLogs;
   final Future<void> Function() onDeveloperSettings;
   final Future<void> Function() onAbout;
 
@@ -2032,12 +1767,23 @@ class _SettingsPage extends StatelessWidget {
           ),
         if (requiresRoot) ...[
           switchRow('开机自启', bootAutoStart, onBootAutoStart),
+          SettingsDropdown<String>(
+            label: '切换内核',
+            value: selectedCore,
+            options: coreOptions,
+            onSelected: onCoreSelected,
+          ),
           SettingsCard(
-            icon: Icons.system_update_alt_rounded,
-            title: '更新内核',
-            onTap: onCoreUpdate,
+            icon: Icons.memory_rounded,
+            title: '内核管理',
+            onTap: onCoreManagement,
           ),
         ],
+        SettingsCard(
+          icon: Icons.article_outlined,
+          title: '调试日志',
+          onTap: onDebugLogs,
+        ),
       ]),
       const PulseSectionLabel('界面'),
       PulseSettingsGroup(children: [

@@ -27,6 +27,7 @@ internal object VpnDnsRuntime {
             ?: linkedMapOf()
         dns["enable"] = true
         dns["ipv6"] = ipv6
+        if (!ipv6) removeIpv6Hosts(config)
         if ((dns["nameserver"] as? List<*>)?.isNotEmpty() != true) {
             dns["nameserver"] = listOf("114.114.114.114", "223.5.5.5")
         }

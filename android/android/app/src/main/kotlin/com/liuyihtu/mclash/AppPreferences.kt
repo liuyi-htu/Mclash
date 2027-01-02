@@ -37,15 +37,31 @@ internal class AppPreferences(context: Context) {
 
     var debugLoggingEnabled: Boolean
         get() = preferences.getBoolean(KEY_DEBUG_LOGGING_ENABLED, false)
-        set(value) = preferences.edit().putBoolean(KEY_DEBUG_LOGGING_ENABLED, value).apply()
-
-    var coreMemoryProfile: String
-        get() = normalizeMemoryProfile(preferences.getString(KEY_CORE_MEMORY_PROFILE, MEMORY_PROFILE_LOW))
         set(value) {
-            val normalized = normalizeMemoryProfile(value)
-            check(preferences.edit().putString(KEY_CORE_MEMORY_PROFILE, normalized).commit()) {
-                "无法保存内存策略"
+            preferences.edit()
+                .putBoolean(KEY_DEBUG_LOGGING_ENABLED, value)
+                .putString(KEY_CORE_LOG_LEVEL, if (value) LOG_LEVEL_DEBUG else LOG_LEVEL_ERROR)
+                .apply()
+        }
+
+    var coreLogLevel: String
+        get() {
+            val saved = preferences.getString(KEY_CORE_LOG_LEVEL, null)
+            return if (saved != null) {
+                normalizeLogLevel(saved)
+            } else if (debugLoggingEnabled) {
+                LOG_LEVEL_DEBUG
+            } else {
+                LOG_LEVEL_ERROR
             }
+        }
+        set(value) {
+            val normalized = normalizeLogLevel(value)
+            val enableDebugFiles = normalized != LOG_LEVEL_SILENT && normalized != LOG_LEVEL_ERROR
+            preferences.edit()
+                .putString(KEY_CORE_LOG_LEVEL, normalized)
+                .putBoolean(KEY_DEBUG_LOGGING_ENABLED, enableDebugFiles)
+                .apply()
         }
 
     var hideFromRecents: Boolean
@@ -179,18 +195,23 @@ internal class AppPreferences(context: Context) {
         private const val KEY_ACTIVE_CONFIG_ID = "active_config_id"
         private const val KEY_APP_PROXY_MODE = "app_proxy_mode"
         private const val KEY_SELECTED_PACKAGES = "selected_packages"
-        const val MEMORY_PROFILE_LOW = "low"
-        const val MEMORY_PROFILE_BALANCED = "balanced"
-        const val MEMORY_PROFILE_PERFORMANCE = "performance"
+        const val LOG_LEVEL_SILENT = "silent"
+        const val LOG_LEVEL_ERROR = "error"
+        const val LOG_LEVEL_WARNING = "warning"
+        const val LOG_LEVEL_INFO = "info"
+        const val LOG_LEVEL_DEBUG = "debug"
+        val LOG_LEVELS = setOf(LOG_LEVEL_SILENT, LOG_LEVEL_ERROR, LOG_LEVEL_WARNING, LOG_LEVEL_INFO, LOG_LEVEL_DEBUG)
 
-        fun normalizeMemoryProfile(value: String?): String = when (value?.trim()?.lowercase()) {
-            MEMORY_PROFILE_BALANCED -> MEMORY_PROFILE_BALANCED
-            MEMORY_PROFILE_PERFORMANCE -> MEMORY_PROFILE_PERFORMANCE
-            else -> MEMORY_PROFILE_LOW
+        fun normalizeLogLevel(value: String?): String = when (value?.trim()?.lowercase()) {
+            LOG_LEVEL_SILENT -> LOG_LEVEL_SILENT
+            LOG_LEVEL_WARNING, "warn" -> LOG_LEVEL_WARNING
+            LOG_LEVEL_INFO -> LOG_LEVEL_INFO
+            LOG_LEVEL_DEBUG -> LOG_LEVEL_DEBUG
+            else -> LOG_LEVEL_ERROR
         }
 
         private const val KEY_DEBUG_LOGGING_ENABLED = "debug_logging_enabled"
-        private const val KEY_CORE_MEMORY_PROFILE = "core_memory_profile"
+        private const val KEY_CORE_LOG_LEVEL = "core_log_level"
         private const val KEY_DELAY_TEST_URL = "delay_test_url"
         private const val KEY_DELAY_RESULTS_JSON = "delay_results_json"
         private const val KEY_VPN_MTU = "vpn_mtu"

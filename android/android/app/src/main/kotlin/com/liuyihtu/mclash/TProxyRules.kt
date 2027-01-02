@@ -45,6 +45,11 @@ internal object TProxyRules {
             }
             // Root data traffic is direct, including transparent reply sockets.
             // A socket routing mark alone does not cover every listener response.
+            if (!ipv6) {
+                // Block the core's marked Internet sockets before the capture bypass.
+                // Keep loopback and leave unrelated UID 0 services alone.
+                appendLine("ip6tables -w 5 -t filter -A $V6 ! -o lo -m mark --mark $BYPASS -j REJECT")
+            }
             for ((tool, table, chain) in listOf(
                 Triple("iptables", "mangle", OUT), Triple("iptables", "nat", DNS),
                 Triple("ip6tables", "filter", V6),
@@ -109,8 +114,8 @@ internal object TProxyRules {
         val owner = uid?.let { " -m owner --uid-owner $it" }.orEmpty()
         for (protocol in listOf("tcp", "udp")) {
             appendLine("iptables -w 5 -t mangle -A $OUT -p $protocol$owner -j MARK --set-xmark $CAPTURE")
-            if (!ipv6) appendLine("ip6tables -w 5 -t filter -A $V6 -p $protocol$owner -j REJECT")
         }
+        if (!ipv6) appendLine("ip6tables -w 5 -t filter -A $V6$owner -j REJECT")
     }
 
     /** Rollback works for a partially installed transaction as well as a normal stop. */

@@ -13,16 +13,24 @@ internal object RootSupervisor {
         tun: Boolean,
         ipv6: Boolean,
         connection: CoreConnectionSettings = CoreConnectionSettings(),
-        memoryProfile: String = AppPreferences.MEMORY_PROFILE_LOW,
+        supportsControlApi: Boolean = true,
     ): String {
         val home = RootShell.quote(directory.absolutePath)
-        val (gogc, memLimit) = MihomoProcess.memoryProfileEnv(memoryProfile)
+        val controllerCheck = if (supportsControlApi) {
+            " && awk '\$2 ~ /:${connection.port.toString(16).uppercase().padStart(4, '0')}\$/ && \$4 == \"0A\" {found=1} END {exit !found}' /proc/net/tcp /proc/net/tcp6"
+        } else {
+            ""
+        }
         return """
             #!/system/bin/sh
             set -eu
             umask 077
             cd $home
             [ "${'$'}(id -u)" = 0 ] || exit 1
+            daemon_log() {
+                printf '%s %-5s %s\n' "${'$'}(date '+%Y-%m-%d %H:%M:%S')" "${'$'}1" "${'$'}2" || true
+                return 0
+            }
             ${RootProcessIdentity.functions()}
             # Break the Android UID process-group/freezer dependency before any fork.
             # Root managers differ in cgroup version and mount point. Fail closed if
@@ -31,10 +39,10 @@ internal object RootSupervisor {
                 for tasks in /sys/fs/cgroup/cgroup.procs /dev/freezer/cgroup.procs /dev/freezer/tasks /sys/fs/cgroup/freezer/tasks /acct/cgroup.procs; do
                     [ ! -w "${'$'}tasks" ] || { echo ${'$'}${'$'} > "${'$'}tasks"; } 2>/dev/null || true
                 done
-                ! grep -qE '/uid_$appUid(/|${'$'})' /proc/self/cgroup || { echo '无法脱离应用进程组，拒绝后台启动'; exit 1; }
+                ! grep -qE '/uid_$appUid(/|${'$'})' /proc/self/cgroup || { daemon_log error 'failed to detach from app cgroup'; exit 1; }
             fi
             cleanup_rules=${'$'}(cat ./cleanup.sh)
-            mkdir ./daemon.lock || { echo 'Root supervisor lock is held'; exit 1; }
+            mkdir ./daemon.lock || { daemon_log error 'daemon lock already held'; exit 1; }
             core_pid=''; core_stamp=''; sharing_pid=''; logger_pid=''
             control_pending=0; stop_requested=0; phase_ready=0; control_busy=1; cleaned=0
             publish() {
@@ -74,6 +82,7 @@ internal object RootSupervisor {
                     stop_child "${'$'}sharing_pid" "${'$'}sharing_stamp" ./sharing-watch.sh 1
                     sharing_pid=''
                 fi
+                return 0
             }
             apply_sharing() {
                 stop_sharing
@@ -85,7 +94,12 @@ internal object RootSupervisor {
                     sharing_pid=${'$'}!; sharing_stamp=${'$'}(proc_stamp "${'$'}sharing_pid")
                     printf '%s %s\n' "${'$'}sharing_pid" "${'$'}sharing_stamp" > ./sharing.identity.tmp
                     mv ./sharing.identity.tmp ./sharing.identity
+                    daemon_log info 'hotspot sharing enabled'
                 fi
+                # A queued USR1 can interrupt the final log command while the
+                # first control is still busy. Only the actual policy command
+                # above is allowed to report failure, not the trap/wait status.
+                return 0
             }
             cleanup_routes() {
                 cleaned=0
@@ -125,17 +139,24 @@ internal object RootSupervisor {
                         stop_requested=0
                         stop_sharing
                         publish stopping
-                        if cleanup_routes; then exit 0; fi
+                        daemon_log info 'stop requested, cleaning up rules'
+                        if cleanup_routes; then
+                            daemon_log info 'rules cleaned, daemon exiting'
+                            exit 0
+                        fi
+                        daemon_log error 'failed to clean up routing rules'
                         publish cleanup_failed
                         core_alive || exit 1
                     else
-                        apply_sharing || { echo '共享策略应用失败'; exit 1; }
+                        apply_sharing || { daemon_log error 'failed to apply hotspot sharing policy'; exit 1; }
+                        daemon_log info 'hotspot sharing updated'
                     fi
                 done
                 control_busy=0
                 # A signal during the last loop test may have queued work while
                 # busy. Drain it before returning; idle signals dispatch directly.
                 if [ "${'$'}control_pending" = 1 ] || [ "${'$'}stop_requested" = 1 ]; then dispatch_controls; fi
+                return 0
             }
             request_stop() {
                 [ "${'$'}phase_ready" = 1 ] || exit 0
@@ -152,7 +173,8 @@ internal object RootSupervisor {
             mv ./supervisor.pid.tmp ./supervisor.pid
             mv ./supervisor.stamp.tmp ./supervisor.stamp
             publish starting
-            ${if (tun) "! ip link show dev mclash0 >/dev/null 2>&1 || { echo 'mclash0 接口已占用'; exit 1; }" else ""}
+            daemon_log info 'daemon started (mode=${if (tun) "tun" else "tproxy"}, ipv6=$ipv6)'
+            ${if (tun) "! ip link show dev mclash0 >/dev/null 2>&1 || { daemon_log error 'tun interface mclash0 is already in use'; exit 1; }" else ""}
             rm -f ./log.pipe
             mkfifo ./log.pipe
             /system/bin/sh ./log-writer.sh < ./log.pipe &
@@ -160,32 +182,34 @@ internal object RootSupervisor {
             printf '%s %s\n' "${'$'}logger_pid" "${'$'}logger_stamp" > ./logger.identity.tmp
             mv ./logger.identity.tmp ./logger.identity
             umask 022
-            GOGC=$gogc GOMEMLIMIT=$memLimit ${RootShell.quote(core.absolutePath)} -d $home -f ${RootShell.quote(File(directory, "runtime.yaml").absolutePath)} > ./log.pipe 2>&1 &
+            ${RootShell.quote(core.absolutePath)} -d $home -f ${RootShell.quote(File(directory, "runtime.yaml").absolutePath)} > ./log.pipe 2>&1 &
             core_pid=${'$'}!; core_stamp=${'$'}(proc_stamp "${'$'}core_pid")
             umask 077
+            daemon_log info "core process launched (pid=${'$'}core_pid)"
             echo "${'$'}core_pid" > ./core.pid
             echo "${'$'}core_stamp" > ./core.stamp
             chown $appUid:$appUid ./core.pid ./core.stamp
             owner_alive() { return 0; }
             core_alive() { same_process "${'$'}core_pid" "${'$'}core_stamp"; }
             listener_ready() {
-                ${if (tun) "ip link show dev mclash0 >/dev/null 2>&1" else "awk '${'$'}2 ~ /:${connection.mixedPort.toString(16).uppercase().padStart(4, '0')}${'$'}/ && ${'$'}4 == \"0A\" {found=1} END {exit !found}' /proc/net/tcp /proc/net/tcp6"} &&
-                awk '${'$'}2 ~ /:${connection.port.toString(16).uppercase().padStart(4, '0')}${'$'}/ && ${'$'}4 == "0A" {found=1} END {exit !found}' /proc/net/tcp /proc/net/tcp6
+                ${if (tun) "ip link show dev mclash0 >/dev/null 2>&1" else "awk '${'$'}2 ~ /:${connection.mixedPort.toString(16).uppercase().padStart(4, '0')}${'$'}/ && ${'$'}4 == \"0A\" {found=1} END {exit !found}' /proc/net/tcp /proc/net/tcp6"}$controllerCheck
             }
             n=0
             while ! listener_ready; do
-                core_alive || { echo '启动期间内核退出'; exit 1; }
-                [ "${'$'}n" -lt 900 ] || { echo '等待内核监听超时'; exit 1; }
+                core_alive || { daemon_log error 'core exited during startup'; exit 1; }
+                [ "${'$'}n" -lt 900 ] || { daemon_log error 'timed out waiting for core listener'; exit 1; }
                 sleep 0.1; n=${'$'}((n + 1))
             done
+            daemon_log info 'core listener ready (${if (tun) "dev=mclash0" else "port=${connection.mixedPort}"})'
             echo ready > ./ports-ready
-            ${if (ipv6 && !tun) RootCoreProcess.ipv6ListenerCheck() else ""}
+            ${if (ipv6) RootCoreProcess.ipv6ListenerCheck(tun) else ""}
             ${if (tun) "echo 0 > /proc/sys/net/ipv4/conf/mclash0/rp_filter" else ""}
             timeout 30 /system/bin/sh ./install.sh
+            daemon_log info 'routing rules applied'
             apply_sharing
             phase_ready=1
             publish ready
-            echo 'TPROXY_READY'
+            daemon_log info 'daemon ready'
             control_busy=0
             dispatch_controls
             while :; do
@@ -193,7 +217,7 @@ internal object RootSupervisor {
                 # by traps, even if they arrive immediately before entering wait.
                 if wait "${'$'}core_pid"; then core_exit=0; else core_exit=${'$'}?; fi
                 if ! core_alive; then
-                    echo "Mihomo exited: ${'$'}core_exit"
+                    daemon_log error "core exited (code=${'$'}core_exit)"
                     exit "${'$'}core_exit"
                 fi
                 dispatch_controls
@@ -235,9 +259,58 @@ internal object RootSupervisor {
         IFS= read -r owner_stamp < ./supervisor.stamp
         while IFS= read -r event <&3; do
             same_process "${'$'}owner_pid" "${'$'}owner_stamp" || exit 0
-            timeout -s KILL 20 /system/bin/sh ./hotspot-monitor.sh || echo '共享监控更新失败，将在下次事件或兜底检查重试'
+            timeout -s KILL 20 /system/bin/sh ./hotspot-monitor.sh || printf '%s %-5s %s\n' "${'$'}(date '+%Y-%m-%d %H:%M:%S')" warn 'hotspot sharing update failed, will retry'
+            case "${'$'}event" in
+                fallback|*mclash0*) ;;
+                *default*|*Deleted*|*REPLACE*|*link*)
+                    [ ! -f ./network-recover.sh ] || timeout -s KILL 10 /system/bin/sh ./network-recover.sh || true
+                    ;;
+            esac
         done
     """.trimIndent() + "\n"
+
+    /** Event-driven recovery after upstream route/link changes (flushes DNS + closes stale conns). */
+    fun networkRecoverScript(
+        tun: Boolean,
+        connection: CoreConnectionSettings = CoreConnectionSettings(),
+        supportsControlApi: Boolean = true,
+    ): String {
+        val host = connection.host
+        val port = connection.port
+        val escapedSecret = RootShell.quote(connection.secret)
+        val escapedHost = RootShell.quote(if (host.contains(':')) "[$host]" else host)
+        val apiFlushBlock = if (!supportsControlApi) "" else """
+            if command -v toybox >/dev/null 2>&1; then
+                secret=${escapedSecret}
+                host=${escapedHost}
+                send_req() {
+                    method=${'$'}1; path=${'$'}2
+                    if [ -n "${'$'}secret" ]; then
+                        printf '%s %s HTTP/1.0\r\nHost: %s\r\nAuthorization: Bearer %s\r\n\r\n' "${'$'}method" "${'$'}path" "${'$'}host" "${'$'}secret"
+                    else
+                        printf '%s %s HTTP/1.0\r\nHost: %s\r\n\r\n' "${'$'}method" "${'$'}path" "${'$'}host"
+                    fi | timeout -s KILL 3 toybox nc -w 2 ${RootShell.quote(host)} $port >/dev/null 2>&1 || true
+                }
+                send_req POST /cache/dns/flush
+                send_req DELETE /connections
+            fi"""
+        return """
+            #!/system/bin/sh
+            set -u
+            umask 077
+            sig=${'$'}(
+                { ip -4 route show table all 2>/dev/null; ip -6 route show table all 2>/dev/null; } |
+                    grep '^default ' | grep -v 'mclash0' | sort -u
+            )
+            if [ -f ./upstream.sig ] && [ "${'$'}(cat ./upstream.sig 2>/dev/null)" = "${'$'}sig" ]; then
+                exit 0
+            fi
+            printf '%s\n' "${'$'}sig" > ./upstream.sig.tmp && mv -f ./upstream.sig.tmp ./upstream.sig
+            ${if (tun) "[ ! -w /proc/sys/net/ipv4/conf/mclash0/rp_filter ] || echo 0 > /proc/sys/net/ipv4/conf/mclash0/rp_filter 2>/dev/null || true" else ""}
+$apiFlushBlock
+            exit 0
+        """.trimIndent() + "\n"
+    }
 
     fun orphanHelper(directory: File, role: String): String {
         require(role in setOf("sharing", "logger"))
@@ -258,7 +331,7 @@ internal object RootSupervisor {
             if [ "${'$'}role" = sharing ]; then
                 IFS= read -r stat_line < /proc/"${'$'}pid"/stat
                 stat_tail=${'$'}{stat_line##*) }; set -- ${'$'}stat_tail
-                [ "${'$'}4" = "${'$'}pid" ] || { echo '共享监控会话身份不符'; exit 1; }
+                [ "${'$'}4" = "${'$'}pid" ] || { printf '%s %-5s %s\n' "${'$'}(date '+%Y-%m-%d %H:%M:%S')" error 'sharing monitor session identity mismatch'; exit 1; }
                 target=-${'$'}pid
             fi
             kill -TERM "${'$'}target" 2>/dev/null || true
@@ -267,7 +340,7 @@ internal object RootSupervisor {
             ! same_process "${'$'}pid" "${'$'}stamp" || kill -KILL "${'$'}target" 2>/dev/null || true
             n=0
             while same_process "${'$'}pid" "${'$'}stamp" && [ "${'$'}n" -lt 20 ]; do sleep .1; n=${'$'}((n + 1)); done
-            ! same_process "${'$'}pid" "${'$'}stamp" || { echo '无法停止残留监控进程'; exit 1; }
+            ! same_process "${'$'}pid" "${'$'}stamp" || { printf '%s %-5s %s\n' "${'$'}(date '+%Y-%m-%d %H:%M:%S')" error 'failed to stop stale monitor process'; exit 1; }
         done
     """.trimIndent() + "\n"
 
@@ -279,7 +352,7 @@ internal object RootSupervisor {
         LC_ALL=C; export LC_ALL
         bytes=0
         while IFS= read -r line || [ -n "${'$'}line" ]; do
-            printf '%s\n' "${'$'}line" >> ./mihomo.log
+            printf '%s\n' "${'$'}line" >> ./core.log
             bytes=${'$'}((bytes + ${'$'}{#line} + 1))
             if [ "${'$'}bytes" -gt ${DebugLogLimits.MAX_BYTES} ]; then
                 /system/bin/sh ./log-maintenance.sh

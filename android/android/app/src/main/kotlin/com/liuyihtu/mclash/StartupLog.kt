@@ -20,20 +20,21 @@ internal object StartupLog {
             if (!enabled(context)) return@runCatching
             val target = file(context)
             target.parentFile?.mkdirs()
-            target.writeText("${timestamp()} debug log reset\n", Charsets.UTF_8)
-        }.onFailure { Log.w("Mclash", "无法重置启动日志", it) }
+            target.writeText("${timestamp()} info  log reset\n", Charsets.UTF_8)
+        }.onFailure { Log.w("Mclash", "failed to reset app log", it) }
     }
 
     @Synchronized
-    fun append(context: Context, message: String) {
+    fun append(context: Context, message: String, level: String = "info") {
         // Diagnostics must not abort startup rollback or native resource cleanup.
         runCatching {
             if (!enabled(context)) return@runCatching
             val target = file(context)
             target.parentFile?.mkdirs()
-            target.appendText("${timestamp()} ${redactSensitiveText(message)}\n", Charsets.UTF_8)
+            val normalizedLevel = level.lowercase(Locale.US).padEnd(5)
+            target.appendText("${timestamp()} $normalizedLevel ${redactSensitiveText(message)}\n", Charsets.UTF_8)
             DebugLogLimits.trim(target)
-        }.onFailure { Log.w("Mclash", "无法写入启动日志", it) }
+        }.onFailure { Log.w("Mclash", "failed to append app log", it) }
     }
 
     /** Records critical abnormal-exit events even when verbose debug logging is off. */
@@ -42,17 +43,17 @@ internal object StartupLog {
         runCatching {
             val target = file(context)
             target.parentFile?.mkdirs()
-            target.appendText("${timestamp()} [CRITICAL] ${redactSensitiveText(message)}\n", Charsets.UTF_8)
+            target.appendText("${timestamp()} error ${redactSensitiveText(message)}\n", Charsets.UTF_8)
             DebugLogLimits.trim(target)
-        }.onFailure { Log.w("Mclash", "无法写入异常日志", it) }
+        }.onFailure { Log.w("Mclash", "failed to append critical app log", it) }
     }
 
     @Synchronized
     fun read(context: Context, maxLines: Int = 250): String {
         val target = file(context)
-        if (!target.isFile) return "尚未生成 App 调试日志"
+        if (!target.isFile) return "app.log not generated yet"
         return redactSensitiveText(readTailLines(target, maxLines))
-            .ifBlank { "App 调试日志为空" }
+            .ifBlank { "app.log is empty" }
     }
 
     @Synchronized

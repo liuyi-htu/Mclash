@@ -35,7 +35,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
           cache-dependency-path: windows/windows-service/go.sum
 
-      - name: Check and test Flutter client
+      - name: Check Flutter client
         shell: powershell
         working-directory: windows/mclash
         run: |
@@ -43,11 +43,9 @@ jobs:
           Copy-Item -LiteralPath "../../assets/default-config.yaml" -Destination "assets/default-config.yaml" -Force
           flutter pub get
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dart format --output=none --set-exit-if-changed lib test
+          dart format --output=none --set-exit-if-changed lib
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           flutter analyze
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          flutter test
 
       - name: Check Windows packaging script syntax
         shell: powershell
@@ -61,17 +59,16 @@ jobs:
             exit 1
           }
 
-      - name: Check and test Windows service
+      - name: Check Windows service
         shell: powershell
         working-directory: windows/windows-service
         run: |
           $unformatted = @(gofmt -l .)
           if ($unformatted.Count -gt 0) {
-            $unformatted | ForEach-Object { Write-Error "Go file is not formatted: $_" }
-            exit 1
+            throw "Go files are not formatted: $($unformatted -join ', ')"
           }
           go mod tidy -diff
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           go vet ./...
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test ./...
+          go build -o (Join-Path $env:RUNNER_TEMP "MclashService-check.exe") .

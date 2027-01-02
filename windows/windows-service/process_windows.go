@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -18,50 +17,12 @@ func debugLoggingEnabled(paths appPaths) bool {
 	return readSettings(paths)["debugLoggingEnabled"] == true
 }
 
-const (
-	mihomoGOGC              = "30"
-	mihomoGOMEMLIMIT        = "64MiB"
-	configValidationTimeout = 60 * time.Second
-)
-
-func memoryProfileEnv(profile string) (string, string) {
-	switch strings.ToLower(strings.TrimSpace(profile)) {
-	case "balanced":
-		return "50", "128MiB"
-	case "performance":
-		return "100", "256MiB"
-	default:
-		return mihomoGOGC, mihomoGOMEMLIMIT
-	}
-}
-
-func withMemoryProfileEnv(base []string, profile string) []string {
-	gogc, limit := memoryProfileEnv(profile)
-	env := make([]string, 0, len(base)+2)
-	for _, item := range base {
-		key, _, hasEq := strings.Cut(item, "=")
-		if hasEq && (strings.EqualFold(key, "GOGC") || strings.EqualFold(key, "GOMEMLIMIT")) {
-			continue
-		}
-		env = append(env, item)
-	}
-	return append(env, "GOGC="+gogc, "GOMEMLIMIT="+limit)
-}
-
-func withLowMemoryEnv(base []string) []string {
-	return withMemoryProfileEnv(base, "low")
-}
-
-func coreMemoryProfile(paths appPaths) string {
-	profile, _ := readSettings(paths)["coreMemoryProfile"].(string)
-	return profile
-}
+const configValidationTimeout = 60 * time.Second
 
 func startCoreProcess(paths appPaths, executable, logPath, workingDir string, args []string) (*mihomoProcess, error) {
 	logWriter := &debugLogWriter{paths: paths, path: logPath}
 	cmd := exec.Command(executable, args...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = workingDir, logWriter, logWriter
-	cmd.Env = withMemoryProfileEnv(os.Environ(), coreMemoryProfile(paths))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		return nil, err
@@ -146,7 +107,11 @@ type mihomoProcess struct {
 }
 
 func validateMihomoConfig(paths appPaths) error {
-	if err := validateRegularNonEmpty(paths.MihomoExe, ".exe"); err != nil {
+	coreExe := activeCoreExe(paths)
+	if coreExe == "" {
+		return fmt.Errorf("尚未安装任何内核，请先在「内核管理」中下载 mihomo 或 mclash")
+	}
+	if err := validateRegularNonEmpty(coreExe, ".exe"); err != nil {
 		return err
 	}
 	if err := validateRegularNonEmpty(paths.Config, ".yaml"); err != nil {
@@ -157,9 +122,8 @@ func validateMihomoConfig(paths appPaths) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), configValidationTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, paths.MihomoExe, "-t", "-d", paths.DataDir, "-f", paths.Config)
+	cmd := exec.CommandContext(ctx, coreExe, "-t", "-d", paths.DataDir, "-f", paths.Config)
 	cmd.Dir = paths.DataDir
-	cmd.Env = withMemoryProfileEnv(os.Environ(), coreMemoryProfile(paths))
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -167,15 +131,19 @@ func validateMihomoConfig(paths appPaths) error {
 			if cmd.Process != nil {
 				_ = cmd.Process.Kill()
 			}
-			return fmt.Errorf("mihomo configuration check timed out after %d seconds", int(configValidationTimeout.Seconds()))
+			return fmt.Errorf("configuration check timed out after %d seconds", int(configValidationTimeout.Seconds()))
 		}
-		return fmt.Errorf("mihomo configuration check failed: %w: %s", err, redactSensitiveLog(string(output)))
+		return fmt.Errorf("configuration check failed: %w: %s", err, redactSensitiveLog(string(output)))
 	}
 	return nil
 }
 
 func startMihomo(paths appPaths) (*mihomoProcess, error) {
-	return startCoreProcess(paths, paths.MihomoExe, paths.MihomoLog, paths.DataDir, []string{"-d", paths.DataDir, "-f", paths.Config})
+	coreExe := activeCoreExe(paths)
+	if coreExe == "" {
+		return nil, fmt.Errorf("尚未安装任何内核，请先在「内核管理」中下载 mihomo 或 mclash")
+	}
+	return startCoreProcess(paths, coreExe, paths.MihomoLog, paths.DataDir, []string{"-d", paths.DataDir, "-f", paths.Config})
 }
 
 func (p *mihomoProcess) pid() int {

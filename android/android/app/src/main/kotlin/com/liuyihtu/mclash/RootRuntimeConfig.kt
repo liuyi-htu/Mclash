@@ -16,7 +16,7 @@ internal object RootRuntimeConfig {
     const val DEFAULT_TUN_STACK = "mips"
     val TUN_STACKS = setOf("mixed", "system", "gvisor", "mips")
 
-    fun build(source: String, debug: Boolean, mode: String? = null, ipv6: Boolean = false, tun: Boolean = false, tunStack: String = DEFAULT_TUN_STACK, connection: CoreConnectionSettings = CoreConnectionSettings()): String {
+    fun build(source: String, debug: Boolean, mode: String? = null, ipv6: Boolean = false, tun: Boolean = false, tunStack: String = DEFAULT_TUN_STACK, connection: CoreConnectionSettings = CoreConnectionSettings(), logLevel: String = if (debug) AppPreferences.LOG_LEVEL_DEBUG else AppPreferences.LOG_LEVEL_ERROR): String {
         connection.validate(root = true)
         require(tunStack in TUN_STACKS) { "TUN 协议栈无效" }
         val loader = Yaml(SafeConstructor(LoaderOptions().apply {
@@ -43,6 +43,7 @@ internal object RootRuntimeConfig {
         // PREROUTING REDIRECT targets the hotspot interface's local address.
         dns["listen"] = if (ipv6) "[::]:$DNS_PORT" else "0.0.0.0:$DNS_PORT"
         dns["ipv6"] = ipv6
+        if (!ipv6) removeIpv6Hosts(config)
         // Real addresses avoid depending on a VPN interface's fake-IP route.
         dns["enhanced-mode"] = "redir-host"
         if ((dns["nameserver"] as? List<*>).isNullOrEmpty()) {
@@ -59,12 +60,12 @@ internal object RootRuntimeConfig {
             "bind-address" to "127.0.0.1",
             "ipv6" to ipv6,
             "routing-mark" to BYPASS_MARK,
-            "log-level" to if (debug) "debug" else "error",
+            "log-level" to AppPreferences.normalizeLogLevel(logLevel),
             "external-controller" to connection.controller,
             "secret" to connection.secret,
             "external-ui" to "dashboard",
         )
-        if (ipv6 && !tun) {
+        if (ipv6) {
             val proxies = (config["proxies"] as? List<*>)?.toMutableList() ?: mutableListOf()
             val names = (proxies + ((config["proxy-groups"] as? List<*>) ?: emptyList<Any>()))
                 .mapNotNull { (it as? Map<*, *>)?.get("name") }.toSet()
@@ -97,17 +98,23 @@ internal object RootRuntimeConfig {
             }
             proxies.add(mapOf("name" to dnsProxy, "type" to "dns"))
             config["proxies"] = proxies
-            injected["listeners"] = listOf(mapOf(
-                "name" to "mclash-tproxy-ipv6", "type" to "tproxy",
-                "listen" to "::1", "port" to TPROXY_PORT, "udp" to true,
-            ), mapOf(
+            val listeners = mutableListOf<Map<String, Any>>()
+            if (!tun) {
+                listeners.add(mapOf(
+                    "name" to "mclash-tproxy-ipv6", "type" to "tproxy",
+                    "listen" to "::1", "port" to TPROXY_PORT, "udp" to true,
+                ))
+            }
+            // Android kernels commonly omit ip6table_nat; keep the loopback IPv6 DNS TProxy
+            // listener in TUN mode too so hotspot queries to the phone's own IPv6 address work.
+            listeners.add(mapOf(
                 "name" to "mclash-dns-ipv6", "type" to "tproxy", "listen" to "::1",
                 "port" to IPV6_DNS_TPROXY_PORT, "udp" to true, "proxy" to dnsProxy,
             ))
+            injected["listeners"] = listeners
         }
         if (tun) {
             injected.remove("tproxy-port")
-            injected.remove("listeners")
             injected["tun"] = mapOf(
                 "enable" to true, "device" to "mclash0", "stack" to tunStack,
                 "auto-route" to false, "auto-detect-interface" to true,

@@ -9,24 +9,6 @@ import java.util.concurrent.TimeUnit
 /** Runs the official prebuilt mihomo Android executable shipped in jniLibs. */
 internal object MihomoProcess {
     private const val START_TIMEOUT_MS = 90_000L
-    internal const val LOW_MEMORY_GOGC = "30"
-    internal const val LOW_MEMORY_GOMEMLIMIT = "64MiB"
-
-    internal fun memoryProfileEnv(profile: String): Pair<String, String> =
-        when (AppPreferences.normalizeMemoryProfile(profile)) {
-            AppPreferences.MEMORY_PROFILE_BALANCED -> "50" to "128MiB"
-            AppPreferences.MEMORY_PROFILE_PERFORMANCE -> "100" to "256MiB"
-            else -> LOW_MEMORY_GOGC to LOW_MEMORY_GOMEMLIMIT
-        }
-
-    internal fun applyMemoryProfileEnv(env: MutableMap<String, String>, profile: String) {
-        val (gogc, limit) = memoryProfileEnv(profile)
-        env["GOGC"] = gogc
-        env["GOMEMLIMIT"] = limit
-    }
-
-    internal fun applyLowMemoryEnv(env: MutableMap<String, String>) =
-        applyMemoryProfileEnv(env, AppPreferences.MEMORY_PROFILE_LOW)
 
     private var errorReader: Thread? = null
     private val recentErrors = java.util.ArrayDeque<String>()
@@ -41,6 +23,7 @@ internal object MihomoProcess {
     fun start(
         context: Context,
         importedConfig: File,
+        ipv6Enabled: Boolean,
         cancelled: () -> Boolean = { false },
         onExit: (Int) -> Unit = {},
     ): Int {
@@ -49,29 +32,33 @@ internal object MihomoProcess {
         }
         check(process?.isAlive != true) { "mihomo 已在运行" }
 
-        val binary = File(context.applicationInfo.nativeLibraryDir, "libmihomo.so")
-        require(binary.isFile) { "APK 中没有当前 CPU 架构的 mihomo 内核" }
-        require(binary.canExecute()) { "mihomo 内核不可执行：${binary.absolutePath}" }
+        val coreId = CoreUpdater.activeCore(context)
+        val descriptor = CoreUpdater.descriptor(context, coreId)
+        val binary = CoreUpdater.binaryFor(context, coreId)
+        require(binary.isFile) { "内核 ${descriptor.displayName} 未安装，请先在「内核管理」中下载" }
+        require(binary.canExecute()) { "内核 ${descriptor.displayName} 不可执行：${binary.absolutePath}" }
 
         val home = File(context.filesDir, "mihomo").apply { mkdirs() }
         BundledRulesets.install(context, home)
         BundledDashboard.install(context, home)
         val preferences = AppPreferences(context)
         val debugLoggingEnabled = preferences.debugLoggingEnabled
+        val logLevel = preferences.coreLogLevel
         // Keep the selected profile unchanged. Create a shared runtime copy.
         val runtimeConfig = prepareRuntimeConfig(
             importedConfig = importedConfig,
             home = home,
-            ipv6Enabled = preferences.vpnIpv6Enabled,
+            ipv6Enabled = ipv6Enabled,
             debugLoggingEnabled = debugLoggingEnabled,
             connection = preferences.coreConnectionSettings,
+            logLevel = logLevel,
         )
         val connection = CoreConnectionSettings.fromRuntime(runtimeConfig)
 
-        val logFile = File(home, "mihomo.log")
+        val logFile = File(home, "core.log")
         if (debugLoggingEnabled) {
             logFile.writeText(
-                "=== Mclash mihomo start ${System.currentTimeMillis()} ===\n" +
+                "=== Mclash core start ${System.currentTimeMillis()} ===\n" +
                     "binary=${binary.absolutePath}\n" +
                     "config=${runtimeConfig.absolutePath}\n" +
                     "proxy=127.0.0.1:${connection.mixedPort}\n" +
@@ -86,7 +73,6 @@ internal object MihomoProcess {
         )
             .directory(home)
             .redirectErrorStream(true)
-        applyMemoryProfileEnv(processBuilder.environment(), preferences.coreMemoryProfile)
 
         processBuilder.redirectOutput(
             if (debugLoggingEnabled) {
@@ -154,6 +140,7 @@ internal object MihomoProcess {
             runCatching { stop() }.onFailure(error::addSuppressed)
             throw error
         }
+        CoreSelectionSync.replay(context, root = false)
         return connection.mixedPort
     }
 
@@ -179,11 +166,15 @@ internal object MihomoProcess {
         var validatorCommand: List<String>? = null
         try {
             prepareRuntimeConfig(source, home, AppPreferences(context).vpnIpv6Enabled, false, candidate, AppPreferences(context).coreConnectionSettings)
-            val binary = File(context.applicationInfo.nativeLibraryDir, "libmihomo.so")
+            val coreId = CoreUpdater.activeCore(context)
+            val descriptor = CoreUpdater.descriptor(context, coreId)
+            if (!descriptor.capabilities.supportsConfigTest) {
+                return
+            }
+            val binary = CoreUpdater.binaryFor(context, coreId)
             validatorCommand = listOf(binary.absolutePath, "-t", "-d", home.absolutePath, "-f", candidate.absolutePath)
             val validatorBuilder = ProcessBuilder(validatorCommand)
                 .directory(home).redirectErrorStream(true).redirectOutput(diagnostics)
-            applyMemoryProfileEnv(validatorBuilder.environment(), AppPreferences(context).coreMemoryProfile)
             validator = validatorBuilder.start()
             check(validator.waitFor(CONFIG_VALIDATION_TIMEOUT_SECONDS, TimeUnit.SECONDS)) { "配置校验超时，原配置未修改" }
             check(validator.exitValue() == 0) {
@@ -236,11 +227,13 @@ internal object MihomoProcess {
     fun isRunning(): Boolean = process?.isAlive == true
 
     fun clearDebugLog(context: Context) {
-        val logFile = File(context.filesDir, "mihomo/mihomo.log")
-        if (logFile.exists()) {
-            // Truncate instead of deleting: a running mihomo process may still
-            // hold the file descriptor open in append mode.
-            logFile.writeText("", Charsets.UTF_8)
+        for (name in listOf("core.log", "mihomo.log")) {
+            val logFile = File(context.filesDir, "mihomo/$name")
+            if (logFile.exists()) {
+                // Truncate instead of deleting: a running core process may still
+                // hold the file descriptor open in append mode.
+                logFile.writeText("", Charsets.UTF_8)
+            }
         }
     }
 
@@ -251,6 +244,7 @@ internal object MihomoProcess {
         debugLoggingEnabled: Boolean,
         output: File = File(home, "runtime.yaml"),
         connection: CoreConnectionSettings = CoreConnectionSettings(),
+        logLevel: String = if (debugLoggingEnabled) AppPreferences.LOG_LEVEL_DEBUG else AppPreferences.LOG_LEVEL_ERROR,
     ): File {
         connection.validate()
         val controlledKeys = setOf(
@@ -293,7 +287,7 @@ internal object MihomoProcess {
                 allow-lan: false
                 ipv6: $ipv6Enabled
                 bind-address: 127.0.0.1
-                log-level: ${if (debugLoggingEnabled) "debug" else "error"}
+                log-level: ${AppPreferences.normalizeLogLevel(logLevel)}
                 external-controller: '${connection.controller}'
                 secret: '${connection.secret.replace("'", "''")}'
                 external-ui: dashboard
@@ -483,12 +477,12 @@ internal object MihomoProcess {
         return runCatching {
             val tail = redactSensitiveText(readTailLines(logFile, 40, maxBytes = 32768))
             if (tail.isBlank()) {
-                "mihomo.log 没有输出"
+                "core.log 没有输出"
             } else {
-                "mihomo.log 最后 40 行（行号对应运行配置 runtime.yaml）：\n$tail"
+                "core.log 最后 40 行（行号对应运行配置 runtime.yaml）：\n$tail"
             }
         }.getOrElse { error ->
-            "无法读取 mihomo.log：${error.message}"
+            "无法读取 core.log：${error.message}"
         }
     }
 }

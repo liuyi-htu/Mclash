@@ -62,7 +62,7 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 	h.logf(
 		"mihomo started with PID %d: %q -d %q -f %q",
 		process.pid(),
-		h.paths.MihomoExe,
+		activeCoreExe(h.paths),
 		h.paths.DataDir,
 		h.paths.Config,
 	)
@@ -172,7 +172,7 @@ func (h *serviceHandler) Execute(_ []string, requests <-chan svc.ChangeRequest, 
 			h.logf(
 				"mihomo restarted with PID %d: %q -d %q -f %q",
 				process.pid(),
-				h.paths.MihomoExe,
+				activeCoreExe(h.paths),
 				h.paths.DataDir,
 				h.paths.Config,
 			)

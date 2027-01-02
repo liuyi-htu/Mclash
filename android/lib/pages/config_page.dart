@@ -1613,14 +1613,25 @@ class _ConfigPageState extends State<ConfigPage> {
             ),
           );
         case SinglePageNodeAction.share:
-          final link = manualNodeShareLink(original);
+          final hasChain =
+              original['dialer-proxy']?.toString().trim().isNotEmpty == true;
+          final exportNode = hasChain
+              ? (Map<String, dynamic>.of(original)..remove('dialer-proxy'))
+              : original;
+          final link = manualNodeShareLink(exportNode);
           if (link == null) {
             throw const FormatException('当前节点的参数无法用链接完整表示');
           }
           await Clipboard.setData(ClipboardData(text: link));
           if (mounted) {
             showTopSnackBar(
-                context, const SnackBar(content: UiText('节点链接已复制，包含节点连接信息')));
+              context,
+              SnackBar(
+                content: UiText(
+                  hasChain ? '节点链接已复制（不含链式前置）' : '节点链接已复制，包含节点连接信息',
+                ),
+              ),
+            );
           }
         case SinglePageNodeAction.delete:
           final confirmed = await showDialog<bool>(

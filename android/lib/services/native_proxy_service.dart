@@ -2,6 +2,7 @@ import '../shared/yaml_paths.dart';
 import '../shared/subscription_host.dart' show normalizeSubscriptionHostComment;
 import 'package:flutter/services.dart';
 import '../core/core_connection_settings.dart';
+import '../core/core_descriptor.dart';
 
 import '../core/models.dart';
 
@@ -30,6 +31,12 @@ class NativeProxyService {
   Future<void> rememberProxyMode(String mode) =>
       _channel.invokeMethod<void>('rememberProxyMode', {'mode': mode});
 
+  Future<void> rememberProxySelection(String group, String node) =>
+      _channel.invokeMethod<void>(
+        'rememberProxySelection',
+        {'group': group, 'node': node},
+      );
+
   Future<NetworkSharingSettings> getNetworkSharing() async {
     final result =
         await _channel.invokeMapMethod<Object?, Object?>('getNetworkSharing');
@@ -47,14 +54,128 @@ class NativeProxyService {
     return NetworkSharingSettings.fromMap(result ?? const {});
   }
 
-  Future<Map<String, dynamic>> checkCoreUpdate() async =>
+  Future<String> getActiveCore() async =>
+      await _channel.invokeMethod<String>('getActiveCore') ?? 'mclash';
+
+  Future<List<String>> getInstalledCores() async {
+    final list = await _channel.invokeListMethod<String>('getInstalledCores');
+    return list ?? const ['mclash'];
+  }
+
+  Future<List<CoreDescriptor>> getCoreDescriptors() async {
+    final list = await _channel.invokeListMethod<Object?>('getCoreDescriptors');
+    if (list == null || list.isEmpty) {
+      return [CoreDescriptor.bundledDefault()];
+    }
+    return list
+        .whereType<Map<Object?, Object?>>()
+        .map(CoreDescriptor.fromMap)
+        .where((d) => d.id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<List<CoreDescriptor>> saveCoreDescriptor(
+    CoreDescriptor descriptor,
+  ) async {
+    final list = await _channel.invokeListMethod<Object?>(
+      'saveCoreDescriptor',
+      {'descriptor': descriptor.toMap()},
+    );
+    if (list == null || list.isEmpty) {
+      return getCoreDescriptors();
+    }
+    return list
+        .whereType<Map<Object?, Object?>>()
+        .map(CoreDescriptor.fromMap)
+        .where((d) => d.id.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  Future<CoreCompatibilityReport> checkCoreCompatibility(String coreId) async {
+    final map = await _channel.invokeMapMethod<Object?, Object?>(
+      'checkCoreCompatibility',
+      {'coreId': coreId},
+    );
+    return CoreCompatibilityReport.fromMap(map);
+  }
+
+  Future<Map<String, dynamic>> probeCoreCapabilities(String coreId) async {
+    final map = await _channel.invokeMapMethod<String, dynamic>(
+      'probeCoreCapabilities',
+      {'coreId': coreId},
+    );
+    return Map<String, dynamic>.from(map ?? const <String, dynamic>{});
+  }
+
+  Future<Map<String, dynamic>> selectCore(String coreId) async {
+    final result = await _channel.invokeMapMethod<String, dynamic>(
+      'selectCore',
+      {'coreId': coreId},
+    );
+    return Map<String, dynamic>.from(result ?? const <String, dynamic>{});
+  }
+
+  Future<void> deleteCustomCore(String coreId) =>
+      _channel.invokeMethod<void>('deleteCoreDescriptor', {'coreId': coreId});
+
+  Future<Map<String, dynamic>> checkCoreUpdate({
+    String coreId = 'mclash',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+  }) async =>
       Map<String, dynamic>.from(
-        await _channel.invokeMapMethod<String, dynamic>('checkCoreUpdate') ??
+        await _channel.invokeMapMethod<String, dynamic>('checkCoreUpdate', {
+              'coreId': coreId,
+              if (downloadUrl != null) 'downloadUrl': downloadUrl,
+              'useMirror': useMirror,
+              if (mirrorUrl != null) 'mirrorUrl': mirrorUrl,
+            }) ??
             {},
       );
 
-  Future<Map<String, dynamic>> updateCore() async => Map<String, dynamic>.from(
-        await _channel.invokeMapMethod<String, dynamic>('updateCore') ?? {},
+  Future<Map<String, dynamic>> updateCore({
+    String coreId = 'mclash',
+    String? downloadUrl,
+    bool useMirror = true,
+    String? mirrorUrl,
+    String? expectedSha256,
+    Map<String, Map<String, String>>? dependencyUpdates,
+  }) async =>
+      Map<String, dynamic>.from(
+        await _channel.invokeMapMethod<String, dynamic>('updateCore', {
+              'coreId': coreId,
+              if (downloadUrl != null) 'downloadUrl': downloadUrl,
+              'useMirror': useMirror,
+              if (mirrorUrl != null) 'mirrorUrl': mirrorUrl,
+              if (expectedSha256 != null && expectedSha256.isNotEmpty)
+                'expectedSha256': expectedSha256,
+              if (dependencyUpdates != null && dependencyUpdates.isNotEmpty)
+                'dependencyUpdates': dependencyUpdates,
+            }) ??
+            {},
+      );
+
+  Future<Map<String, dynamic>> updateCoreDependency({
+    required String coreId,
+    required String fileName,
+    required String downloadUrl,
+    String? expectedSha256,
+    bool useMirror = true,
+    String? mirrorUrl,
+  }) async =>
+      Map<String, dynamic>.from(
+        await _channel
+                .invokeMapMethod<String, dynamic>('updateCoreDependency', {
+              'coreId': coreId,
+              'fileName': fileName,
+              'downloadUrl': downloadUrl,
+              if (expectedSha256 != null && expectedSha256.isNotEmpty)
+                'expectedSha256': expectedSha256,
+              'useMirror': useMirror,
+              if (mirrorUrl != null) 'mirrorUrl': mirrorUrl,
+            }) ??
+            {},
       );
 
   Future<bool> getBootAutoStartEnabled() async {
@@ -432,15 +553,16 @@ class NativeProxyService {
     return await _channel.invokeMethod<bool>('getDebugLoggingEnabled') ?? false;
   }
 
-  Future<String> getCoreMemoryProfile() async {
-    return await _channel.invokeMethod<String>('getCoreMemoryProfile') ?? 'low';
+  Future<String> getCoreLogLevel() async {
+    return await _channel.invokeMethod<String>('getCoreLogLevel') ?? 'error';
   }
 
-  Future<void> setCoreMemoryProfile(String profile) {
-    return _channel.invokeMethod<void>(
-      'setCoreMemoryProfile',
-      <String, Object>{'profile': profile},
-    );
+  Future<String> setCoreLogLevel(String level) async {
+    return await _channel.invokeMethod<String>(
+          'setCoreLogLevel',
+          <String, Object>{'level': level},
+        ) ??
+        level;
   }
 
   Future<bool> getHideFromRecents() async =>

@@ -110,6 +110,16 @@ void showTopSnackBar(BuildContext context, SnackBar snackBar) {
     },
   );
 
+  // The root overlay may disappear while the notice is still visible
+  // (e.g. closing the app/window or replacing the widget tree). Do not leave
+  // a timer pointing at an unmounted entry.
+  entry.addListener(() {
+    if (!entry.mounted && identical(_currentNotice, entry)) {
+      _currentNoticeTimer?.cancel();
+      _currentNotice = null;
+      _currentNoticeTimer = null;
+    }
+  });
   _currentNotice = entry;
   overlay.insert(entry);
   _currentNoticeTimer = Timer(snackBar.duration, () => _removeNotice(entry));

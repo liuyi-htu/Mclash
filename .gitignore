@@ -51,3 +51,13 @@ Thumbs.db
 
 # Windows Flutter copy of the shared default template
 windows/mclash/assets/default-config.yaml
+
+# Temporary Flutter test materialization by tools/run-tests.py
+/android/test/
+/windows/mclash/test/
+
+# Private first-party test sources and local development tools (not published)
+/tests/
+/tools/
+/android/android/app/src/test/
+/windows/windows-service/*_test.go

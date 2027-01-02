@@ -32,6 +32,10 @@ func configProxyPort(content string, names ...string) int {
 }
 
 func newCoreUpdateHTTPClient(state, config string) (*http.Client, error) {
+	return newCoreUpdateHTTPClientWithMode(state, config, false)
+}
+
+func newCoreUpdateHTTPClientWithMode(state, config string, useDirect bool) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	dialer := &net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}
 	transport.DialContext = func(ctx context.Context, _, address string) (net.Conn, error) {
@@ -41,6 +45,10 @@ func newCoreUpdateHTTPClient(state, config string) (*http.Client, error) {
 	transport.ResponseHeaderTimeout = 60 * time.Second
 	switch state {
 	case "running":
+		if useDirect {
+			transport.Proxy = nil
+			return &http.Client{Transport: transport}, nil
+		}
 		scheme := "socks5"
 		port := configProxyPort(config, "mixed-port", "socks-port")
 		if port == 0 {
@@ -55,7 +63,7 @@ func newCoreUpdateHTTPClient(state, config string) (*http.Client, error) {
 			Host:   net.JoinHostPort("127.0.0.1", strconv.Itoa(port)),
 		})
 	case "stopped", "not_installed":
-		return nil, fmt.Errorf("请先开启代理，再检查或更新内核")
+		transport.Proxy = nil
 	default:
 		return nil, fmt.Errorf("代理状态不可用，请稍后重试")
 	}

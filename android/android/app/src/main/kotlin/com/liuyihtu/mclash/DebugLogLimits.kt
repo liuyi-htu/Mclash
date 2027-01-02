@@ -26,7 +26,7 @@ internal object DebugLogLimits {
     }
     fun maintenanceScript(): String = """
         umask 077
-        for log in ./mihomo.log ./supervisor.log; do
+        for log in ./core.log ./supervisor.log; do
             [ -f "${'$'}log" ] || continue
             size=${'$'}(wc -c < "${'$'}log") || continue
             [ "${'$'}size" -gt $MAX_BYTES ] || continue

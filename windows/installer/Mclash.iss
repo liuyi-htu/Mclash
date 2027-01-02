@@ -42,7 +42,6 @@ Name: "{app}\data\ruleset"; Permissions: users-modify
 Source: "..\mclash\build\windows\x64\runner\Release\Mclash.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\mclash\build\windows\x64\runner\Release\*"; Excludes: "*.exe"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\windows-package\MclashService.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\windows-package\mihomo.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\windows-package\ruleset\geosite-ai.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
 Source: "..\windows-package\ruleset\geosite-youtube.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion
 Source: "..\windows-package\ruleset\geosite-telegram.mrs"; DestDir: "{app}\assets\ruleset"; Flags: ignoreversion

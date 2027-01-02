@@ -51,6 +51,15 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
   bool _pointerCancelled = false;
 
   @override
+  void didUpdateWidget(covariant PulseBottomBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index &&
+        _nodes.any((node) => node.hasFocus)) {
+      _nodes[widget.index].requestFocus();
+    }
+  }
+
+  @override
   void dispose() {
     for (final node in _nodes) {
       node.dispose();
@@ -59,11 +68,27 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
   }
 
   void _move(double x, double cellWidth) {
-    setState(() => _dragPosition = (x / cellWidth - .5).clamp(0.0, 3.0));
+    final next = (x / cellWidth - .5).clamp(0.0, 3.0);
+    final target = next.round();
+    if (_nodes.any((node) => node.hasFocus) && !_nodes[target].hasFocus) {
+      _nodes[target].requestFocus();
+    }
+    setState(() => _dragPosition = next);
+  }
+
+  void _cancelDrag() {
+    if (_nodes.any((node) => node.hasFocus) && !_nodes[widget.index].hasFocus) {
+      _nodes[widget.index].requestFocus();
+    }
+    setState(() => _dragPosition = null);
   }
 
   void _commit() {
     final next = _pointerCancelled ? null : _dragPosition?.round();
+    final target = next ?? widget.index;
+    if (_nodes.any((node) => node.hasFocus) && !_nodes[target].hasFocus) {
+      _nodes[target].requestFocus();
+    }
     setState(() => _dragPosition = null);
     if (next != null && next != widget.index) widget.onSelected(next);
   }
@@ -119,7 +144,7 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                 onPointerDown: (_) => _pointerCancelled = false,
                 onPointerCancel: (_) {
                   _pointerCancelled = true;
-                  setState(() => _dragPosition = null);
+                  _cancelDrag();
                 },
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
@@ -128,8 +153,7 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                   onHorizontalDragUpdate: (d) =>
                       _move(d.localPosition.dx, cellWidth),
                   onHorizontalDragEnd: (_) => _commit(),
-                  onHorizontalDragCancel: () =>
-                      setState(() => _dragPosition = null),
+                  onHorizontalDragCancel: _cancelDrag,
                   child: SizedBox(
                       height: height,
                       child: Stack(
@@ -181,6 +205,7 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                             for (var i = 0; i < 4; i++)
                               Expanded(
                                   child: Focus(
+                                focusNode: _nodes[i],
                                 onKeyEvent: (_, event) {
                                   if (event is! KeyDownEvent) {
                                     return KeyEventResult.ignored;
@@ -208,7 +233,7 @@ class _PulseBottomBarState extends State<PulseBottomBar> {
                                   button: true,
                                   child: InkWell(
                                     key: ValueKey('bottom-destination-$i'),
-                                    focusNode: _nodes[i],
+                                    canRequestFocus: false,
                                     borderRadius: BorderRadius.circular(
                                         floating ? height / 2 : 15),
                                     onTap: () {

@@ -39,6 +39,11 @@ android {
     sourceSets.getByName("main").assets.srcDir(
         rootProject.projectDir.parentFile.parentFile.resolve("assets"),
     )
+    val sharedKotlinTests = rootProject.file("../../tests/android/kotlin")
+    if (sharedKotlinTests.isDirectory) {
+        sourceSets.getByName("test").java.srcDir(sharedKotlinTests)
+    }
+
 
     androidResources {
         // Keep underscore-prefixed directories in bundled dashboard resources.
@@ -78,10 +83,10 @@ android {
             if (providers.gradleProperty("target-platform").orNull == "android-arm64") {
                 excludes += setOf("lib/armeabi-v7a/**", "lib/x86/**", "lib/x86_64/**")
             }
-            // The official mihomo executable is packaged as libmihomo.so so Android
+            // The default mclash core executable is packaged as libmclash.so so Android
             // extracts it into applicationInfo.nativeLibraryDir with execute permission.
             useLegacyPackaging = true
-            keepDebugSymbols += setOf("**/libmihomo.so")
+            keepDebugSymbols += setOf("**/libmclash.so")
         }
     }
 

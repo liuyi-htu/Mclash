@@ -93,12 +93,12 @@ class ProxyVpnService : VpnService() {
         val currentSession = ++session
         QuickSettingsTileUpdater.request(this)
         StartupLog.reset(this)
-        StartupLog.append(this, "收到启动请求；ABI=${Build.SUPPORTED_ABIS.joinToString()}")
+        StartupLog.append(this, "starting vpn proxy (abi=${Build.SUPPORTED_ABIS.joinToString()})")
         try {
             startForeground(NOTIFICATION_ID, buildNotification(interfaceResources().getString(R.string.starting_mihomo)))
         } catch (error: Throwable) {
             lastError = "无法启动前台 VPN 服务：${error.message}"
-            StartupLog.append(this, lastError.orEmpty())
+            StartupLog.append(this, "failed to start foreground vpn service: ${error.message}", level = "error")
             requestStop(latestStartId)
             return
         }
@@ -109,8 +109,7 @@ class ProxyVpnService : VpnService() {
                 activeConfigName = configStore.activeProfile()?.name ?: "未命名配置"
                 StartupLog.append(
                     this,
-                    "检查配置：path=${configStore.configFile.absolutePath}, " +
-                        "exists=${configStore.exists()}, size=${configStore.configFile.length()}",
+                    "config check (exists=${configStore.exists()}, size=${configStore.configFile.length()})",
                 )
                 require(configStore.exists()) { "请先上传配置文件" }
 
@@ -119,9 +118,9 @@ class ProxyVpnService : VpnService() {
                 if (preferences.debugLoggingEnabled) {
                     val scheduler = logMaintenance ?: Executors.newSingleThreadScheduledExecutor().also { logMaintenance = it }
                     logMaintenanceTask = scheduler.scheduleWithFixedDelay({
-                        for (path in listOf("mihomo/mihomo.log", "runtime/hev.log")) {
+                        for (path in listOf("mihomo/core.log", "runtime/hev.log")) {
                             runCatching { DebugLogLimits.trim(File(filesDir, path)) }
-                                .onFailure { StartupLog.append(this, "日志维护失败：${it.message}") }
+                                .onFailure { StartupLog.append(this, "log maintenance failed: ${it.message}", level = "warn") }
                         }
                     }, 0, 2, TimeUnit.SECONDS)
                 }
@@ -132,8 +131,7 @@ class ProxyVpnService : VpnService() {
                 val bypassLan = preferences.vpnBypassLan
                 StartupLog.append(
                     this,
-                    "分应用模式=${preferences.appProxyMode}, " +
-                        "selected=${preferences.selectedPackages.size}",
+                    "per-app filter (mode=${preferences.appProxyMode}, selected=${preferences.selectedPackages.size})",
                 )
                 if (
                     preferences.appProxyMode == AppPreferences.MODE_ONLY_SELECTED &&
@@ -142,24 +140,28 @@ class ProxyVpnService : VpnService() {
                     error("“仅代理选中的应用”模式下至少选择一个应用")
                 }
 
-                // Start official mihomo first, while the process still has an ordinary network route.
-                StartupLog.append(this, "开始启动官方 mihomo")
+                // Start the selected core first, while the process still has an ordinary network route.
+                val vpnCore = CoreUpdater.activeDescriptor(this).displayName
+                StartupLog.append(this, "starting core ($vpnCore)")
                 configStore.recordRuntimeProfile()
                 val socksPort = MihomoProcess.start(
                     this, configStore.configFile,
+                    ipv6Enabled = ipv6Enabled,
                     cancelled = { stopping },
-                    onExit = { code -> componentExited(currentSession, "mihomo 已退出：code=$code") },
+                    onExit = { code -> componentExited(currentSession, "core exited unexpectedly ($vpnCore, code=$code)") },
                 )
-                StartupLog.append(this, "mihomo 已监听 127.0.0.1:$socksPort")
+                StartupLog.append(this, "core listening on 127.0.0.1:$socksPort ($vpnCore)")
                 if (stopping) error("启动已取消")
 
-                StartupLog.append(this, "开始配置 Android VpnService.Builder")
+                StartupLog.append(this, "configuring vpn interface")
                 val builder = Builder()
                     .setSession("Mclash")
                     .setMtu(vpnMtu)
                     .addAddress("198.18.0.1", 30)
                     .setBlocking(false)
 
+                // Android blocks unsupported families for VPN UIDs. With IPv6
+                // off, don't add an IPv6 address, route, DNS server or allowFamily.
                 if (ipv6Enabled) {
                     builder.addAddress(IPV6_TUN_ADDRESS, 128)
                 }
@@ -176,37 +178,34 @@ class ProxyVpnService : VpnService() {
                 tunDescriptor = tun
                 StartupLog.append(
                     this,
-                        "VPN TUN 创建成功：fd=${tun.fd}, mtu=$vpnMtu, " +
+                    "tun interface created (fd=${tun.fd}, mtu=$vpnMtu, " +
                         "dns4=${ipv4DnsServers.joinToString()}, " +
-                        "ipv6=$ipv6Enabled (setting), bypassLan=$bypassLan",
+                        "ipv6=$ipv6Enabled, bypassLan=$bypassLan)",
                 )
 
                 val hevConfig = writeHevConfig(socksPort, vpnMtu, tcpBufferSize, ipv6Enabled)
-                StartupLog.append(
-                    this,
-                    "启动 HevSocks5Tunnel：config=${hevConfig.absolutePath}, fd=${tun.fd}",
-                )
+                StartupLog.append(this, "starting hev tunnel (fd=${tun.fd})")
                 TProxyService.onExit = { code ->
-                    componentExited(currentSession, "HevSocks5Tunnel 已退出：code=$code")
+                    componentExited(currentSession, "hev tunnel exited unexpectedly (code=$code)")
                 }
                 tunnelListenerInstalled = true
                 check(TProxyService.TProxyStartService(hevConfig.absolutePath, tun.fd)) {
                     "HevSocks5Tunnel 启动失败"
                 }
                 tunnelStarted = true
-                StartupLog.append(this, "HevSocks5Tunnel 启动调用完成")
+                StartupLog.append(this, "hev tunnel started")
 
                 if (stopping) error("启动已取消")
                 mainHandler.post {
                     if (destroyed || stopping || currentSession != session) return@post
                     if (!MihomoProcess.isRunning() || !TProxyService.TProxyIsRunning()) {
-                        componentExited(currentSession, "原生组件在启动完成前退出")
+                        componentExited(currentSession, "native component exited before vpn startup completed")
                         return@post
                     }
                     if (!lifecycle.finishStart()) return@post
                     registerNetworkCallback()
                     QuickSettingsTileUpdater.request(this)
-                    StartupLog.append(this, "代理启动完成（Hev 初始化就绪）")
+                    StartupLog.append(this, "vpn proxy ready")
                     val manager = getSystemService(NotificationManager::class.java)
                     manager.notify(
                         NOTIFICATION_ID,
@@ -217,8 +216,9 @@ class ProxyVpnService : VpnService() {
                 lastError = error.message ?: error.javaClass.simpleName
                 StartupLog.append(
                     this,
-                    "启动失败：${error.javaClass.name}: ${error.message}\n" +
+                    "vpn startup failed (${error.javaClass.name}: ${error.message})\n" +
                         error.stackTraceToString(),
+                    level = "error",
                 )
                 // Keep admission closed until queued cleanup has completed.
                 lifecycle.requestStop()
@@ -345,7 +345,7 @@ class ProxyVpnService : VpnService() {
             cm.registerNetworkCallback(request, callback)
             networkCallback = callback
         }.onFailure {
-            StartupLog.append(this, "注册网络切换监听失败：${it.message}")
+            StartupLog.append(this, "failed to register network callback: ${it.message}", level = "warn")
         }
     }
 
@@ -360,7 +360,7 @@ class ProxyVpnService : VpnService() {
                 setUnderlyingNetworks(null)
             }
         }.onFailure {
-            StartupLog.append(this, "切换底层网络失败：${it.message}")
+            StartupLog.append(this, "failed to update underlying network: ${it.message}", level = "warn")
         }
     }
 
@@ -387,15 +387,16 @@ class ProxyVpnService : VpnService() {
         if (cleanupQueued || worker.isShutdown) return
         cleanupQueued = true
         worker.execute {
-            StartupLog.append(this, "收到停止请求：startId=$startId")
+            StartupLog.append(this, "vpn stop requested (startId=$startId)")
             val failure = runCatching { stopNativeComponents() }.exceptionOrNull()
             mainHandler.post {
                 cleanupQueued = false
                 if (failure != null) {
                     lastError = "代理清理失败：${failure.message}"
-                    StartupLog.append(this, "$lastError\n${failure.stackTraceToString()}")
+                    StartupLog.append(this, "vpn cleanup failed: ${failure.message}\n${failure.stackTraceToString()}", level = "error")
                     // Preserve stopping and resource handles for an explicit retry.
                 } else {
+                    StartupLog.append(this, "vpn proxy stopped")
                     cleanupComplete = true
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     // A successful stopSelfResult schedules onDestroy. Keep admission closed
@@ -426,6 +427,7 @@ class ProxyVpnService : VpnService() {
         }
         // Closing TUN also removes the VPN route when another component fails.
         runCatching { tunDescriptor?.close(); tunDescriptor = null }.onFailure { failures += it }
+        if (MihomoProcess.isRunning()) CoreSelectionSync.captureBeforeStop(this, root = false)
         runCatching { MihomoProcess.stop() }.onFailure { failures += it }
         logMaintenanceTask?.cancel(false)
         logMaintenanceTask = null
@@ -442,17 +444,18 @@ class ProxyVpnService : VpnService() {
                 if (stats.size >= 4) {
                     StartupLog.append(
                         this,
-                        "HEV 统计：txPackets=${stats[0]}, txBytes=${stats[1]}, " +
-                            "rxPackets=${stats[2]}, rxBytes=${stats[3]}",
+                        "hev stats (txPackets=${stats[0]}, txBytes=${stats[1]}, " +
+                            "rxPackets=${stats[2]}, rxBytes=${stats[3]})",
                     )
                 } else {
-                    StartupLog.append(this, "HEV 统计返回长度异常：${stats.size}")
+                    StartupLog.append(this, "unexpected hev stats length: ${stats.size}", level = "warn")
                 }
             }
             .onFailure { error ->
                 StartupLog.append(
                     this,
-                    "读取 HEV 统计失败：${error.javaClass.simpleName}: ${error.message}",
+                    "failed to read hev stats (${error.javaClass.simpleName}: ${error.message})",
+                    level = "warn",
                 )
             }
     }

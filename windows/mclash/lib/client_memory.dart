@@ -4,7 +4,7 @@ import 'remote_icon_cache.dart';
 
 /// Budgets apply to reusable entries only. Images still on screen stay live.
 class ClientMemory {
-  String _profile = 'low';
+  String _profile = 'balanced';
   bool _hidden = false;
 
   void apply(String profile, {required bool hidden}) {

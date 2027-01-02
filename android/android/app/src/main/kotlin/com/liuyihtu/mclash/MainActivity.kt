@@ -91,7 +91,7 @@ class MainActivity : FlutterActivity() {
                 Thread({ runCatching { RootCoreProcess.attach(this) } }, "root-resume-probe").start()
             }
             runCatching { applyRecentsVisibility(preferences.hideFromRecents) }
-                .onFailure { StartupLog.append(this, "恢复最近任务设置失败：${it.message}") }
+                .onFailure { StartupLog.append(this, "failed to restore recents setting: ${it.message}", level = "warn") }
         }
     }
 
@@ -250,22 +250,102 @@ class MainActivity : FlutterActivity() {
                     val interfaces = call.argument<List<String>>("interfaces")?.toSet() ?: emptySet()
                     RootCoreProcess.setNetworkSharing(this, enabled, interfaces)
                 }
-                "checkCoreUpdate" -> runAsync(result, "root-core-check") { CoreUpdater.checkUpdate(this) }
-                "updateCore" -> updateCore(result)
-                "rememberProxyMode" -> {
+                "getActiveCore" -> result.success(CoreUpdater.activeCore(this))
+                "getInstalledCores" -> result.success(CoreUpdater.installedCores(this))
+                "getCoreDescriptors" -> runAsync(result, "root-core-descriptors") {
+                    CoreUpdater.describeAll(this)
+                }
+                "saveCoreDescriptor" -> runAsync(result, "root-core-descriptor-save") {
+                    val raw = call.argument<Map<*, *>>("descriptor") ?: error("缺少内核描述信息")
+                    val descriptor = CoreDescriptor.fromMap(raw)
+                    CoreUpdater.saveDescriptor(this, descriptor)
+                    CoreUpdater.describeAll(this)
+                }
+                "checkCoreCompatibility" -> runAsync(result, "root-core-compatibility") {
+                    val coreId = call.argument<String>("coreId") ?: CoreUpdater.activeCore(this)
+                    CoreUpdater.checkCompatibility(this, coreId).toMap()
+                }
+                "probeCoreCapabilities" -> runAsync(result, "root-core-probe") {
+                    val coreId = call.argument<String>("coreId") ?: CoreUpdater.activeCore(this)
+                    val verified = CoreUpdater.probeCapabilities(
+                        this,
+                        coreId = coreId,
+                        config = configStore.configFile.takeIf { configStore.exists() },
+                    )
+                    mapOf(
+                        "verifiedCapabilities" to verified.toMap(),
+                        "compatibility" to CoreUpdater.checkCompatibility(this, coreId).toMap(),
+                    )
+                }
+                "deleteCustomCore", "deleteCoreDescriptor" -> runAsync(result, "root-core-delete") {
+                    val coreId = call.argument<String>("coreId") ?: error("缺少内核名称")
+                    CoreUpdater.deleteCore(this, coreId)
+                    null
+                }
+                "selectCore" -> selectCore(
+                    result,
+                    call.argument<String>("coreId") ?: error("缺少内核名称"),
+                )
+                "checkCoreUpdate" -> runAsync(result, "root-core-check") {
+                    val coreId = call.argument<String>("coreId") ?: CoreUpdater.DEFAULT_CORE_ID
+                    CoreUpdater.checkUpdate(
+                        this,
+                        coreId = coreId,
+                        downloadUrl = call.argument<String>("downloadUrl"),
+                        useMirror = call.argument<Boolean>("useMirror") ?: true,
+                        mirrorUrl = call.argument<String>("mirrorUrl"),
+                    ).also { CoreUpdater.rememberVersionCheck(this, coreId, it) }
+                }
+                "updateCore" -> updateCore(
+                    result,
+                    coreId = call.argument<String>("coreId") ?: CoreUpdater.DEFAULT_CORE_ID,
+                    downloadUrl = call.argument<String>("downloadUrl"),
+                    useMirror = call.argument<Boolean>("useMirror") ?: true,
+                    mirrorUrl = call.argument<String>("mirrorUrl"),
+                    expectedSha256 = call.argument<String>("expectedSha256"),
+                    dependencyUpdates = call.argument<Map<*, *>>("dependencyUpdates")?.entries
+                        ?.mapNotNull { entry ->
+                            val key = entry.key?.toString()?.trim()?.takeIf(String::isNotEmpty) ?: return@mapNotNull null
+                            val value = entry.value as? Map<*, *> ?: return@mapNotNull null
+                            key to value.entries.mapNotNull { kv ->
+                                val k = kv.key?.toString() ?: return@mapNotNull null
+                                k to (kv.value?.toString() ?: "")
+                            }.toMap()
+                        }?.toMap().orEmpty(),
+                )
+                "updateCoreDependency" -> updateCoreDependency(
+                    result,
+                    coreId = call.argument<String>("coreId") ?: error("缺少内核名称"),
+                    fileName = call.argument<String>("fileName") ?: error("缺少依赖文件名"),
+                    downloadUrl = call.argument<String>("downloadUrl") ?: error("缺少组件下载地址"),
+                    expectedSha256 = call.argument<String>("expectedSha256"),
+                    useMirror = call.argument<Boolean>("useMirror") ?: true,
+                    mirrorUrl = call.argument<String>("mirrorUrl"),
+                )
+                "rememberProxyMode" -> runAsync(result, "proxy-mode-selection") {
                     val mode = call.argument<String>("mode") ?: error("缺少运行模式")
                     require(RootRuntimeMode.valid(mode)) { "无效运行模式" }
-                    if (UnifiedProxy.rootActive) preferences.coreMode = mode
-                    result.success(null)
+                    val root = UnifiedProxy.rootActive
+                    if (root) preferences.coreMode = mode
+                    if (root || ProxyVpnService.running) CoreSelectionSync.replay(this, root)
+                    null
+                }
+                "rememberProxySelection" -> runAsync(result, "proxy-selection-save") {
+                    val group = call.argument<String>("group") ?: error("缺少代理组")
+                    val node = call.argument<String>("node") ?: error("缺少节点")
+                    if (UnifiedProxy.rootActive || ProxyVpnService.running) {
+                        CoreSelectionSync.remember(this, UnifiedProxy.rootActive, group, node)
+                    }
+                    null
                 }
                 "getStartupLog" -> runAsync(result, "mclash-diagnostics") { startupDiagnostics() }
                 "getDebugLog" -> result.success(readDebugLog(call))
                 "getDebugLoggingEnabled" -> result.success(preferences.debugLoggingEnabled)
-                "getCoreMemoryProfile" -> result.success(preferences.coreMemoryProfile)
-                "setCoreMemoryProfile" -> {
-                    preferences.coreMemoryProfile =
-                        call.argument<String>("profile") ?: AppPreferences.MEMORY_PROFILE_LOW
-                    result.success(null)
+                "getCoreLogLevel" -> result.success(preferences.coreLogLevel)
+                "setCoreLogLevel" -> {
+                    preferences.coreLogLevel =
+                        call.argument<String>("level") ?: AppPreferences.LOG_LEVEL_ERROR
+                    result.success(preferences.coreLogLevel)
                 }
                 "getDelayResults" -> result.success(preferences.delayResultsJson)
                 "setDelayResults" -> {
@@ -282,6 +362,7 @@ class MainActivity : FlutterActivity() {
                     MihomoProcess.clearDebugLog(this)
                     runCatching { File(filesDir, "runtime/hev.log").takeIf { it.isFile }?.writeText("") }
                     ProxyVpnService.clearLastError()
+                    File(filesDir, "mihomo-root/core.log").takeIf(File::isFile)?.writeText("")
                     File(filesDir, "mihomo-root/mihomo.log").takeIf(File::isFile)?.writeText("")
                     File(filesDir, "mihomo-root/supervisor.log").takeIf(File::isFile)?.writeText("")
                     ProxyTProxyService.clearLastError()
@@ -681,39 +762,171 @@ class MainActivity : FlutterActivity() {
         check(!UnifiedProxy.rootActive) { "Root 规则清理未完成，请查看日志" }
     }
 
-    private fun updateCore(result: MethodChannel.Result) = runAsync(result, "root-core-update") {
+    private fun selectCore(result: MethodChannel.Result, coreId: String) = runAsync(result, "root-core-select") {
+        synchronized(coreUpdateLock) {
+            val snapshot = CoreUpdater.snapshot(this, targetCoreId = coreId)
+            val targetDescriptor = CoreUpdater.descriptor(this, coreId)
+            val targetCompat = CoreUpdater.checkCompatibility(this, coreId)
+            RuntimeEdits.edit({
+                check(!ProxyTProxyService.starting && !ProxyTProxyService.tileStopPending) { "代理正在启动或停止，请稍后再切换内核" }
+                check(!RootCoreProcess.verifiedRunning(this) && !RootCoreProcess.probeRunning() && !UnifiedProxy.rootActive) {
+                    "代理运行中不允许切换内核，请先停止代理"
+                }
+                check(CoreUpdater.isInstalled(this, coreId)) { "内核 ${targetDescriptor.displayName} 尚未安装，请先在「内核管理」中下载" }
+                check(targetCompat.compatible) { targetCompat.blockingIssues.joinToString("\n") }
+            }) {
+                val candidate = CoreUpdater.binaryFor(this, coreId)
+                val config = configStore.configFile.takeIf { configStore.exists() }
+                CoreUpdater.executeSwitchWithRollback(
+                    snapshot = snapshot,
+                    resume = false,
+                    validate = {
+                        if (config != null) RootCoreProcess.validateWithBinary(this, config, candidate, targetDescriptor)
+                    },
+                    pause = ::pauseForCoreUpdate,
+                    applySwitch = {
+                        CoreUpdater.selectCore(this, coreId)
+                        mapOf(
+                            "coreId" to CoreUpdater.activeCore(this),
+                            "compatibility" to CoreUpdater.checkCompatibility(this, coreId).toMap(),
+                        )
+                    },
+                    restart = {
+                        val activeDesc = CoreUpdater.activeDescriptor(this)
+                        resumeAfterCoreUpdate(verifyControlApi = activeDesc.capabilities.supportsControlApi)
+                    },
+                    restore = { prev -> CoreUpdater.restoreSnapshot(this, prev) },
+                    onCommit = { CoreUpdater.pruneOldCores(this) },
+                )
+            }
+        }
+    }
+
+    private fun updateCore(
+        result: MethodChannel.Result,
+        coreId: String = CoreUpdater.DEFAULT_CORE_ID,
+        downloadUrl: String? = null,
+        useMirror: Boolean = true,
+        mirrorUrl: String? = null,
+        expectedSha256: String? = null,
+        dependencyUpdates: Map<String, Map<String, String>> = emptyMap(),
+    ) = runAsync(result, "root-core-update") {
         synchronized(coreUpdateLock) {
             var resume = false
-            var switchedVersion: String? = null
-            var previous: String? = null
-            try {
-                RuntimeEdits.edit({
-                    check(!ProxyTProxyService.starting && RootCoreProcess.verifiedRunning(this) && RootCoreProcess.probeRunning()) { "请先开启代理再更新内核" }
-                    resume = true
-                    previous = CoreUpdater.selectionName(this)
-                }) {
-                    val info = CoreUpdater.update(this, configStore.configFile.takeIf { configStore.exists() }, ::pauseForCoreUpdate)
-                    if (info["updated"] == true) switchedVersion = info.getValue("version") as String
-                    info
-                }
-            } finally {
-                val expectedVersion = switchedVersion
-                if (resume && (expectedVersion != null || !ProxyTProxyService.running)) {
-                    try {
-                        resumeAfterCoreUpdate(expectedVersion)
-                    } catch (failure: Exception) {
-                        if (expectedVersion == null) throw failure
-                        RuntimeEdits.edit({}) {
-                            pauseForCoreUpdate()
-                            CoreUpdater.restoreSelection(this, previous)
+            var verifyApi = true
+            var pausedForUpdate = false
+            val snapshot = CoreUpdater.snapshot(this, targetCoreId = coreId)
+            var updatedInfo: Map<String, Any> = emptyMap()
+            RuntimeEdits.edit({
+                check(!ProxyTProxyService.starting && !ProxyTProxyService.tileStopPending) { "代理正在启动或停止，请稍后再更新内核" }
+                val desc = CoreUpdater.descriptor(this, coreId)
+                verifyApi = desc.capabilities.supportsControlApi
+                resume = coreId == CoreUpdater.activeCore(this) &&
+                    RootCoreProcess.verifiedRunning(this) &&
+                    RootCoreProcess.probeRunning()
+            }) {
+                CoreUpdater.executeSwitchWithRollback(
+                    snapshot = snapshot,
+                    resume = resume,
+                    validate = {},
+                    pause = {
+                        // Only pause inside beforeSwitch (after download, SHA-256, ABI, and -t pass).
+                    },
+                    applySwitch = {
+                        updatedInfo = CoreUpdater.update(
+                            this,
+                            configStore.configFile.takeIf { configStore.exists() },
+                            coreId = coreId,
+                            downloadUrl = downloadUrl,
+                            useMirror = useMirror,
+                            mirrorUrl = mirrorUrl,
+                            expectedSha256 = expectedSha256,
+                            dependencyUpdates = dependencyUpdates,
+                            beforeSwitch = {
+                                if (resume) {
+                                    pauseForCoreUpdate()
+                                    pausedForUpdate = true
+                                }
+                            },
+                            deferPrune = true,
+                        )
+                        updatedInfo
+                    },
+                    restart = {
+                        if (updatedInfo["updated"] == true && updatedInfo["active"] == true) {
+                            val ver = updatedInfo["version"] as? String
+                            val expectedVersion = ver?.takeIf {
+                                it != "自定义版本" && it != "不支持 -v 检测" && it != "版本未知"
+                            }
+                            resumeAfterCoreUpdate(expectedVersion, verifyControlApi = verifyApi)
+                        } else if (pausedForUpdate && !ProxyTProxyService.running) {
+                            resumeAfterCoreUpdate(verifyControlApi = verifyApi)
                         }
-                        try { resumeAfterCoreUpdate() }
-                        catch (restoreFailure: Exception) {
-                            throw IllegalStateException("新内核启动失败，已恢复原内核，但恢复代理失败：${restoreFailure.message}", failure)
+                    },
+                    restore = { prev ->
+                        CoreUpdater.restoreSnapshot(this, prev)
+                        if (pausedForUpdate) runCatching { pauseForCoreUpdate() }
+                    },
+                    onCommit = { CoreUpdater.pruneOldCores(this) },
+                )
+            }
+        }
+    }
+
+    private fun updateCoreDependency(
+        result: MethodChannel.Result,
+        coreId: String,
+        fileName: String,
+        downloadUrl: String,
+        expectedSha256: String?,
+        useMirror: Boolean,
+        mirrorUrl: String?,
+    ) = runAsync(result, "root-core-dependency-update") {
+        synchronized(coreUpdateLock) {
+            var resume = false
+            var pausedForUpdate = false
+            val snapshot = CoreUpdater.snapshot(this, targetCoreId = coreId)
+            RuntimeEdits.edit({
+                check(!ProxyTProxyService.starting && !ProxyTProxyService.tileStopPending) { "代理正在启动或停止，请稍后再更新组件" }
+                resume = coreId == CoreUpdater.activeCore(this) &&
+                    RootCoreProcess.verifiedRunning(this) &&
+                    RootCoreProcess.probeRunning()
+            }) {
+                CoreUpdater.executeSwitchWithRollback(
+                    snapshot = snapshot,
+                    resume = resume,
+                    validate = {},
+                    pause = {},
+                    applySwitch = {
+                        CoreUpdater.installDependency(
+                            this,
+                            coreId = coreId,
+                            fileName = fileName,
+                            downloadUrl = downloadUrl,
+                            expectedSha256 = expectedSha256,
+                            useMirror = useMirror,
+                            mirrorUrl = mirrorUrl,
+                            config = configStore.configFile.takeIf { configStore.exists() },
+                            beforeSwitch = {
+                                if (resume) {
+                                    pauseForCoreUpdate()
+                                    pausedForUpdate = true
+                                }
+                            },
+                            deferPrune = true,
+                        )
+                    },
+                    restart = {
+                        if (pausedForUpdate || (resume && !ProxyTProxyService.running)) {
+                            resumeAfterCoreUpdate(verifyControlApi = CoreUpdater.activeDescriptor(this).capabilities.supportsControlApi)
                         }
-                        throw IllegalStateException("新内核启动失败，已恢复原内核并重新启动代理", failure)
-                    }
-                }
+                    },
+                    restore = { prev ->
+                        CoreUpdater.restoreSnapshot(this, prev)
+                        if (pausedForUpdate) runCatching { pauseForCoreUpdate() }
+                    },
+                    onCommit = { CoreUpdater.pruneOldCores(this) },
+                )
             }
         }
     }
@@ -728,7 +941,10 @@ class MainActivity : FlutterActivity() {
         check(!UnifiedProxy.rootActive) { "Root 代理或规则清理仍在运行" }
     }
 
-    private fun resumeAfterCoreUpdate(expectedVersion: String? = null) {
+    private fun resumeAfterCoreUpdate(
+        expectedVersion: String? = null,
+        verifyControlApi: Boolean = true,
+    ) {
         if (!ProxyTProxyService.starting) {
             ProxyTProxyService.clearLastError()
             ProxyTProxyService.start(this)
@@ -739,9 +955,9 @@ class MainActivity : FlutterActivity() {
             Thread.sleep(100)
         }
         check(ProxyTProxyService.running) { "内核处理完成，但恢复代理超时" }
-        if (expectedVersion != null) {
+        if (expectedVersion != null && verifyControlApi) {
             val runningVersion = CoreUpdater.controllerVersion(RootCoreProcess.runningConnection(this))
-            check(runningVersion == expectedVersion) {
+            check(CoreUpdater.versionsEqual(runningVersion, expectedVersion)) {
                 "代理已启动，但运行内核为 $runningVersion，预期为 $expectedVersion"
             }
         }
@@ -767,6 +983,7 @@ class MainActivity : FlutterActivity() {
             appendLine("===== Mclash 启动诊断 =====")
             field("package=") { packageName }
             field("debugLoggingEnabled=") { preferences.debugLoggingEnabled.toString() }
+            field("coreLogLevel=") { preferences.coreLogLevel }
             field("abis=") { Build.SUPPORTED_ABIS.joinToString() }
             field("nativeLibraryDir=") { applicationInfo.nativeLibraryDir }
             field("service: ") {
@@ -779,8 +996,25 @@ class MainActivity : FlutterActivity() {
             field("lastError=") {
                 (if (root == true) ProxyTProxyService.lastError else ProxyVpnService.lastError) ?: "(无)"
             }
-            appendLine("----- mihomo 内核 -----")
-            field("") { describe(File(applicationInfo.nativeLibraryDir, "libmihomo.so")) }
+            appendLine("----- 当前内核 -----")
+            field("activeCore=") {
+                val desc = CoreUpdater.activeDescriptor(this@MainActivity)
+                "${desc.id} (${desc.displayName}, exec=${desc.executableName}, modes=${desc.capabilities.supportedProxyModes.sorted()})"
+            }
+            field("") {
+                val activeId = CoreUpdater.activeCore(this@MainActivity)
+                if (CoreUpdater.isInstalled(this@MainActivity, activeId)) {
+                    describe(CoreUpdater.binaryFor(this@MainActivity, activeId))
+                } else {
+                    "未安装 ($activeId)"
+                }
+            }
+            if (root == true) {
+                field("compatibility=") {
+                    val report = CoreUpdater.checkCompatibility(this@MainActivity, CoreUpdater.activeCore(this@MainActivity))
+                    "compatible=${report.compatible}, blocking=${report.blockingIssues}, warnings=${report.warnings}"
+                }
+            }
             appendLine("----- 当前配置 -----")
             field("") { describe(configStore.configFile) }
             field("displayName=") { configStore.activeProfile()?.name ?: "(未选择)" }
@@ -790,8 +1024,8 @@ class MainActivity : FlutterActivity() {
             appendLine(runtime?.let(StartupDiagnostics::listener) ?: "运行模式不可用")
             appendLine("----- App 调试日志 -----")
             field("") { StartupLog.read(this@MainActivity) }
-            appendLine("----- mihomo.log 最后 200 行 -----")
-            field("") { runtime?.let { tail(File(it.parentFile, "mihomo.log")) } ?: "运行模式不可用" }
+            appendLine("----- core.log 最后 200 行 -----")
+            field("") { runtime?.let { tail(File(it.parentFile, "core.log")) } ?: "运行模式不可用" }
             appendLine("----- hev.log 最后 200 行 -----")
             field("") { tail(File(filesDir, "runtime/hev.log")) }
         }
@@ -800,15 +1034,15 @@ class MainActivity : FlutterActivity() {
     private fun readDebugLog(call: MethodCall): String {
         val name = call.argument<String>("name") ?: error("缺少日志名称")
         val file = when (name) {
-            "Mclash.log" -> File(filesDir, "runtime/startup.log")
-            "mihomo.log" -> UnifiedProxy.runtimeFile(this, "mihomo.log", UnifiedProxy.rootSelectedOrActive(this))
-            "supervisor.log" -> File(filesDir, "mihomo-root/supervisor.log")
+            "app.log", "Mclash.log" -> File(filesDir, "runtime/startup.log")
+            "core.log" -> UnifiedProxy.runtimeFile(this, "core.log", UnifiedProxy.rootSelectedOrActive(this))
+            "daemon.log", "supervisor.log" -> File(filesDir, "mihomo-root/supervisor.log")
             "hev.log" -> File(filesDir, "runtime/hev.log")
             else -> error("未知日志：$name")
         }
-        if (!file.isFile) return "$name 尚未生成"
+        if (!file.isFile) return "$name not generated yet"
         return redactSensitiveText(readTailLines(file, 500))
-            .ifBlank { "$name 为空" }
+            .ifBlank { "$name is empty" }
     }
 
     private fun saveAppFilter(call: MethodCall, result: MethodChannel.Result) {
@@ -837,7 +1071,7 @@ class MainActivity : FlutterActivity() {
 
     private fun startProxyFromTile() {
         runCatching { ProxyVpnService.start(this) }.onFailure { error ->
-            StartupLog.append(this, "Quick Settings: ${error.message}")
+            StartupLog.append(this, "quick settings error: ${error.message}", level = "error")
             Toast.makeText(
                 this,
                 interfaceResources().getString(R.string.tile_proxy_operation_failed),
@@ -871,7 +1105,7 @@ class MainActivity : FlutterActivity() {
                     requireRootAccess()
                     ProxyTProxyService.start(this)
                 }.onFailure { error ->
-                    StartupLog.append(this, "Quick Settings: ${error.message}")
+                    StartupLog.append(this, "quick settings error: ${error.message}", level = "error")
                     runOnUiThread {
                         Toast.makeText(
                             this,
@@ -1067,11 +1301,11 @@ class MainActivity : FlutterActivity() {
     companion object {
         private val SAVED_CONFIG_METHODS = setOf(
             "saveAppFilter", "saveVpnTunnelSettings", "importConfigs", "addSubscription",
-            "setDebugLoggingEnabled", "setCoreMemoryProfile", "clearDebugLogs", "enableDeveloperMode", "disableDeveloperMode", "saveCoreConnectionSettings",
+            "setDebugLoggingEnabled", "clearDebugLogs", "enableDeveloperMode", "disableDeveloperMode", "saveCoreConnectionSettings",
             "updateSubscription", "editSubscriptionAirport", "refreshSubscription", "saveConfigContent", "renameConfig",
         )
         private val MUTATING_METHODS = setOf(
-            "saveAppFilter", "saveVpnTunnelSettings", "setDebugLoggingEnabled", "setCoreMemoryProfile", "clearDebugLogs",
+            "saveAppFilter", "saveVpnTunnelSettings", "setDebugLoggingEnabled", "clearDebugLogs",
             "importConfigs", "addSubscription", "updateSubscription", "editSubscriptionAirport", "refreshSubscription",
             "saveConfigContent", "selectConfig", "renameConfig", "deleteConfig",
         )

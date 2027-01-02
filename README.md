@@ -1,13 +1,17 @@
 # Mclash
 
-基于 Mihomo 和 Flutter 的代理客户端，支持 Android 和 Windows。
+Mclash 是一款基于 Flutter 开发的开源代理客户端，支持 Android 和 Windows，兼容 Mihomo / Clash 配置，支持多内核管理。
+
+[下载安装包](https://github.com/liuyi-htu/Mclash/releases) · [独立 Rust 内核](https://github.com/liuyi-htu/mclash-core) · [构建指南](docs/BUILD.md)
 
 ## 支持平台
 
-| 版本 | 运行方式 |
-| --- | --- |
-| Android | VPN 无需 Root，授权 Root 后可使用 TUN / TProxy 和热点共享，Root版裸内核运行 |
-| Windows | 支持系统代理和 TUN，裸内核运行 |
+| 平台 | 代理模式 | 内核 |
+| --- | --- | --- |
+| Android 7.0+ | VPN、Root TUN、TProxy、热点共享 | 默认内置 [Mclash Core](https://github.com/liuyi-htu/mclash-core)，支持下载 [Mihomo](https://github.com/MetaCubeX/mihomo/tree/Meta) 或兼容的自定义内核 |
+| Windows 10+（x64） | 系统代理、TUN | 支持安装 Mihomo 或兼容的自定义内核 |
+
+> Android VPN 模式无需 Root；Mclash Core 目前为预览版，部分功能仍待真机验证。
 
 ## 界面预览
 
@@ -28,32 +32,12 @@
   <img src="docs/screenshots/android-theme-settings-dark.png" width="240" alt="主题设置">
 </p>
 
-## 下载
+## 构建与开发
 
-前往 [Releases](https://github.com/liuyi-htu/Mclash/releases/latest) 下载对应平台的安装包，提供 SHA-256 校验文件。
+Android、Windows 构建及测试方法见 [BUILD.md](docs/BUILD.md)。
 
-## 功能
-
-- 机场订阅管理、手动节点导入与节点测速。
-- 代理组、规则、DNS、Host 和链式节点设置。
-- 分流规则可单独启用或禁用，MATCH 兜底始终启用。
-- 运行中保存配置，下次启动代理时应用。
-- 浅色与深色主题、内核更新和本地离线网页面板。
-
-## 构建
-
-构建环境、签名配置与本地构建命令见 [构建与开发](docs/BUILD.md)。
-
-GitHub Actions 仅手动触发：在 **Actions → Build Mclash clients → Run workflow** 中选择平台、版本和构建号。全部平台构建成功后发布 Release。
-
-## 源码
-
-- [android/](android/)：统一的 Mclash Android 客户端，支持 VPN、Root TUN 和 TProxy。
-- [windows/](windows/)：Windows 客户端、系统服务与安装程序。
-- [assets/](assets/)：共用资源与默认配置。
+客户端源码分别位于 [android/](android/) 和 [windows/](windows/)，共用资源位于 [assets/](assets/)。
 
 ## 开源许可
 
-Mclash 使用 [GPL-3.0](LICENSE) 许可证。
-
-第三方组件及资源遵循各自的许可证，详见 [第三方许可说明](docs/THIRD_PARTY_NOTICES.txt)。
+[GPL-3.0](LICENSE) · [第三方许可说明](docs/THIRD_PARTY_NOTICES.txt)

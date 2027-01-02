@@ -54,7 +54,7 @@ jobs:
       version: ${{ steps.resolve.outputs.version }}
       build_number: ${{ steps.resolve.outputs.build_number }}
       release_tag: ${{ steps.resolve.outputs.release_tag }}
-      mihomo_version: ${{ steps.resolve.outputs.mihomo_version }}
+      mclash_core_version: ${{ steps.resolve.outputs.mclash_core_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -68,12 +68,12 @@ jobs:
           REQUESTED_BUILD_NUMBER: ${{ inputs.build_number }}
         run: |
           set -euo pipefail
-          mihomo_version=$(gh api repos/MetaCubeX/mihomo/releases/latest --jq '.tag_name')
-          [[ -n "$mihomo_version" && "$mihomo_version" != *$'\n'* ]] || {
-            echo "Cannot determine the latest Mihomo core version" >&2
+          mclash_core_version=$(gh api 'repos/liuyi-htu/mclash-core/releases?per_page=10' --jq '[.[] | select(.draft | not)][0].tag_name // empty')
+          [[ -n "$mclash_core_version" && "$mclash_core_version" != *$'\n'* ]] || {
+            echo "Cannot determine the latest mclash-core version" >&2
             exit 1
           }
-          echo "mihomo_version=$mihomo_version" >> "$GITHUB_OUTPUT"
+          echo "mclash_core_version=$mclash_core_version" >> "$GITHUB_OUTPUT"
           python3 <<'PY'
           import json
           import os
@@ -158,7 +158,7 @@ jobs:
       APP_VERSION: ${{ needs.validate.outputs.version }}
       BUILD_NUMBER: ${{ needs.validate.outputs.build_number }}
       CLIENT_DIR: android
-      MIHOMO_VERSION: ${{ needs.validate.outputs.mihomo_version }}
+      MCLASH_CORE_VERSION: ${{ needs.validate.outputs.mclash_core_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -325,12 +325,24 @@ jobs:
                   raise SystemExit(f"expected one {repo} asset matching {pattern}, found {len(matches)}")
               item = matches[0]
               digest = item.get("digest", "")
-              if not digest.startswith("sha256:"):
-                  raise SystemExit(f"{item['name']} has no SHA-256 digest")
+              expected = digest.removeprefix("sha256:").lower() if digest.startswith("sha256:") else ""
+              if not expected:
+                  sums_assets = [a for a in release.get("assets", []) if a["name"] == "SHA256SUMS.txt"]
+                  if not sums_assets:
+                      raise SystemExit(f"{item['name']} has no SHA-256 digest or SHA256SUMS.txt")
+                  with request(sums_assets[0]["browser_download_url"]) as response:
+                      sums_text = response.read().decode("utf-8", errors="replace")
+                  for line in sums_text.splitlines():
+                      parts = line.split()
+                      if len(parts) >= 2 and parts[1].lstrip("*") == item["name"]:
+                          expected = parts[0].lower()
+                          break
+              if not re.fullmatch(r"[a-f0-9]{64}", expected):
+                  raise SystemExit(f"{item['name']} has no valid SHA-256 digest")
               with request(item["browser_download_url"]) as response:
                   data = response.read()
               actual = hashlib.sha256(data).hexdigest()
-              if actual.lower() != digest.removeprefix("sha256:").lower():
+              if actual.lower() != expected:
                   raise SystemExit(f"SHA-256 mismatch for {item['name']}")
               return data
 
@@ -340,8 +352,8 @@ jobs:
           native.mkdir(parents=True, exist_ok=True)
           ruleset.mkdir(parents=True, exist_ok=True)
 
-          mihomo = asset("MetaCubeX/mihomo", r"mihomo-android-arm64-v8-v[^/]+\.gz", os.environ["MIHOMO_VERSION"])
-          (native / "libmihomo.so").write_bytes(gzip.decompress(mihomo))
+          mclash = asset("liuyi-htu/mclash-core", r"mclash-android-arm64-v8-v[^/]+\.gz", os.environ["MCLASH_CORE_VERSION"])
+          (native / "libmclash.so").write_bytes(gzip.decompress(mclash))
           mrs_base = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo"
           default_rulesets = (
               ("geosite-ai.mrs", "geosite/category-ai-!cn.mrs"),
@@ -361,7 +373,7 @@ jobs:
                   raise SystemExit(f"Downloaded ruleset is empty or invalid MRS (expected zstd magic): {local_name}")
               (ruleset / local_name).write_bytes(data)
           PY
-          chmod 0755 "$CLIENT_DIR/android/app/src/main/jniLibs/arm64-v8a/libmihomo.so"
+          chmod 0755 "$CLIENT_DIR/android/app/src/main/jniLibs/arm64-v8a/libmclash.so"
 
       - name: Build Android APK
         shell: bash
@@ -369,6 +381,7 @@ jobs:
         env:
           BUILD_MODE: release
           PREPARE_RUNTIME: "0"
+          RUN_TESTS: "0"
         run: |
           set -euo pipefail
           ./build-mclash-android.sh
@@ -433,7 +446,7 @@ jobs:
         env:
           MCLASH_VERSION: ${{ needs.validate.outputs.version }}
           MCLASH_BUILD_NUMBER: ${{ needs.validate.outputs.build_number }}
-          MIHOMO_VERSION: ${{ needs.validate.outputs.mihomo_version }}
+          RUN_TESTS: "0"
           GH_TOKEN: ${{ github.token }}
         run: ./windows/scripts/build-windows.ps1
 
@@ -472,7 +485,6 @@ jobs:
       APP_VERSION: ${{ needs.validate.outputs.version }}
       BUILD_NUMBER: ${{ needs.validate.outputs.build_number }}
       RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
-      MIHOMO_VERSION: ${{ needs.validate.outputs.mihomo_version }}
       RELEASE_NOTES: ${{ inputs.release_notes }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -526,12 +538,10 @@ jobs:
           import os
           import pathlib
 
-          lines = [f"Mihomo 内核：`{os.environ['MIHOMO_VERSION']}`"]
-          custom_notes = os.environ["RELEASE_NOTES"]
-          if custom_notes.strip():
-              lines.extend(("", custom_notes))
+          custom_notes = os.environ["RELEASE_NOTES"].strip()
+          body = (custom_notes + "\n") if custom_notes else ""
           pathlib.Path(os.environ["RUNNER_TEMP"], "release-notes.md").write_text(
-              "\n".join(lines) + "\n", encoding="utf-8"
+              body, encoding="utf-8"
           )
           PY
           gh release create "$RELEASE_TAG" release-assets/* \

@@ -10,11 +10,13 @@ import 'interface_strings.dart';
 class ManagementPillItem {
   const ManagementPillItem({
     required this.label,
-    required this.count,
+    this.count,
+    this.highlighted = false,
   });
 
   final String label;
-  final int count;
+  final int? count;
+  final bool highlighted;
 }
 
 class ManagementPanelShell extends StatefulWidget {
@@ -364,6 +366,17 @@ class _ManagementPillSegment extends StatelessWidget {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (item.highlighted) ...[
+                  Container(
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: colors.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 160),
                   child: Text(
@@ -379,26 +392,28 @@ class _ManagementPillSegment extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                Container(
-                  constraints: const BoxConstraints(minWidth: 22),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: badgeFill,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${item.count}',
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 11,
-                      height: 1.2,
-                      fontWeight: FontWeight.w600,
-                      color: badgeTextColor,
+                if (item.count case final count?) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    constraints: const BoxConstraints(minWidth: 22),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: badgeFill,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      '$count',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 11,
+                        height: 1.2,
+                        fontWeight: FontWeight.w600,
+                        color: badgeTextColor,
+                      ),
                     ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
